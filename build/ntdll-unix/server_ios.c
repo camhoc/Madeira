@@ -6663,6 +6663,88 @@ size_t server_init_process_child( int child_fd_socket )
 #endif
 
 
+#ifdef WINE_IOS
+/* Garry's Mod: Chromium's sandbox broker creates each child (gmod.exe
+ * --type=gpu-process, --type=renderer, ...) suspended, writes the sandbox's
+ * variables and its ntdll interceptions into it, and only then resumes it.
+ * With the suspend overridden the child ran ahead of that setup (build 50: the
+ * interceptions were patched into code the child had already run, and every
+ * child then failed to map icudtl.dat and broke at a CHECK).  These children
+ * keep their suspend and wait in wait_suspend() (signal_start_thread) for the
+ * parent's NtResumeThread, as on Windows; system APCs (the broker's remote
+ * VirtualAllocEx/VirtualProtectEx) still run in that wait.  The boot lock is
+ * released before signal_start_thread, so other boots are not held up.
+ * env.MADEIRA_GMOD_CHILD_SUSPEND = 0 restores the override. */
+static BOOL ios_unicode_ends_with( const UNICODE_STRING *str, const char *tail )
+{
+    size_t n = strlen( tail ), len, i;
+
+    if (!str || !str->Buffer) return FALSE;
+    len = str->Length / sizeof(WCHAR);
+    if (len < n) return FALSE;
+    for (i = 0; i < n; i++)
+    {
+        WCHAR c = str->Buffer[len - n + i];
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (c == '/') c = '\\';
+        if (c != (WCHAR)tail[i]) return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL ios_unicode_contains( const UNICODE_STRING *str, const char *needle )
+{
+    size_t n = strlen( needle ), len, i, j;
+
+    if (!str || !str->Buffer) return FALSE;
+    len = str->Length / sizeof(WCHAR);
+    for (i = 0; i + n <= len; i++)
+    {
+        for (j = 0; j < n && str->Buffer[i + j] == (WCHAR)needle[j]; j++);
+        if (j == n) return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL ios_gmod_child_keeps_suspend(void)
+{
+    const RTL_USER_PROCESS_PARAMETERS *params = peb ? peb->ProcessParameters : NULL;
+    const char *env = getenv( "MADEIRA_GMOD_CHILD_SUSPEND" );
+
+    if (env && env[0] == '0') return FALSE;
+    if (!params) return FALSE;
+    return ios_unicode_ends_with( &params->ImagePathName, "\\gmod.exe" ) &&
+           ios_unicode_contains( &params->CommandLine, "--type=" );
+}
+#endif
+
+#ifdef WINE_IOS
+/* ds3-coop [child-suspend]: honor CREATE_SUSPENDED for a pseudo-process child.
+ *
+ * Every child's first thread is created suspended (kernelbase does that and
+ * resumes it itself unless its caller asked for CREATE_SUSPENDED), but
+ * server_init_process_done below runs it at once.  DS3 Seamless Co-op
+ * (ds3sc_launcher.exe: CreateProcess(SUSPENDED) -> CreateRemoteThread(
+ * LoadLibraryA, ds3sc.dll) -> ResumeThread) needs the game's main thread to
+ * still sit at its start: ds3sc's DllMain GetThreadContext()s it, requires
+ * Rip == GetProcAddress(ntdll, "RtlUserThreadStart"), moves Rcx (the entry
+ * RtlUserThreadStart will call) to its own init and SetThreadContext()s it;
+ * otherwise it silently does nothing.
+ *
+ * With env MADEIRA_HONOR_SUSPENDED=1 and a caller that passed CREATE_SUSPENDED
+ * the thread still starts at once, but the ARM64EC ntdll parks it after
+ * loader_init, right before NtContinue to RtlUserThreadStart (wine patch 0018,
+ * private thread info class 0x4d50, ios_park_start() in thread_ios.c), until
+ * the parent's NtResumeThread; Get/SetThreadContext on it read and change that
+ * start context.  Parked after the loader, not before it: a remote thread
+ * created while the process is not initialized runs loader_init itself, and
+ * its start address can only be rebased into this process's kernel32
+ * (ios_rebase_remote_thread_start) once the loader list exists.
+ * Based on meshoklv's 8539dc4c (meshoklv/Madeira ci-build). */
+_Thread_local int ios_park_start_pending;
+#endif
+
+
 /***********************************************************************
  *           server_init_process_done
  */
@@ -6730,7 +6812,25 @@ void server_init_process_done(void)
      * Force suspend=0 so the child proceeds immediately. */
     if (suspend)
     {
-        dprintf(STDERR_FILENO, "[Wine init_done] overriding suspend=%d → 0 for iOS\n", suspend);
+        extern _Thread_local int ios_child_create_suspended;
+        extern _Thread_local WORD ios_child_main_machine;
+        extern void ios_park_start_register(void);
+        /* 1: an x64 child created with CREATE_SUSPENDED waits at its start, after
+         * its DLLs load, until its parent resumes it, as on Windows (DS3 Seamless
+         * Co-op's launcher injects its DLL there). Default off: it starts at once. */
+        const char *honor = getenv( "MADEIRA_HONOR_SUSPENDED" );
+
+        /* the caller asked for CREATE_SUSPENDED: the ARM64EC loader of an x64
+         * child parks the thread after loader_init (see ios_park_start_pending) */
+        if (ios_child_create_suspended && ios_child_main_machine == IMAGE_FILE_MACHINE_AMD64 &&
+            honor && honor[0] == '1')
+        {
+            ios_park_start_pending = 1;
+            ios_park_start_register();
+        }
+        dprintf(STDERR_FILENO, "[Wine init_done] overriding suspend=%d → 0 for iOS%s\n", suspend,
+                ios_park_start_pending ? "; [child-suspend] CREATE_SUSPENDED honored: main thread will park "
+                                         "after loader init until NtResumeThread" : "");
         suspend = 0;
     }
     {

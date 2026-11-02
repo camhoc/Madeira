@@ -1693,6 +1693,8 @@ final class LibraryModel: ObservableObject {
         var message: String
     }
     @Published var cloudNotice: CloudNotice? { didSet { if cloudNotice != nil { preparing = nil } } }
+    /// Bumped to close Game details before an alert (the Steam Cloud one) opens.
+    @Published var closeDetail = 0
     /// Starts the game the notice is about again.
     var cloudRetry: (() -> Void)?
     /// The game (App ID) allowed to start once without the check ("Launch anyway").
@@ -3882,6 +3884,7 @@ private struct LibrarySheets: ViewModifier {
             .onChange(of: model.restartNotice) { _, notice in if notice != nil { selected = nil } }
             .onChange(of: model.jitNotice) { _, notice in if notice != nil { selected = nil } }
             .onChange(of: model.cloudNotice) { _, notice in if notice != nil { selected = nil } }
+            .onChange(of: model.closeDetail) { _, _ in selected = nil }
             .onChange(of: jit.showSetup) { _, show in if show { selected = nil } }
             .onChange(of: model.showDetail) { _, id in
                 guard let id else { return }

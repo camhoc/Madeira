@@ -2501,7 +2501,7 @@ struct ContentView: View {
         library.cloudRetry = retry
         if hold == .stale { cloudWait(appID); return false }
         LogStore.shared.log("[steam-cloud] app=\(appID) before-play: held \(hold)")
-        library.cloudNotice = cloudNotice(appID, name: name, hold: hold)
+        showCloudNotice(cloudNotice(appID, name: name, hold: hold))
         return false
     }
 
@@ -2520,6 +2520,18 @@ struct ContentView: View {
         }
     }
 
+    /// Shows the Steam Cloud alert once Game details and the start screen have closed.
+    /// Opened while the details sheet was still closing, the alert's buttons did nothing
+    /// (Teardown: the log has "held conflict" and never "launched anyway").
+    private func showCloudNotice(_ notice: LibraryModel.CloudNotice) {
+        library.preparing = nil
+        library.closeDetail += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            guard library.current == nil else { return }
+            library.cloudNotice = notice
+        }
+    }
+
     /// Runs `body` once the Steam Cloud alert has gone. Anything the start shows at once
     /// (Restart Madeira, an error, Game details) set while the alert is still closing is
     /// dropped by SwiftUI, so "Launch anyway" looked like it did nothing.
@@ -2534,7 +2546,7 @@ struct ContentView: View {
         Task { @MainActor in
             let hold = await SteamOwnedLibrary.shared.settleCloud(appID)
             if let hold {
-                library.cloudNotice = cloudNotice(appID, name: name, hold: hold)
+                showCloudNotice(cloudNotice(appID, name: name, hold: hold))
             } else {
                 let retry = library.cloudRetry; library.cloudRetry = nil; retry?()
             }

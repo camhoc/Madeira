@@ -1364,13 +1364,16 @@ struct ContentView: View {
                     case .conflict:
                         Button("Choose") {
                             library.cloudNotice = nil; library.cloudRetry = nil
-                            library.showDetail = library.entries.first { $0.steamAppID == notice.appID }?.id
+                            let id = library.entries.first { $0.steamAppID == notice.appID }?.id
+                            afterCloudAlert { library.showDetail = id }
                         }
                     }
                     Button("Launch anyway") {
-                        LogStore.shared.log("[steam-cloud] app=\(notice.appID) before-play: launched anyway")
                         library.cloudNotice = nil; library.cloudBypass = notice.appID
-                        let retry = library.cloudRetry; library.cloudRetry = nil; retry?()
+                        let retry = library.cloudRetry; library.cloudRetry = nil
+                        LogStore.shared.log("[steam-cloud] app=\(notice.appID) before-play: launched anyway"
+                                            + (retry == nil ? " (no start was waiting)" : ""))
+                        afterCloudAlert { retry?() }
                     }
                     Button("Cancel", role: .cancel) { library.cloudNotice = nil; library.cloudRetry = nil }
                 }
@@ -2515,6 +2518,13 @@ struct ContentView: View {
             return .init(appID: appID, kind: .conflict, title: "Saves differ from Steam Cloud",
                          message: "\(count) of \(name)'s save\(count == 1 ? "" : "s") differ\(count == 1 ? "s" : "") between this device and Steam Cloud. Choose which to keep on the game's page, or start with this device's saves.")
         }
+    }
+
+    /// Runs `body` once the Steam Cloud alert has gone. Anything the start shows at once
+    /// (Restart Madeira, an error, Game details) set while the alert is still closing is
+    /// dropped by SwiftUI, so "Launch anyway" looked like it did nothing.
+    private func afterCloudAlert(_ body: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: body)
     }
 
     /// Syncs the game's saves, then starts it; if the saves are still not settled, asks again.

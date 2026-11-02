@@ -1362,10 +1362,10 @@ struct ContentView: View {
                     case .syncing: Button("Wait and sync") { library.cloudNotice = nil; cloudWait(notice.appID) }
                     case .unchecked: Button("Try again") { library.cloudNotice = nil; cloudWait(notice.appID) }
                     case .conflict:
-                        Button("Choose") {
+                        Button("Pick saves") {
                             library.cloudNotice = nil; library.cloudRetry = nil
                             let id = library.entries.first { $0.steamAppID == notice.appID }?.id
-                            afterCloudAlert { library.showDetail = id }
+                            afterCloudAlert { library.showDetailCloud = true; library.showDetail = id }
                         }
                     }
                     Button("Launch anyway") {
@@ -2516,7 +2516,7 @@ struct ContentView: View {
                             + (why.map { " (\($0))" } ?? "") + " If another device has newer saves, starting now means choosing between them later.")
         case .conflict(let count):
             return .init(appID: appID, kind: .conflict, title: "Saves differ from Steam Cloud",
-                         message: "\(count) of \(name)'s save\(count == 1 ? "" : "s") differ\(count == 1 ? "s" : "") between this device and Steam Cloud. Choose which to keep on the game's page, or start with this device's saves.")
+                         message: "\(count) of \(name)'s save\(count == 1 ? "" : "s") differ\(count == 1 ? "s" : "") between this device and Steam Cloud. Tap Pick saves to choose which to keep, or Launch anyway to start with this device's saves.")
         }
     }
 

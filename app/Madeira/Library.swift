@@ -1701,6 +1701,8 @@ final class LibraryModel: ObservableObject {
     var cloudBypass: Int?
     /// The entry whose details page the library should open (the notice's "Choose").
     @Published var showDetail: UUID?
+    /// Game details opens straight on its Steam Cloud page (the cloud alert's "Pick saves").
+    var showDetailCloud = false
 
     /// `remember: false` runs a session that is not a library entry (a Madeira
     /// Dock start): it is neither added to the library nor stamped as played.
@@ -4576,6 +4578,7 @@ struct LibraryDetail: View {
             }
             .navigationTitle("Game details").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Page.self) { item in page(item) }
+            .onAppear { if model.showDetailCloud { model.showDetailCloud = false; if entry.steamAppID != nil { path = [.cloud] } } }
             .toolbarBackground(.regularMaterial, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.save(entry); dismiss() } } }

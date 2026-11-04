@@ -58,7 +58,15 @@ enum DockStartProgram {
             }
             guard safe(program) else { return .failed("\(program) is outside the game's folder") }
             let source = folder.appendingPathComponent(program)
-            guard files.fileExists(atPath: source.path) else { return .failed("\(program) is not in the game's folder") }
+            guard files.fileExists(atPath: source.path) else {
+                // The chosen program is gone (its mod was removed, Project Reclaimer
+                // among them): Steam's own goes back, so the copy never stays in its place.
+                if files.fileExists(atPath: kept.path) {
+                    if files.fileExists(atPath: target.path) { try files.removeItem(at: target) }
+                    try files.moveItem(at: kept, to: target)
+                }
+                return .failed("\(program) is not in the game's folder")
+            }
             if files.fileExists(atPath: target.path) {
                 if files.fileExists(atPath: kept.path) {
                     // Already swapped: a copy of this program, or of an earlier choice.

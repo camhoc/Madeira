@@ -16,7 +16,7 @@ Swift fixture (macOS CI with --require-swift; skipped without a compiler): the r
 DockStartProgram.swift on a synthetic game folder: swap, a second start changes nothing,
 a Steam repair is swapped again, another choice replaces the copy, Steam's choice puts
 the launcher back, a missing program or a path out of the folder fails and touches
-nothing, and the choice is stored per App ID.
+nothing (a chosen program removed after a swap puts the launcher back), and the choice is stored per App ID.
 """
 from pathlib import Path
 import argparse, shutil, subprocess, sys, tempfile
@@ -93,6 +93,10 @@ say("same", DockStartProgram.apply(launcher: launcher, program: "falloutnvlaunch
 say("missing", DockStartProgram.apply(launcher: launcher, program: "Nope.exe", folder: folder))
 say("outside", DockStartProgram.apply(launcher: launcher, program: "../Other Game/game.exe", folder: folder))
 say("steam", DockStartProgram.apply(launcher: launcher, program: nil, folder: folder))
+// A chosen program removed after a swap (a mod taken out): the launcher goes back.
+say("swap2", DockStartProgram.apply(launcher: launcher, program: "bin/Other.exe", folder: folder))
+try! files.removeItem(at: folder.appendingPathComponent("bin/Other.exe"))
+say("gone", DockStartProgram.apply(launcher: launcher, program: "bin/Other.exe", folder: folder))
 say("after", DockStartProgram.apply(launcher: launcher, program: nil, folder: folder))
 
 let defaults = UserDefaults(suiteName: "madeira-dock-start-program-test")!
@@ -133,6 +137,8 @@ with tempfile.TemporaryDirectory(prefix='madeira-dock-start-program-') as direct
         check(out['same'] == 'restored launcher=launcher kept=-', "choosing Steam's own program puts the launcher back")
         check(out['missing'] == 'failed launcher=launcher kept=-', 'a program not in the folder fails and touches nothing')
         check(out['outside'] == 'failed launcher=launcher kept=-', 'a program outside the folder fails and touches nothing')
+        check(out['swap2'] == 'swapped launcher=other kept=launcher' and out['gone'] == 'failed launcher=launcher kept=-',
+              'a chosen program that is gone puts the kept launcher back')
         check(out['steam'] == 'unchanged launcher=launcher kept=-' and out['after'] == 'unchanged launcher=launcher kept=-',
               "Steam's choice after a restore changes nothing")
         check((game / 'FalloutNV.exe').read_text() == 'game' and (temporary / 'Other Game/game.exe').read_text() == 'elsewhere',

@@ -1231,6 +1231,9 @@ struct SteamGameSheet: View {
                             Text("DLC you own downloads with the game, as in Steam. Turn one off to leave its files out; a change applies when the download next starts or resumes. The sizes above are the game's alone.")
                         }
                     }
+                    if item.installed == nil, appID == ProjectReclaimer.mccAppID, SteamOwnedLibrary.dlcEnabled {
+                        ProjectReclaimerDownloadRows(appID: appID)
+                    }
                     Section {
                         Link(destination: URL(string: "https://store.steampowered.com/app/\(appID)/")!) {
                             Label("View in the Steam Store", systemImage: "safari")
@@ -1562,6 +1565,10 @@ struct SteamEntrySection: View {
                 } else {
                     Text("For a game whose launcher closes Madeira when it starts the game (Fallout: New Vegas): pick the game's own program.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                // Halo: MCC: Project Reclaimer, started by Steam in place of MCC (ProjectReclaimer.swift).
+                if appID == ProjectReclaimer.mccAppID {
+                    ProjectReclaimerRows(entry: $entry, dockProgram: $dockProgram, downloads: downloads, downloading: download != nil)
                 }
                 Toggle("Smaller JIT pool (512 MB) for this launch", isOn: $dock.compactPool)
                 // The game's One-time installs choice (Madeira Dock, DockInstallers).

@@ -63,6 +63,15 @@ check('.getHelpSheet($getHelp, entry: entry) { reloadBCD() }' in lib, 'the page 
 check('GetHelpUndoSection(windowsPath: entry.windowsPath' in lib, 'Undo Get Help on the Advanced page')
 check('guard path.isEmpty, !getHelp, !leaving' in lib and 'guard !getHelp, !leaving, !findCover' in lib, 'the page leaves the controller to the sheet while it is open')
 check('.modifier(GetHelpOffer(play: play))' in lib, 'the library shows the offer (and starts Play Again)')
+# (no-fix-done) An answer with no steps and no setting lines ends on Done, not Play Again.
+check('static func hasNothingToTry(_ answer: GetHelpCore.Answer) -> Bool' in view
+      and '(answer.steps ?? []).isEmpty && (answer.config?.lines ?? []).isEmpty' in view,
+      'an answer with no steps and no setting lines counts as "nothing to try"')
+check('if entry != nil && !nothingToTry { bigButton(L("Play Again")) { playAgain() } } else { bigButton(L("Done")) { close() } }' in view
+      and 'case .last: if nothingToTry { close() } else { playAgain() }' in view,
+      'nothing to try: the last screen and the big button (A) end on Done, not Play Again')
+check(set((strings.get('There is nothing to try right now.') or {}).get('localizations', {})) == {'de', 'es', 'ko', 'pt-BR', 'ru', 'zh-Hans'},
+      'the "nothing to try" line is translated in all 6 languages')
 # 3b. (get-help-auto) Get Help opens by itself after a launch error, and walks through the answer.
 check('.modifier(GetHelpStartScreen())' in lib, 'the starting screen hosts its own Get Help sheet')
 check('.onChange(of: dockStart.failure)' in view and 'onStartScreen: true)' in view, '"Madeira Dock stopped" opens Get Help by itself')

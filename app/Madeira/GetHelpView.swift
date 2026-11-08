@@ -1094,6 +1094,17 @@ struct GetHelpSheet: View {
         return out
     }
 
+    /// (no-fix-done) True when the answer holds nothing to try: no steps and no setting lines.
+    /// The last screen then ends on Done, not Play Again (there is nothing to play again for).
+    static func hasNothingToTry(_ answer: GetHelpCore.Answer) -> Bool {
+        (answer.steps ?? []).isEmpty && (answer.config?.lines ?? []).isEmpty
+    }
+
+    private var nothingToTry: Bool {
+        if case .answer(let answer) = phase { return Self.hasNothingToTry(answer) }
+        return false
+    }
+
     @ViewBuilder private func walkthrough(_ answer: GetHelpCore.Answer) -> some View {
         let all = pages(answer)
         let index = min(page, all.count - 1)
@@ -1165,7 +1176,8 @@ struct GetHelpSheet: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             appliedLine
         case .last:
-            Text(entry == nil ? L("Close Get Help and play the game again.") : L("Close Get Help and tap Play again."))
+            Text(nothingToTry ? L("There is nothing to try right now.")
+                 : entry == nil ? L("Close Get Help and play the game again.") : L("Close Get Help and tap Play again."))
                 .font(.title.bold())
             appliedLine
             rating
@@ -1239,7 +1251,7 @@ struct GetHelpSheet: View {
                 bigButton(L("Next")) { next() }
             }
         case .last:
-            if entry != nil { bigButton(L("Play Again")) { playAgain() } } else { bigButton(L("Done")) { close() } }
+            if entry != nil && !nothingToTry { bigButton(L("Play Again")) { playAgain() } } else { bigButton(L("Done")) { close() } }
             DiscordLogButton(entry: entry, report: report, title: "Want to talk about it? Save copy for Discord")
             Text("Only if you want to chat in the Madeira Discord. The team already has your logs.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -1405,7 +1417,7 @@ struct GetHelpSheet: View {
             case .step: next()
             case .apply(let lines):
                 if windowsPath.isEmpty || (applied != nil && applied != .failed) || apply(lines) != .failed { next() }
-            case .last: playAgain()
+            case .last: if nothingToTry { close() } else { playAgain() }
             }
         case .failed: if GetHelp.key != nil { send() } else { close() }
         case .sending: break

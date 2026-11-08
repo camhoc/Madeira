@@ -17,7 +17,8 @@ need('GetHelp.noteReport(title: target.title' in view, 'a shown answer notes the
 need('GetHelp.closeReport(entry.windowsPath)' in view, 'the Advanced button closes the report on success')
 need('worksCard' in view and 'GetHelpWorksSection(entry: entry)' in lib, 'first-screen card and Advanced section')
 need('texts.append(L("Works now?"))' in lib, 'library pill')
-for key in ["Does %@ work now?", "Yes, it works now", "Works now?", "This game works now: send its logs", "Sending…", "Sent. Thank you!",
+need('Sent to the Madeira team. You don\'t need to send anything else.' in view, 'answer screen says the report was sent')
+for key in ["Does %@ work now?", "Yes, it works now", "Works now?", "This game works now: send its logs", "Sending…", "Sent. Thank you!", "Sent to the Madeira team. You don't need to send anything else.",
             "Couldn't send. Tap to try again"]:
     loc = strings.get(key, {}).get('localizations', {})
     need(set(loc) >= {'de', 'es', 'ko', 'pt-BR', 'ru', 'zh-Hans'}, 'translated: ' + key)

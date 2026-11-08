@@ -32561,6 +32561,46 @@
         }
       }
     },
+    "Sent to the Madeira team. You don't need to send anything else.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An das Madeira-Team gesendet. Du musst nichts weiter senden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviado al equipo de Madeira. No necesitas enviar nada más."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Madeira 팀에 보냈습니다. 더 보낼 필요는 없습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviado para a equipe do Madeira. Você não precisa enviar mais nada."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправлено команде Madeira. Больше ничего отправлять не нужно."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已发送给 Madeira 团队。你无需再发送其他内容。"
+          }
+        }
+      }
+    },
     "Takes out the settings Get Help added to this game on %@.": {
       "localizations": {
         "de": {

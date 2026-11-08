@@ -1088,7 +1088,13 @@ struct GetHelpSheet: View {
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
-                .padding(.bottom, 12)
+                .padding(.bottom, answer.request_id == nil ? 12 : 6)
+                // (works-now) The report is already with the team: nothing more to send.
+                if answer.request_id != nil {
+                    Label("Sent to the Madeira team. You don't need to send anything else.", systemImage: "checkmark.circle.fill")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.bottom, 12)
+                }
             }
             Text(String(format: L("Step %d of %d"), index + 1, all.count).uppercased())
                 .font(.subheadline.weight(.bold)).foregroundStyle(Color.accentColor)

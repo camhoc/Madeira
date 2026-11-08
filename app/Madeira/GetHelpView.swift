@@ -756,7 +756,10 @@ enum GetHelpUpload {
     static func make(title: String, windowsPath: String, report: String, gameText: String?, device: String) -> URL? {
         guard let docs = ClaudeHelp.documents else { return nil }
         let run = ClaudeHelp.logFor(title: title, in: docs)
-        let logs: [(String, URL?)] = [("game-run.txt", run), ("madeira-log.txt", docs.appendingPathComponent("madeira-log.txt"))]
+        // (get-help-earlier-run) this game's run before this one, to compare with.
+        let earlier = ClaudeHelp.earlierRunLog(title: title, current: run, in: docs)
+        let logs: [(String, URL?)] = [("game-run.txt", run), ("earlier-run.txt", earlier),
+                                       ("madeira-log.txt", docs.appendingPathComponent("madeira-log.txt"))]
         var texts: [(String, String)] = [("report.txt", report), ("device.txt", device)]
         if let gameText { texts.append(("game-config.txt", PrivacyScrub.text(gameText))) }
         if let cfg = try? String(contentsOf: docs.appendingPathComponent(MadeiraConfig.fileName), encoding: .utf8) {

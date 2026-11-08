@@ -108,10 +108,12 @@ enum ClaudeHelp {
     static func gameRunLog(title: String, in docs: URL) -> URL? {
         let fm = FileManager.default
         func modified(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
-        let files = ["madeira-log.txt", "madeira-log.prev.txt", LogSummary.gameLogName]
+        // (get-help-earlier-run) then Documents/logs, where each game launch keeps its app run's
+        // log: a game played a few Madeira launches ago is still found.
+        let files = (["madeira-log.txt", "madeira-log.prev.txt", LogSummary.gameLogName]
             .map { docs.appendingPathComponent($0) }
             .filter { fm.fileExists(atPath: $0.path) }
-            .sorted { modified($0) > modified($1) }
+            .sorted { modified($0) > modified($1) }) + sessionLogs(in: docs)
         var fallback: (url: URL, lines: [Substring])?
         for url in files {
             guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { continue }
@@ -123,6 +125,57 @@ enum ClaudeHelp {
             if fallback == nil { fallback = (url, run.lines) }
         }
         return fallback.flatMap { writeRun($0.lines, title: title, from: $0.url) }
+    }
+
+    /// (get-help-earlier-run) Documents/logs, newest first: one hard link per game launch to that
+    /// app run's whole log (LogStore.startSessionLog, ntdll's Steam session log; 40 kept).
+    static func sessionLogs(in docs: URL) -> [URL] {
+        let folder = docs.appendingPathComponent("logs", isDirectory: true)
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        guard let all = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) else { return [] }
+        func modified(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
+        return all.filter { $0.pathExtension == "txt" }.sorted { modified($0) > modified($1) }
+    }
+
+    /// (get-help-earlier-run) `title`'s run before the one Get Help reports: an earlier run that
+    /// reached Wine, from Documents/logs or the main logs, so the team can compare a run that
+    /// worked (or failed differently) with this one. Several names can be one file (hard links),
+    /// so the run whose lines equal `current`'s is skipped wherever it is found.
+    /// nil when there is none. Only this game's runs are ever sent.
+    static func earlierRunLog(title: String, current: URL?, in docs: URL) -> URL? {
+        let fm = FileManager.default
+        func modified(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
+        let now = current.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let files = (["madeira-log.txt", "madeira-log.prev.txt"].map { docs.appendingPathComponent($0) }
+            .filter { fm.fileExists(atPath: $0.path) } + sessionLogs(in: docs))
+            .sorted { modified($0) > modified($1) }
+        for url in files.prefix(40) {
+            guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { continue }
+            let text = String(decoding: data, as: UTF8.self)
+            for run in runs(of: title, in: text.split(separator: "\n", omittingEmptySubsequences: false)) where run.started {
+                let body = run.lines.joined(separator: "\n") + "\n"
+                guard body != now else { continue }
+                let folder = fm.temporaryDirectory.appendingPathComponent("GetHelpRun", isDirectory: true)
+                try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                let file = folder.appendingPathComponent("\(safeName(title))'s earlier run.txt")
+                guard (try? body.write(to: file, atomically: true, encoding: .utf8)) != nil else { return nil }
+                LogStore.shared.log("[get-help] earlier run: \(title) from \(url.lastPathComponent) (\(run.lines.count) lines)")
+                return file
+            }
+        }
+        return nil
+    }
+
+    /// Every run of `title` in a log's lines, newest first (see lastRun).
+    static func runs(of title: String, in lines: [Substring]) -> [(lines: [Substring], started: Bool)] {
+        var out: [(lines: [Substring], started: Bool)] = []
+        var upTo = lines.count
+        while upTo > 0, let run = lastRun(of: title, in: Array(lines[..<upTo])) {
+            out.append(run)
+            guard let start = lines[..<upTo].lastIndex(where: { $0 == run.lines.first! }) else { break }
+            upTo = start
+        }
+        return out
     }
 
     /// `title`'s last run in a log's lines: [run-start] #N <title> to [run-end] #N (or the end),

@@ -104,6 +104,46 @@ for t in sorted(ours):
         missing.append(key)
 check(not missing, f'every new text has six languages (missing: {missing})')
 
+# (game-log-pick) Get Help reads only the named game's last run, from whichever log has it.
+helper = (app / 'ClaudeHelp.swift').read_text()
+check('static func gameRunLog(title: String, in docs: URL) -> URL?' in helper
+      and '"madeira-log.txt", "madeira-log.prev.txt", LogSummary.gameLogName' in helper
+      and '.sorted { modified($0) > modified($1) }' in helper, 'all three logs are searched, newest file first')
+check('ClaudeHelp.logFor(title: title, in: docs)' in view and 'logFor(title: entry?.title, in: docs)' in helper,
+      'Get Help and Get Help from Claude both read the named game\'s run')
+check('guard let title, !title.isEmpty else { return chosenLog(in: docs) }' in helper, 'with no game (Settings), the old choice stays')
+check('phase = .failed(L(GetHelp.noRunMessage))' in view and 'noRun = true' in view and 'if !noRun {' in view,
+      'no run of the game: plain words, and no Try Again or Discord log that would send nothing')
+check(strings.get("We couldn't find a log of this game. Play it once until it goes wrong, then tap Get Help again.", {}).get('localizations', {}).keys() >= langs,
+      'the no-log words have six languages')
+
+# A Python mirror of ClaudeHelp.lastRun(of:in:).
+def last_run(title, lines):
+    for i in range(len(lines) - 1, -1, -1):
+        k = lines[i].find('[run-start] #')
+        if k < 0: continue
+        rest = lines[i][k + len('[run-start] #'):]
+        num = ''
+        for ch in rest:
+            if ch.isdigit(): num += ch
+            else: break
+        if not num or rest[len(num) + 1:].strip() != title.strip(): continue
+        end = len(lines) - 1
+        for j in range(i + 1, len(lines)):
+            if f'[run-end] #{num}' in lines[j]: end = j; break
+        run = lines[i:end + 1]
+        return run, any('Running full Wine sequence' in l or '[WineProc] Target exe: ' in l for l in run)
+    return None
+log = ['[10:00:00.000] [INFO] [run-start] #1 Stardew Valley', 'Running full Wine sequence', 'stardew line', '[run-end] #1',
+       '[10:05:00.000] [INFO] [run-start] #2 7 Days to Die', '[WineProc] Target exe: 7dLauncher.exe', 'E C8 Failed to mprotect', '[run-end] #2',
+       '[10:09:00.000] [INFO] [run-start] #3 Stardew Valley', 'held for a restart']
+r = last_run('7 Days to Die', log)
+check(r and r[0][0].endswith('#2 7 Days to Die') and r[0][-1] == '[run-end] #2' and r[1], "the named game's run, start to end, nothing of other games")
+r = last_run('Stardew Valley', log)
+check(r and r[0][0].endswith('#3 Stardew Valley') and not r[1], 'the newest run of that game; a held start is marked as not started')
+check(last_run('Slay the Spire 2', log) is None, 'a game with no run: nothing')
+check(last_run('7 Days', log) is None, 'a title must match exactly, not by its start')
+
 # (keep-reports-30) Reports are kept 30 days unless the player opts out; the screen says so.
 check('Text("Madeira keeps this report for 30 days, with personal details taken out, to find fixes.")' in view
       and 'Toggle("Don\'t keep my report", isOn: $dontKeep)' in view, 'the first screen says reports are kept and offers "Don\'t keep my report"')

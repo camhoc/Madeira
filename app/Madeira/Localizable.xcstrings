@@ -34840,6 +34840,46 @@
           }
         }
       }
+    },
+    "We couldn't find a log of this game. Play it once until it goes wrong, then tap Get Help again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wir haben kein Protokoll von diesem Spiel gefunden. Spiel es einmal, bis der Fehler auftritt, und tippe dann noch einmal auf „Hilfe holen“."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No encontramos un registro de este juego. Juega una vez hasta que falle y luego toca Obtener ayuda otra vez."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 게임의 로그를 찾지 못했습니다. 문제가 생길 때까지 한 번 플레이한 다음 도움 받기를 다시 탭하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não encontramos um registro deste jogo. Jogue uma vez até dar errado e toque em Obter ajuda de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мы не нашли журнал этой игры. Запустите её, пока не появится проблема, и снова нажмите «Получить помощь»."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我们找不到这个游戏的日志。请先玩一次直到出现问题，然后再点“获取帮助”。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -79,17 +79,26 @@ enum GetHelp {
     /// Reads the log, so it runs off the main thread; `game` and `device` are read on
     /// the main thread first (ClaudeHelp.gameText, ClaudeHelp.deviceLine).
     /// `shown` (get-help-auto): what Madeira showed the player (a launch error's words), first.
-    static func report(game: String?, device: String, shown: String? = nil) -> String {
+    /// `title` (game-log-pick): only that game's last run is read; with no run of it in any
+    /// log, the report says there is no log (and `foundRun` tells the sheet).
+    static func report(game: String?, title: String?, device: String, shown: String? = nil) -> String {
+        reportAndRun(game: game, title: title, device: device, shown: shown).text
+    }
+
+    static func reportAndRun(game: String?, title: String?, device: String, shown: String? = nil) -> (text: String, foundRun: Bool) {
         let fm = FileManager.default
-        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return "" }
-        let log = ClaudeHelp.chosenLog(in: docs).map(HelpReport.read)
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return ("", false) }
+        let log = ClaudeHelp.logFor(title: title, in: docs).map(HelpReport.read)
         let cfg = try? String(contentsOf: docs.appendingPathComponent(MadeiraConfig.fileName), encoding: .utf8)
         var text = HelpReport.text(build: BuildStamp.text, device: device, log: log, game: game, cfg: cfg)
         if let shown, !shown.isEmpty {
             text = "## What Madeira showed the player\n" + PrivacyScrub.text(shown) + "\n\n" + text
         }
-        return GetHelpCore.clip(text)
+        return (GetHelpCore.clip(text), log != nil)
     }
+
+    /// (game-log-pick) No log has this game's run: play it first.
+    static let noRunMessage = "We couldn't find a log of this game. Play it once until it goes wrong, then tap Get Help again."
 
     // MARK: The server
 
@@ -532,7 +541,7 @@ struct DiscordLogButton: View {
         let game = entry.map(ClaudeHelp.gameText)
         let device = ClaudeHelp.deviceLine()
         DispatchQueue.global(qos: .userInitiated).async {
-            let text = made ?? GetHelp.report(game: game, device: device, shown: shown)
+            let text = made ?? GetHelp.report(game: game, title: entry?.title, device: device, shown: shown)
             let url = DiscordLog.file(title: entry?.title, report: text)
             DispatchQueue.main.async {
                 busy = false
@@ -570,6 +579,8 @@ struct GetHelpSheet: View {
     @State private var phase: Phase = GetHelp.consented ? .sending : .consent
     @State private var report: String?
     @State private var dontKeep = GetHelp.dontKeep
+    /// (game-log-pick) No log has this game: no Try Again or Discord log (they would send no log).
+    @State private var noRun = false
     @State private var task: URLSessionDataTask?
     @State private var sentAt = Date()
     @State private var applied: GetHelp.Applied?
@@ -852,8 +863,10 @@ struct GetHelpSheet: View {
             Text("Do this instead".uppercased()).font(.subheadline.weight(.bold)).foregroundStyle(Color.accentColor).padding(.top, 24)
             Text("Tap Share Log for Discord and post the file in the Madeira Discord.").font(.title2.bold())
         } bottom: {
-            DiscordLogButton(entry: entry, report: report, shown: target.error, big: true)
-            if GetHelp.key != nil { greyButton(L("Try Again"), "arrow.clockwise", action: send) }
+            if !noRun {
+                DiscordLogButton(entry: entry, report: report, shown: target.error, big: true)
+                if GetHelp.key != nil { greyButton(L("Try Again"), "arrow.clockwise", action: send) }
+            }
             // Get Help from Claude: the messages above name it as the other way.
             ClaudeHelpButton(entry: entry).font(.subheadline)
         }
@@ -879,11 +892,19 @@ struct GetHelpSheet: View {
         let game = entry.map(ClaudeHelp.gameText)
         let device = ClaudeHelp.deviceLine()
         let shown = target.error
+        let title = target.title
         let sendWhenReady = phase == .sending
         DispatchQueue.global(qos: .userInitiated).async {
-            let text = GetHelp.report(game: game, device: device, shown: shown)
+            let made = GetHelp.reportAndRun(game: game, title: title, device: device, shown: shown)
             DispatchQueue.main.async {
-                report = text
+                report = made.text
+                // (game-log-pick) No run of this game in any log: say so instead of sending another game's log.
+                if !made.foundRun {
+                    LogStore.shared.log("[get-help] log: no run of \(title) in any log")
+                    noRun = true
+                    phase = .failed(L(GetHelp.noRunMessage))
+                    return
+                }
                 if sendWhenReady { send() }
             }
         }

@@ -224,7 +224,7 @@ struct ShareLogsButton: View {
             let game = entry.map(ClaudeHelp.gameText)
             let device = ClaudeHelp.deviceLine()
             DispatchQueue.global(qos: .userInitiated).async {
-                let url = DiscordLog.file(title: entry?.title, report: GetHelp.report(game: game, device: device))
+                let url = DiscordLog.file(title: entry?.title, report: GetHelp.report(game: game, title: entry?.title, device: device))
                 DispatchQueue.main.async {
                     busy = false
                     if let url { shared = SharedLogs(urls: [url]) } else { failed = L("Madeira couldn't write the file. Try again.") }

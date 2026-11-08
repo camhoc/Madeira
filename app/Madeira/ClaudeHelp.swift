@@ -82,7 +82,7 @@ enum ClaudeHelp {
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let guide = bestGuide()
-        let log = chosenLog(in: docs).map(HelpReport.read)
+        let log = logFor(title: entry?.title, in: docs).map(HelpReport.read)
         let cfg = try? String(contentsOf: docs.appendingPathComponent(MadeiraConfig.fileName), encoding: .utf8)
         let report = HelpReport.text(build: BuildStamp.text, device: device, log: log,
                                      game: game, cfg: cfg)
@@ -98,6 +98,66 @@ enum ClaudeHelp {
         LogStore.shared.log("[claude-help] share: \(name) (\(log?.name ?? "no log"), \(log?.lines ?? 0) lines -> "
                             + "\((try? fm.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0) bytes)")
         return [file]
+    }
+
+    /// (game-log-pick) The log for `title`: its newest run in this app run's log, the previous
+    /// app run's or the last game log (newest file first), cut from its [run-start] to its
+    /// [run-end] and written to a small file HelpReport reads. A run that reached Wine wins over
+    /// a newer one that never started (held for a restart). nil when no log has the game, so
+    /// Get Help never sends another game's log.
+    static func gameRunLog(title: String, in docs: URL) -> URL? {
+        let fm = FileManager.default
+        func modified(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
+        let files = ["madeira-log.txt", "madeira-log.prev.txt", LogSummary.gameLogName]
+            .map { docs.appendingPathComponent($0) }
+            .filter { fm.fileExists(atPath: $0.path) }
+            .sorted { modified($0) > modified($1) }
+        var fallback: (url: URL, lines: [Substring])?
+        for url in files {
+            guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { continue }
+            let text = String(decoding: data, as: UTF8.self)
+            guard let run = lastRun(of: title, in: text.split(separator: "\n", omittingEmptySubsequences: false)) else { continue }
+            if run.started {
+                return writeRun(run.lines, title: title, from: url)
+            }
+            if fallback == nil { fallback = (url, run.lines) }
+        }
+        return fallback.flatMap { writeRun($0.lines, title: title, from: $0.url) }
+    }
+
+    /// `title`'s last run in a log's lines: [run-start] #N <title> to [run-end] #N (or the end),
+    /// and whether it reached Wine. Host-tested in Python (check-get-help.py mirrors it).
+    static func lastRun(of title: String, in lines: [Substring]) -> (lines: [Substring], started: Bool)? {
+        let want = title.trimmingCharacters(in: .whitespaces)
+        for i in lines.indices.reversed() {
+            guard let r = lines[i].range(of: "[run-start] #") else { continue }
+            let rest = lines[i][r.upperBound...]
+            let number = rest.prefix { $0.isNumber }
+            guard !number.isEmpty, rest.dropFirst(number.count + 1).trimmingCharacters(in: .whitespaces) == want else { continue }
+            let endMarker = "[run-end] #\(number)"
+            var end = lines.count - 1
+            for j in (i + 1)..<max(i + 1, lines.count) where lines[j].contains(endMarker) { end = j; break }
+            let run = Array(lines[i...end])
+            let started = run.contains { $0.contains("Running full Wine sequence") || $0.contains("[WineProc] Target exe: ") }
+            return (run, started)
+        }
+        return nil
+    }
+
+    private static func writeRun(_ lines: [Substring], title: String, from url: URL) -> URL? {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("GetHelpRun", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("\(url.lastPathComponent), \(safeName(title))'s last run.txt")
+        guard (try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)) != nil else { return nil }
+        LogStore.shared.log("[get-help] log: \(title)'s last run from \(url.lastPathComponent) (\(lines.count) lines)")
+        return file
+    }
+
+    /// The log to read: `title`'s own last run when a game is named (nil when no log has it),
+    /// otherwise chosenLog (Settings, no game).
+    static func logFor(title: String?, in docs: URL) -> URL? {
+        guard let title, !title.isEmpty else { return chosenLog(in: docs) }
+        return gameRunLog(title: title, in: docs)
     }
 
     /// This run's log while it has a game in it (a session running, or just

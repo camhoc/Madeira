@@ -766,7 +766,9 @@ enum GetHelpUpload {
             texts.append(("madeira.cfg.txt", PrivacyScrub.text(cfg)))
         }
         texts.append(("files.txt", fileList(windowsPath)))
-        let url = LogFiles.shareFolder.appendingPathComponent("get-help-upload.zip")
+        // Its own name per upload: a second look starts another upload while the first is still
+        // writing (a shared name cut the first zip short, Wave 21).
+        let url = LogFiles.shareFolder.appendingPathComponent("get-help-upload-\(UUID().uuidString).zip")
         var cap = firstLogCap
         for _ in 0..<6 {
             try? FileManager.default.removeItem(at: url)
@@ -780,12 +782,14 @@ enum GetHelpUpload {
                 try zip.finish()
             } catch {
                 LogStore.shared.log("[get-help] upload zip failed: \(error)", level: .error)
+                try? FileManager.default.removeItem(at: url)
                 return nil
             }
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? Int.max
             if size <= maxZip { return url }
             cap /= 2
         }
+        try? FileManager.default.removeItem(at: url)
         return nil
     }
 

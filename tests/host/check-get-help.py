@@ -146,9 +146,9 @@ check(last_run('Slay the Spire 2', log) is None, 'a game with no run: nothing')
 check(last_run('7 Days', log) is None, 'a title must match exactly, not by its start')
 
 # (keep-reports-30) Reports are kept 30 days unless the player opts out; the screen says so.
-check('Text("Madeira keeps this report for 30 days, with personal details taken out, to find fixes.")' in view
-      and 'Toggle("Don\'t keep my report", isOn: $dontKeep)' in view, 'the first screen says reports are kept and offers "Don\'t keep my report"')
-check('keep_report: !dontKeep)' in view and 'var keep_policy: Int = 2' in core, 'the report is kept unless the player opted out, and the server is told the screen says so')
+check('Text("Your logs go to Sentry, with all personal details taken out.")' in view
+      and "Don't keep my report" not in view and 'dontKeep' not in view, 'the first screen says reports and logs are kept; no opt-out switch (Cameron, Nov 8)')
+check('keep_report: true)' in view and 'var keep_policy: Int = 2' in core, 'the report is kept unless the player opted out, and the server is told the screen says so')
 check('"get-help-consented-2"' in view, 'players who agreed to the old screen see the new one once')
 check('7 days' not in view, 'no screen still promises "only 7 days, only if ticked"')
 
@@ -262,7 +262,7 @@ _view2 = (root / 'app/Madeira/GetHelpView.swift').read_text()
 _core2 = (root / 'app/Madeira/GetHelp.swift').read_text()
 check('static let maxZip = 38 * 1024 * 1024' in _view2 and 'appendingPathComponent("upload")' in _view2
       and '"x-request-id"' in _view2, 'Get Help uploads one zip under 38 MB to /upload with the request id')
-check('if !dontKeep, let id = answer.request_id, let report' in _view2, 'the zip goes only when the report is kept, for the answer shown')
+check('if let id = answer.request_id, let report {' in _view2 and 'dontKeep' not in _view2, 'the zip always goes, for the answer shown')
 check(all(n in _view2 for n in ['"report.txt"', '"game-run.txt"', '"madeira-log.txt"', '"madeira.cfg.txt"', '"game-config.txt"', '"device.txt"', '"files.txt"']),
       'the zip holds the report, both logs, both configs, the device and the file list')
 check('PrivacyScrub.line(raw)' in _view2 and 'PrivacyScrub.text(cfg)' in _view2 and 'PrivacyScrub.text(path)' in _view2,

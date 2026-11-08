@@ -34801,42 +34801,42 @@
         }
       }
     },
-    "Madeira keeps this report for 30 days, with personal details taken out, to find fixes.": {
+    "Your logs go to Sentry, with all personal details taken out.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Madeira bewahrt diesen Bericht 30 Tage lang auf, ohne persönliche Daten, um Lösungen zu finden."
+            "value": "Ihre Logs gehen an Sentry, alle persönlichen Daten werden vorher entfernt."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Madeira guarda este informe durante 30 días, sin datos personales, para encontrar soluciones."
+            "value": "Tus registros se envían a Sentry, sin ningún dato personal."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Madeira는 해결 방법을 찾기 위해 개인 정보를 뺀 이 보고서를 30일 동안 보관합니다."
+            "value": "로그는 모든 개인 정보를 제거한 뒤 Sentry로 전송됩니다."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Madeira guarda este relatório por 30 dias, sem dados pessoais, para encontrar soluções."
+            "value": "Seus logs vão para o Sentry, sem nenhum dado pessoal."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Madeira хранит этот отчёт 30 дней, без личных данных, чтобы находить решения."
+            "value": "Ваши журналы отправляются в Sentry без каких-либо личных данных."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Madeira 会将此报告（已去除个人信息）保存 30 天，用于寻找修复方法。"
+            "value": "你的日志会发送到 Sentry，所有个人信息均已去除。"
           }
         }
       }

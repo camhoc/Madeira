@@ -66,12 +66,6 @@ enum GetHelp {
         get { defaults.bool(forKey: "get-help-consented-2") }
         set { defaults.set(newValue, forKey: "get-help-consented-2") }
     }
-    /// (keep-reports-30) "Don't keep my report": off, so the scrubbed report is kept 30 days
-    /// to find fixes (the server's keep_policy 2), unless the player turns it on.
-    static var dontKeep: Bool {
-        get { defaults.bool(forKey: "get-help-dont-keep") }
-        set { defaults.set(newValue, forKey: "get-help-dont-keep") }
-    }
 
     // MARK: The report
 
@@ -758,7 +752,6 @@ struct GetHelpSheet: View {
     enum Page: Equatable { case step(String), apply([GetHelpCore.ConfigLine]), last }
     @State private var phase: Phase = GetHelp.consented ? .sending : .consent
     @State private var report: String?
-    @State private var dontKeep = GetHelp.dontKeep
     /// (game-log-pick) No log has this game: no Try Again or Discord log (they would send no log).
     @State private var noRun = false
     @State private var task: URLSessionDataTask?
@@ -875,9 +868,7 @@ struct GetHelpSheet: View {
             .modifier(GetHelpButtonStyle(prominent: true))
             .disabled(report == nil)
             Button("See What's Sent") { seeReport = true }.disabled(report == nil)
-            Text("Madeira keeps this report for 30 days, with personal details taken out, to find fixes.")
-                .font(.footnote).foregroundStyle(.secondary)
-            Toggle("Don't keep my report", isOn: $dontKeep)
+            Text("Your logs go to Sentry, with all personal details taken out.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -1096,13 +1087,12 @@ struct GetHelpSheet: View {
     private func send() {
         guard let report else { phase = .sending; return }
         GetHelp.consented = true
-        GetHelp.dontKeep = dontKeep
         phase = .sending
         sentAt = Date()
         applied = nil; helped = nil; page = 0
         lookingCloser = false
         var request = GetHelpCore.Request(install_id: GetHelp.installID, game: target.title, app_version: BuildStamp.text,
-                                          reason: target.reason, report: report, keep_report: !dontKeep)
+                                          reason: target.reason, report: report, keep_report: true)
         if let places { request.can_send = GetHelpFiles.available(places) }
         task?.cancel()
         task = GetHelp.send(request) { outcome, _ in
@@ -1123,7 +1113,7 @@ struct GetHelpSheet: View {
         lookingCloser = false
         // (sentry-full-log) The answer shown (round 2's, or round 1's when there was none) sends the
         // full logs to Sentry with that request's kept report, in the background.
-        if !dontKeep, let id = answer.request_id, let report {
+        if let id = answer.request_id, let report {
             GetHelpUpload.send(requestID: id, title: target.title, windowsPath: windowsPath, report: report,
                                gameText: entry.map(ClaudeHelp.gameText))
         }

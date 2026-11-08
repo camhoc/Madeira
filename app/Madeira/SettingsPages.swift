@@ -246,13 +246,13 @@ struct SettingsPageView: View {
         case .advanced:
             Section {
                 Toggle("Extended logging", isOn: $input.diagnostics)
-                // ClaudeHelp.swift: one file with the fixes guide and the player's report, for a chat.
-                ClaudeHelpButton(entry: nil)
+                // GetHelpView.swift: the scrubbed report as one .txt for the Madeira Discord (Cameron, Nov 8).
+                DiscordLogButton(entry: nil, row: true)
                 NavigationLink { Form { LogsSection() }.navigationTitle("Logs") } label: {
                     Label("Logs", systemImage: "doc.text.magnifyingglass")      // LogsView.swift
                 }
             } header: { Text("Diagnostics") } footer: {
-                Text("Get Help from Claude makes one small file: a guide to known fixes, your settings and the key lines of the last game log, with personal details taken out. For one game's config too, use the button on its Game details page.")
+                Text("Save copy for Discord makes one text file (up to 5 MB) with the last game's log and your settings, with personal details taken out. Post it in the Madeira Discord.")
             }
             Section {
                 Button("All settings") { sheet = .allSettings }

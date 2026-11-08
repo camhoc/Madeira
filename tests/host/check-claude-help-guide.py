@@ -84,11 +84,11 @@ check(project.count('/* ClaudeHelp.swift in Sources */') == 2 and project.count(
       'ClaudeHelp.swift is compiled into the app')
 check('ClaudeHelp.install()' in main, 'the guide is copied into Documents when the app starts')
 helpview = (app / 'GetHelpView.swift').read_text(encoding='utf-8')
-check(library.count('ClaudeHelpButton(entry: entry)') == 0 and 'ClaudeHelpButton(entry: entry)' in helpview
-      and library.count('ClaudeHelpButton(entry: nil)') == 1,
-      'the Get Help sheet (with the game) and Settings > Diagnostics (without one) offer Get Help from Claude')
+check('ClaudeHelpButton(' not in library and 'ClaudeHelpButton(' not in helpview
+      and library.count('DiscordLogButton(entry: nil, row: true)') == 1,
+      'Get Help and Settings > Diagnostics offer Save copy for Discord instead of Get Help from Claude (Cameron, Nov 8)')
 pages = (app / 'SettingsPages.swift').read_text(encoding='utf-8')
-check(pages.count('ClaudeHelpButton(entry: nil)') == 1, 'the Advanced settings page offers Get Help from Claude under Diagnostics')
+check(pages.count('DiscordLogButton(entry: nil, row: true)') == 1 and 'ClaudeHelpButton(' not in pages, 'the Advanced settings page offers Save copy for Discord under Diagnostics')
 check('GameProfile(windowsPath: entry.windowsPath).text' in helper and 'LibraryPrefs.sharedSwitches(entry.windowsPath)' in helper,
       "the game's file holds its own config and its Game details switches")
 report = (app / 'HelpReport.swift').read_text(encoding='utf-8')

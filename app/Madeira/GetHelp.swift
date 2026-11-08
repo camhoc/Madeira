@@ -90,10 +90,10 @@ enum GetHelpCore {
     }
 
     // Plain words for what the server can't say itself.
-    static let offlineMessage = "Get Help needs the internet. Check your Wi-Fi or mobile data and try again, or use Get Help from Claude."
-    static let slowMessage = "Get Help took too long to answer. Try again in a minute, or use Get Help from Claude."
-    static let notSetUpMessage = "Get Help isn't set up in this copy of Madeira. Use Get Help from Claude instead."
-    static let badAnswerMessage = "Something went wrong reading the answer. Try again, or use Get Help from Claude."
+    static let offlineMessage = "Get Help needs the internet. Check your Wi-Fi or mobile data and try again, or tap Save copy for Discord."
+    static let slowMessage = "Get Help took too long to answer. Try again in a minute, or tap Save copy for Discord."
+    static let notSetUpMessage = "Get Help isn't set up in this copy of Madeira. Tap Save copy for Discord instead."
+    static let badAnswerMessage = "Something went wrong reading the answer. Try again, or tap Save copy for Discord."
     static let notMadeiraAnswer = "I can only help with games in Madeira."
 
     /// The report cut to `max` UTF-16 units (the server measures it in JavaScript):

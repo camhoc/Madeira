@@ -10321,42 +10321,42 @@
         }
       }
     },
-    "Get Help from Claude makes one small file: a guide to known fixes, your settings and the key lines of the last game log, with personal details taken out. For one game's config too, use the button on its Game details page.": {
+    "Save copy for Discord makes one text file (up to 5 MB) with the last game's log and your settings, with personal details taken out. Post it in the Madeira Discord.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hilfe von Claude holen erstellt eine kleine Datei: eine Anleitung zu bekannten Lösungen, deine Einstellungen und die wichtigen Zeilen des letzten Spielprotokolls, ohne persönliche Daten. Für die Konfiguration eines Spiels nutze die Taste auf dessen Spieldetails-Seite."
+            "value": "„Kopie für Discord speichern“ erstellt eine Textdatei (bis 5 MB) mit dem Protokoll des letzten Spiels und deinen Einstellungen, ohne persönliche Daten. Poste sie im Madeira-Discord."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pedir ayuda a Claude crea un solo archivo pequeño: una guía de soluciones conocidas, tus ajustes y las líneas clave del último registro de juego, sin datos personales. Para incluir también la configuración de un juego, usa el botón de su página de detalles."
+            "value": "Guardar copia para Discord crea un archivo de texto (hasta 5 MB) con el registro del último juego y tus ajustes, sin datos personales. Publícalo en el Discord de Madeira."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude에게 도움 받기는 작은 파일 하나를 만듭니다. 알려진 해결 방법 안내, 설정, 마지막 게임 로그의 핵심 줄이 들어 있으며 개인 정보는 제거됩니다. 게임 하나의 설정도 함께 보내려면 그 게임의 게임 세부 정보 페이지에 있는 버튼을 사용하세요."
+            "value": "Discord용 사본 저장은 마지막 게임 로그와 설정을 담은 텍스트 파일(최대 5MB)을 개인 정보를 뺀 채로 만듭니다. Madeira Discord에 올려 주세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pedir ajuda ao Claude cria um único arquivo pequeno: um guia de correções conhecidas, suas configurações e as linhas principais do último registro de jogo, sem dados pessoais. Para incluir também a configuração de um jogo, use o botão na página de detalhes dele."
+            "value": "Salvar cópia para o Discord cria um arquivo de texto (até 5 MB) com o log do último jogo e suas configurações, sem dados pessoais. Poste no Discord do Madeira."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "«Помощь от Claude» создаёт один небольшой файл: руководство по известным исправлениям, ваши настройки и главные строки последнего журнала игры, без личных данных. Чтобы добавить настройки одной игры, нажмите эту кнопку на странице сведений об игре."
+            "value": "«Сохранить копию для Discord» создаёт текстовый файл (до 5 МБ) с журналом последней игры и вашими настройками, без личных данных. Опубликуйте его в Discord Madeira."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "「向 Claude 求助」会生成一个小文件：已知修复指南、你的设置和上次游戏日志中的关键行，并去除个人信息。若还要带上某个游戏的配置，请用它「游戏详情」页上的按钮。"
+            "value": "“保存副本用于 Discord”会生成一个文本文件（最多 5 MB），包含上次游戏的日志和你的设置，并去掉个人信息。请把它发到 Madeira Discord。"
           }
         }
       }
@@ -33441,162 +33441,162 @@
         }
       }
     },
-    "Get Help needs the internet. Check your Wi-Fi or mobile data and try again, or use Get Help from Claude.": {
+    "Get Help needs the internet. Check your Wi-Fi or mobile data and try again, or tap Save copy for Discord.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "„Hilfe holen“ braucht Internet. Prüfe WLAN oder mobile Daten und versuch es noch einmal, oder nutze „Get Help from Claude“."
+            "value": "„Hilfe holen“ braucht Internet. Prüfe WLAN oder mobile Daten und versuch es noch einmal, oder nutze „Kopie für Discord speichern“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obtener ayuda necesita internet. Revisa tu Wi-Fi o datos móviles e inténtalo de nuevo, o usa Get Help from Claude."
+            "value": "Obtener ayuda necesita internet. Revisa tu Wi-Fi o datos móviles e inténtalo de nuevo, o toca Guardar copia para Discord."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "도움 받기에는 인터넷이 필요합니다. Wi-Fi나 모바일 데이터를 확인하고 다시 시도하거나 Get Help from Claude를 사용하세요."
+            "value": "도움 받기에는 인터넷이 필요합니다. Wi-Fi나 모바일 데이터를 확인하고 다시 시도하거나 Discord용 사본 저장을 탭하세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obter ajuda precisa de internet. Confira o Wi-Fi ou os dados móveis e tente de novo, ou use o Get Help from Claude."
+            "value": "Obter ajuda precisa de internet. Confira o Wi-Fi ou os dados móveis e tente de novo, ou toque em Salvar cópia para o Discord."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Для «Получить помощь» нужен интернет. Проверьте Wi-Fi или мобильные данные и попробуйте снова, или используйте Get Help from Claude."
+            "value": "Для «Получить помощь» нужен интернет. Проверьте Wi-Fi или мобильные данные и попробуйте снова, или используйте «Сохранить копию для Discord»."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "“获取帮助”需要联网。请检查 Wi-Fi 或蜂窝数据后再试，或使用 Get Help from Claude。"
+            "value": "“获取帮助”需要联网。请检查 Wi-Fi 或蜂窝数据后再试，或点按“保存副本用于 Discord”。"
           }
         }
       }
     },
-    "Get Help took too long to answer. Try again in a minute, or use Get Help from Claude.": {
+    "Get Help took too long to answer. Try again in a minute, or tap Save copy for Discord.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "„Hilfe holen“ hat zu lange gebraucht. Versuch es in einer Minute noch einmal, oder nutze „Get Help from Claude“."
+            "value": "„Hilfe holen“ hat zu lange gebraucht. Versuch es in einer Minute noch einmal, oder nutze „Kopie für Discord speichern“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obtener ayuda tardó demasiado en responder. Inténtalo de nuevo en un minuto, o usa Get Help from Claude."
+            "value": "Obtener ayuda tardó demasiado en responder. Inténtalo de nuevo en un minuto, o toca Guardar copia para Discord."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "도움 받기의 응답이 너무 오래 걸렸습니다. 1분 후 다시 시도하거나 Get Help from Claude를 사용하세요."
+            "value": "도움 받기의 응답이 너무 오래 걸렸습니다. 1분 후 다시 시도하거나 Discord용 사본 저장을 탭하세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obter ajuda demorou demais para responder. Tente de novo daqui a um minuto, ou use o Get Help from Claude."
+            "value": "Obter ajuda demorou demais para responder. Tente de novo daqui a um minuto, ou toque em Salvar cópia para o Discord."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "«Получить помощь» отвечала слишком долго. Попробуйте через минуту или используйте Get Help from Claude."
+            "value": "«Получить помощь» отвечала слишком долго. Попробуйте через минуту или используйте «Сохранить копию для Discord»."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "“获取帮助”响应时间过长。请一分钟后再试，或使用 Get Help from Claude。"
+            "value": "“获取帮助”响应时间过长。请一分钟后再试，或点按“保存副本用于 Discord”。"
           }
         }
       }
     },
-    "Get Help isn't set up in this copy of Madeira. Use Get Help from Claude instead.": {
+    "Get Help isn't set up in this copy of Madeira. Tap Save copy for Discord instead.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "„Hilfe holen“ ist in dieser Madeira-Kopie nicht eingerichtet. Nutze stattdessen „Get Help from Claude“."
+            "value": "„Hilfe holen“ ist in dieser Madeira-Kopie nicht eingerichtet. Nutze stattdessen „Kopie für Discord speichern“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obtener ayuda no está configurado en esta copia de Madeira. Usa Get Help from Claude."
+            "value": "Obtener ayuda no está configurado en esta copia de Madeira. Usa Guardar copia para Discord."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 Madeira에는 도움 받기가 설정되어 있지 않습니다. 대신 Get Help from Claude를 사용하세요."
+            "value": "이 Madeira에는 도움 받기가 설정되어 있지 않습니다. 대신 Discord용 사본 저장을 탭하세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obter ajuda não está configurado nesta cópia do Madeira. Use o Get Help from Claude."
+            "value": "Obter ajuda não está configurado nesta cópia do Madeira. Use o Salvar cópia para o Discord."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В этой копии Madeira «Получить помощь» не настроена. Используйте Get Help from Claude."
+            "value": "В этой копии Madeira «Получить помощь» не настроена. Используйте «Сохранить копию для Discord»."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此 Madeira 副本未设置“获取帮助”。请改用 Get Help from Claude。"
+            "value": "此 Madeira 副本未设置“获取帮助”。请改用 “保存副本用于 Discord”。"
           }
         }
       }
     },
-    "Something went wrong reading the answer. Try again, or use Get Help from Claude.": {
+    "Something went wrong reading the answer. Try again, or tap Save copy for Discord.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beim Lesen der Antwort ist etwas schiefgegangen. Versuch es noch einmal, oder nutze „Get Help from Claude“."
+            "value": "Beim Lesen der Antwort ist etwas schiefgegangen. Versuch es noch einmal, oder nutze „Kopie für Discord speichern“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Algo salió mal al leer la respuesta. Inténtalo de nuevo, o usa Get Help from Claude."
+            "value": "Algo salió mal al leer la respuesta. Inténtalo de nuevo, o toca Guardar copia para Discord."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "답변을 읽는 중 문제가 생겼습니다. 다시 시도하거나 Get Help from Claude를 사용하세요."
+            "value": "답변을 읽는 중 문제가 생겼습니다. 다시 시도하거나 Discord용 사본 저장을 탭하세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Algo deu errado ao ler a resposta. Tente de novo, ou use o Get Help from Claude."
+            "value": "Algo deu errado ao ler a resposta. Tente de novo, ou toque em Salvar cópia para o Discord."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось прочитать ответ. Попробуйте ещё раз или используйте Get Help from Claude."
+            "value": "Не удалось прочитать ответ. Попробуйте ещё раз или используйте «Сохранить копию для Discord»."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "读取回答时出错。请再试一次，或使用 Get Help from Claude。"
+            "value": "读取回答时出错。请再试一次，或点按“保存副本用于 Discord”。"
           }
         }
       }
@@ -34121,42 +34121,42 @@
         }
       }
     },
-    "Makes one small text file. Post it in the Madeira Discord.": {
+    "Makes one text file with the whole log. Post it in the Madeira Discord.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Erstellt eine kleine Textdatei. Poste sie im Madeira-Discord."
+            "value": "Erstellt eine Textdatei mit dem ganzen Protokoll. Poste sie im Madeira-Discord."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Crea un pequeño archivo de texto. Publícalo en el Discord de Madeira."
+            "value": "Crea un archivo de texto con el registro completo. Publícalo en el Discord de Madeira."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "작은 텍스트 파일 하나를 만듭니다. Madeira Discord에 올려 주세요."
+            "value": "전체 로그가 담긴 텍스트 파일을 만듭니다. Madeira Discord에 올려 주세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cria um pequeno arquivo de texto. Poste no Discord do Madeira."
+            "value": "Cria um arquivo de texto com o log completo. Poste no Discord do Madeira."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Создаёт один небольшой текстовый файл. Опубликуйте его в Discord Madeira."
+            "value": "Создаёт текстовый файл с полным журналом. Опубликуйте его в Discord Madeira."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "生成一个小文本文件。请发到 Madeira 的 Discord。"
+            "value": "生成一个包含完整日志的文本文件。请把它发到 Madeira Discord。"
           }
         }
       }
@@ -34281,82 +34281,82 @@
         }
       }
     },
-    "Share Log for Discord": {
+    "Save copy for Discord": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Protokoll für Discord teilen"
+            "value": "Kopie für Discord speichern"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compartir registro para Discord"
+            "value": "Guardar copia para Discord"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Discord용 로그 공유"
+            "value": "Discord용 사본 저장"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compartilhar log para o Discord"
+            "value": "Salvar cópia para o Discord"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Поделиться журналом для Discord"
+            "value": "Сохранить копию для Discord"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "分享日志到 Discord"
+            "value": "保存副本用于 Discord"
           }
         }
       }
     },
-    "Share Logs makes one small text file with the important lines of the last game's log and your settings, with personal details taken out. Post it in the Madeira Discord. To send a whole log, tap it below and share it.": {
+    "Share Logs makes one text file (up to 5 MB) with the last game's log and your settings, with personal details taken out. Post it in the Madeira Discord. To send another log, tap it below and share it.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Protokolle teilen erstellt eine kleine Textdatei mit den wichtigen Zeilen aus dem Protokoll des letzten Spiels und deinen Einstellungen, ohne persönliche Daten. Poste sie im Madeira-Discord. Um ein ganzes Protokoll zu senden, tippe es unten an und teile es."
+            "value": "„Protokolle teilen“ erstellt eine Textdatei (bis 5 MB) mit dem Protokoll des letzten Spiels und deinen Einstellungen, ohne persönliche Daten. Poste sie im Madeira-Discord. Um ein anderes Protokoll zu senden, tippe es unten an und teile es."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compartir registros crea un pequeño archivo de texto con las líneas importantes del registro del último juego y tus ajustes, sin datos personales. Publícalo en el Discord de Madeira. Para enviar un registro completo, tócalo abajo y compártelo."
+            "value": "Compartir registros crea un archivo de texto (hasta 5 MB) con el registro del último juego y tus ajustes, sin datos personales. Publícalo en el Discord de Madeira. Para enviar otro registro, tócalo abajo y compártelo."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "로그 공유는 마지막 게임 로그의 중요한 줄과 설정을 담은 작은 텍스트 파일 하나를 만들며, 개인 정보는 빠집니다. Madeira Discord에 올려 주세요. 전체 로그를 보내려면 아래에서 탭해 공유하세요."
+            "value": "로그 공유는 마지막 게임 로그와 설정을 담은 텍스트 파일(최대 5MB)을 개인 정보를 뺀 채로 만듭니다. Madeira Discord에 올려 주세요. 다른 로그를 보내려면 아래에서 눌러 공유하세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compartilhar logs cria um pequeno arquivo de texto com as linhas importantes do log do último jogo e suas configurações, sem dados pessoais. Poste no Discord do Madeira. Para enviar um log inteiro, toque nele abaixo e compartilhe."
+            "value": "Compartilhar logs cria um arquivo de texto (até 5 MB) com o log do último jogo e suas configurações, sem dados pessoais. Poste no Discord do Madeira. Para enviar outro log, toque nele abaixo e compartilhe."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "«Поделиться журналами» создаёт один небольшой текстовый файл с важными строками журнала последней игры и вашими настройками, без личных данных. Опубликуйте его в Discord Madeira. Чтобы отправить весь журнал, нажмите на него ниже и поделитесь."
+            "value": "«Поделиться журналами» создаёт текстовый файл (до 5 МБ) с журналом последней игры и вашими настройками, без личных данных. Опубликуйте его в Discord Madeira. Чтобы отправить другой журнал, нажмите на него ниже и поделитесь."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "“分享日志”会生成一个小文本文件，包含上一个游戏日志中的重要内容和你的设置，个人信息已去除。请发到 Madeira 的 Discord。要发送完整日志，请点按下方的日志并分享。"
+            "value": "“分享日志”会生成一个文本文件（最多 5 MB），包含上次游戏的日志和你的设置，并去掉个人信息。请把它发到 Madeira Discord。要发送其他日志，请点按下面的日志并分享。"
           }
         }
       }
@@ -34401,82 +34401,82 @@
         }
       }
     },
-    "Still stuck? Share Log for Discord": {
+    "Still stuck? Save copy for Discord": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Immer noch Probleme? Protokoll für Discord teilen"
+            "value": "Immer noch Probleme? Kopie für Discord speichern"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "¿Sigues atascado? Compartir registro para Discord"
+            "value": "¿Sigues atascado? Guardar copia para Discord"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "아직 안 되나요? Discord용 로그 공유"
+            "value": "아직 안 되나요? Discord용 사본 저장"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ainda com problema? Compartilhar log para o Discord"
+            "value": "Ainda com problema? Salvar cópia para o Discord"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Всё ещё не работает? Поделиться журналом для Discord"
+            "value": "Всё ещё не работает? Сохранить копию для Discord"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还是不行？分享日志到 Discord"
+            "value": "还是不行？保存副本用于 Discord"
           }
         }
       }
     },
-    "Tap Share Log for Discord and post the file in the Madeira Discord.": {
+    "Tap Save copy for Discord and post the file in the Madeira Discord.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tippe auf Protokoll für Discord teilen und poste die Datei im Madeira-Discord."
+            "value": "Tippe auf Kopie für Discord speichern und poste die Datei im Madeira-Discord."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toca Compartir registro para Discord y publica el archivo en el Discord de Madeira."
+            "value": "Toca Guardar copia para Discord y publica el archivo en el Discord de Madeira."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Discord용 로그 공유를 탭하고 파일을 Madeira Discord에 올려 주세요."
+            "value": "Discord용 사본 저장을 탭하고 파일을 Madeira Discord에 올려 주세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toque em Compartilhar log para o Discord e poste o arquivo no Discord do Madeira."
+            "value": "Toque em Salvar cópia para o Discord e poste o arquivo no Discord do Madeira."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Нажмите «Поделиться журналом для Discord» и опубликуйте файл в Discord Madeira."
+            "value": "Нажмите «Сохранить копию для Discord» и опубликуйте файл в Discord Madeira."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点按“分享日志到 Discord”，然后把文件发到 Madeira 的 Discord。"
+            "value": "点按“保存副本用于 Discord”，然后把文件发到 Madeira Discord。"
           }
         }
       }

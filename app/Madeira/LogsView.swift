@@ -206,8 +206,9 @@ private struct SharedLogs: Identifiable {
     let urls: [URL]
 }
 
-/// "Share Logs": (get-help-auto) one plain "<game> log.txt", the same short scrubbed report Get
-/// Help sends (DiscordLog, GetHelpView.swift), made in the background. Not a .zip any more: the
+/// "Share Logs": (get-help-auto) one plain "<game> log.txt", the same file as Save copy for Discord
+/// (DiscordLog, GetHelpView.swift): Get Help's short scrubbed report plus (discord-full-log) the
+/// whole scrubbed log, up to 5 MB, made in the background. Not a .zip any more: the
 /// Madeira Discord's bot deletes zips, and Discord shows a .txt. LogFiles.bundle stays for
 /// anyone who wants the whole logs (the rows below share each one).
 struct ShareLogsButton: View {
@@ -253,7 +254,7 @@ struct LogsSection: View {
         Section {
             ShareLogsButton()
         } footer: {
-            Text("Share Logs makes one small text file with the important lines of the last game's log and your settings, with personal details taken out. Post it in the Madeira Discord. To send a whole log, tap it below and share it.")
+            Text("Share Logs makes one text file (up to 5 MB) with the last game's log and your settings, with personal details taken out. Post it in the Madeira Discord. To send another log, tap it below and share it.")
         }
         .onAppear { reload() }
         Section {

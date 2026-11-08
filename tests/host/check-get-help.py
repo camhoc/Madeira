@@ -73,8 +73,9 @@ check('guard GetHelp.enabled, GetHelp.offers else { return false }' in view, 'en
 check('if shared.shownJustNow(title)' in view, 'the "<game> Stopped" offer does not ask again after Get Help opened')
 check('model.stopStartToLibrary()' in view, 'closing Get Help over the starting screen goes back to the library')
 check('case step(String), apply([GetHelpCore.ConfigLine]), last' in view, 'the answer is a walkthrough')
-check('" log.txt"' in view and 'DiscordLog.file(title: entry?.title' in (root / 'app/Madeira/LogsView.swift').read_text(), 'Share Log for Discord and Share Logs make a .txt, not a .zip')
-check('ClaudeHelpButton(entry: entry)' not in lib and 'ClaudeHelpButton(entry: entry)' in view, 'Get Help from Claude moved into the Get Help sheet')
+check('" log.txt"' in view and 'DiscordLog.file(title: entry?.title' in (root / 'app/Madeira/LogsView.swift').read_text(), 'Save copy for Discord and Share Logs make a .txt, not a .zip')
+check('ClaudeHelpButton(entry: entry)' not in lib and 'ClaudeHelpButton(' not in view, 'the Get Help sheet offers Save copy for Discord, not Get Help from Claude (Cameron, Nov 8)')
+check('var title = "Save copy for Discord"' in view and '"Still stuck? Save copy for Discord"' in view and 'use Get Help from Claude' not in core, 'the button is "Save copy for Discord" and the messages name it')
 
 # 4. The offer.
 check('GetHelpCenter.stopped(title: title, windowsPath: windowsPath' in trail, '[game-end] offers Get Help')
@@ -249,5 +250,13 @@ exit(bad == 0 ? 0 : 1)
             print(run.stdout, end='')
             check(run.returncode == 0, 'the Swift checks pass' + ('' if run.returncode == 0 else '\n' + run.stderr[-2000:]))
 
+# discord-full-log (Cameron, Nov 8): Save copy for Discord / Share Logs add the whole scrubbed log, capped at 5 MB.
+_view = (root / 'app/Madeira/GetHelpView.swift').read_text()
+check('static let maxBytes = 5 * 1024 * 1024' in _view and 'appendFullLog(' in _view and 'PrivacyScrub.line(raw)' in _view,
+      'Save copy for Discord adds the whole log, scrubbed, under 5 MB')
+check('madeiraShare = 2 * 1024 * 1024' in _view and 'appendFullLog(madeira, to: url' in _view and 'limit: maxBytes - reserve' in _view,
+      'Save copy for Discord also adds madeira-log.txt (up to 2 MB kept back for it), still under 5 MB')
+
 print(f'\n{len(failures)} failure(s)' if failures else '\nall checks pass')
 sys.exit(1 if failures else 0)
+

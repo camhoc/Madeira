@@ -571,6 +571,114 @@ enum DiscordLog {
     }
 }
 
+/// (sentry-full-log, Cameron Nov 8: "the max upload for Sentry as our limit, i like the zips")
+/// After a kept Get Help answer: one .zip to the server (POST /upload), which sends it to Sentry
+/// with the report. The player never sees this zip. Everything in it is scrubbed:
+/// report.txt (what Get Help read), game-run.txt (the game's whole last run), madeira-log.txt,
+/// madeira.cfg.txt, game-config.txt (that game's config and switches), device.txt and
+/// files.txt (the game folder's file names and sizes, for missing DLLs or a wrong exe).
+enum GetHelpUpload {
+    /// Sentry takes at most 40 MB per compressed upload; this leaves room for the report.
+    static let maxZip = 38 * 1024 * 1024
+    /// How much of one log goes in before zipping (text packs about 10:1); halved if the zip is too big.
+    static let firstLogCap: UInt64 = 64 * 1024 * 1024
+    static let maxFiles = 5000
+
+    /// Called on the main thread right after the answer; the rest runs in the background.
+    static func send(requestID: String, title: String, windowsPath: String, report: String, gameText: String?) {
+        guard let key = GetHelp.key else { return }
+        let device = ClaudeHelp.deviceLine() + "\nMadeira " + BuildStamp.text
+        DispatchQueue.global(qos: .utility).async {
+            let zip = make(title: title, windowsPath: windowsPath, report: report, gameText: gameText, device: device)
+            var request = URLRequest(url: GetHelpCore.server.appendingPathComponent("upload"), timeoutInterval: 300)
+            request.httpMethod = "POST"
+            request.setValue(key, forHTTPHeaderField: "x-madeira-key")
+            request.setValue(requestID, forHTTPHeaderField: "x-request-id")
+            request.setValue("application/zip", forHTTPHeaderField: "content-type")
+            let size = zip.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int } ?? 0
+            // No zip (it failed): an empty upload still sends the report to Sentry.
+            let done: (Data?, URLResponse?, Error?) -> Void = { _, response, error in
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                LogStore.shared.log("[get-help] upload: \(size) bytes, HTTP \(status)\(error.map { ", \($0)" } ?? "")",
+                                    level: status == 200 ? .info : .error)
+                if let zip { try? FileManager.default.removeItem(at: zip) }
+            }
+            if let zip { URLSession.shared.uploadTask(with: request, fromFile: zip, completionHandler: done).resume() }
+            else { URLSession.shared.uploadTask(with: request, from: Data(), completionHandler: done).resume() }
+        }
+    }
+
+    /// The zip, under maxZip: tries with less of each log until it fits. nil if it can't be written.
+    static func make(title: String, windowsPath: String, report: String, gameText: String?, device: String) -> URL? {
+        guard let docs = ClaudeHelp.documents else { return nil }
+        let run = ClaudeHelp.logFor(title: title, in: docs)
+        let logs: [(String, URL?)] = [("game-run.txt", run), ("madeira-log.txt", docs.appendingPathComponent("madeira-log.txt"))]
+        var texts: [(String, String)] = [("report.txt", report), ("device.txt", device)]
+        if let gameText { texts.append(("game-config.txt", PrivacyScrub.text(gameText))) }
+        if let cfg = try? String(contentsOf: docs.appendingPathComponent(MadeiraConfig.fileName), encoding: .utf8) {
+            texts.append(("madeira.cfg.txt", PrivacyScrub.text(cfg)))
+        }
+        texts.append(("files.txt", fileList(windowsPath)))
+        let url = LogFiles.shareFolder.appendingPathComponent("get-help-upload.zip")
+        var cap = firstLogCap
+        for _ in 0..<6 {
+            try? FileManager.default.removeItem(at: url)
+            do {
+                let zip = try LogZip(url: url)
+                for (name, text) in texts { try zip.add(name: name, data: Data(text.utf8)) }
+                for (name, log) in logs {
+                    guard let log, FileManager.default.fileExists(atPath: log.path) else { continue }
+                    try zip.add(name: name, data: scrubbedTail(log, cap: cap))
+                }
+                try zip.finish()
+            } catch {
+                LogStore.shared.log("[get-help] upload zip failed: \(error)", level: .error)
+                return nil
+            }
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? Int.max
+            if size <= maxZip { return url }
+            cap /= 2
+        }
+        return nil
+    }
+
+    /// The log's newest `cap` bytes, scrubbed line by line (a cut start drops its half line).
+    static func scrubbedTail(_ log: URL, cap: UInt64) -> Data {
+        let size = (try? FileManager.default.attributesOfItem(atPath: log.path)[.size] as? UInt64) ?? 0
+        let from = size > cap ? size - cap : 0
+        var out = Data()
+        if from > 0 { out.append(Data("(The start of this log was cut to fit Sentry's upload limit.)\n".utf8)) }
+        var first = from > 0
+        LogLines.forEach(in: log, fromByte: from) { raw in
+            if first { first = false; return }
+            out.append(contentsOf: PrivacyScrub.line(raw).utf8)
+            out.append(0x0A)
+        }
+        return out
+    }
+
+    /// The game folder (the exe's folder) a few levels deep: "size  path" per file, at most maxFiles.
+    static func fileList(_ windowsPath: String) -> String {
+        guard let exe = LibraryEntry.hostURL(ofWindowsPath: windowsPath) else { return "(no game folder: \(windowsPath))" }
+        let folder = exe.deletingLastPathComponent()
+        var lines = ["# \(PrivacyScrub.text(windowsPath)) - files in its folder (bytes, path)"]
+        let keys: [URLResourceKey] = [.fileSizeKey, .isDirectoryKey]
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else {
+            return lines[0] + "\n(the folder can't be read)"
+        }
+        let base = folder.standardizedFileURL.path
+        for case let file as URL in walker {
+            if walker.level > 4 { walker.skipDescendants(); continue }
+            let values = try? file.resourceValues(forKeys: Set(keys))
+            if values?.isDirectory == true { continue }
+            let path = String(file.standardizedFileURL.path.dropFirst(base.count + 1))
+            lines.append("\(values?.fileSize ?? 0)  \(PrivacyScrub.text(path))")
+            if lines.count > maxFiles { lines.append("(more files left out)"); break }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
 /// (get-help-auto) The button that makes and shares DiscordLog's file. `report` is the one the sheet
 /// already made; without it the button makes its own.
 struct DiscordLogButton: View {
@@ -1013,6 +1121,12 @@ struct GetHelpSheet: View {
 
     private func show(_ answer: GetHelpCore.Answer) {
         lookingCloser = false
+        // (sentry-full-log) The answer shown (round 2's, or round 1's when there was none) sends the
+        // full logs to Sentry with that request's kept report, in the background.
+        if !dontKeep, let id = answer.request_id, let report {
+            GetHelpUpload.send(requestID: id, title: target.title, windowsPath: windowsPath, report: report,
+                               gameText: entry.map(ClaudeHelp.gameText))
+        }
         if answer.kind == "not_madeira" {
             var shown = answer; shown.answer = L(GetHelpCore.notMadeiraAnswer); shown.config = nil; shown.steps = []
             phase = .answer(shown)

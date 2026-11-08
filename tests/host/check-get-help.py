@@ -188,7 +188,7 @@ expect(clipped.hasPrefix("START") && clipped.hasSuffix("THE END") && clipped.con
 // The body the Worker reads.
 let req = GetHelpCore.Request(install_id: UUID().uuidString, game: "Pizza Tower", app_version: "v0.2.0", reason: "crash", report: big, keep_report: false)
 let body = try! JSONSerialization.jsonObject(with: GetHelpCore.body(req)) as! [String: Any]
-expect(Set(body.keys) == ["install_id", "game", "app_version", "reason", "report", "keep_report", "keep_policy"], "request fields")
+expect(Set(body.keys) == ["install_id", "game", "app_version", "reason", "report", "keep_report", "keep_policy", "upload"], "request fields")
 expect((body["keep_policy"] as? Int) == 2, "keep_policy 2: the screen says reports are kept 30 days")
 expect((body["report"] as! String).utf16.count <= 60_000, "body report clipped")
 expect((body["keep_report"] as? Bool) == false, "keep_report is a JSON bool")
@@ -256,6 +256,18 @@ check('static let maxBytes = 5 * 1024 * 1024' in _view and 'appendFullLog(' in _
       'Save copy for Discord adds the whole log, scrubbed, under 5 MB')
 check('madeiraShare = 2 * 1024 * 1024' in _view and 'appendFullLog(madeira, to: url' in _view and 'limit: maxBytes - reserve' in _view,
       'Save copy for Discord also adds madeira-log.txt (up to 2 MB kept back for it), still under 5 MB')
+
+# sentry-full-log (Cameron, Nov 8): after a kept answer, one scrubbed zip to POST /upload, under Sentry's 40 MB.
+_view2 = (root / 'app/Madeira/GetHelpView.swift').read_text()
+_core2 = (root / 'app/Madeira/GetHelp.swift').read_text()
+check('static let maxZip = 38 * 1024 * 1024' in _view2 and 'appendingPathComponent("upload")' in _view2
+      and '"x-request-id"' in _view2, 'Get Help uploads one zip under 38 MB to /upload with the request id')
+check('if !dontKeep, let id = answer.request_id, let report' in _view2, 'the zip goes only when the report is kept, for the answer shown')
+check(all(n in _view2 for n in ['"report.txt"', '"game-run.txt"', '"madeira-log.txt"', '"madeira.cfg.txt"', '"game-config.txt"', '"device.txt"', '"files.txt"']),
+      'the zip holds the report, both logs, both configs, the device and the file list')
+check('PrivacyScrub.line(raw)' in _view2 and 'PrivacyScrub.text(cfg)' in _view2 and 'PrivacyScrub.text(path)' in _view2,
+      'every log, config and file name in the zip is scrubbed')
+check('var upload: Bool = true' in _core2, 'the /help request says an upload follows')
 
 print(f'\n{len(failures)} failure(s)' if failures else '\nall checks pass')
 sys.exit(1 if failures else 0)

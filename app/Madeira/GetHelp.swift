@@ -26,6 +26,7 @@
 //                 (get-help-files) can_send: the files the app can collect by itself; the answer's
 //                 need names up to 2, and the app asks again with follow_up + files (GetHelpFiles.swift).
 //  POST /feedback {request_id, helped}
+//  POST /upload   (sentry-full-log) a .zip of the full scrubbed logs, header x-request-id
 //
 
 import Foundation
@@ -55,6 +56,9 @@ enum GetHelpCore {
         /// Round 2: round 1's request id and the files its answer asked for.
         var follow_up: String? = nil
         var files: [ExtraFile]? = nil
+        /// (sentry-full-log) The app sends the full logs to POST /upload after a kept answer, so the
+        /// server waits for them before sending the report to Sentry.
+        var upload: Bool = true
     }
 
     struct ExtraFile: Codable, Equatable {

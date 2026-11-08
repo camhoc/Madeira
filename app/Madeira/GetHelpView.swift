@@ -997,6 +997,21 @@ struct GetHelpSheet: View {
         .modifier(GetHelpButtonStyle(prominent: false))
     }
 
+    /// (works-now) "Not what you saw?": what the player picked (sent in English), and the report before it.
+    @State private var saw: String?
+    @State private var firstReport: String?
+    static let sawChoices = ["It froze", "It crashed", "Black screen", "No sound", "It's slow"]
+
+    /// Sends the report again with one line on top saying what the player saw; the server reads it first.
+    private func lookAgain(_ choice: String) {
+        guard saw == nil, let base = firstReport ?? report else { return }
+        firstReport = base
+        saw = choice
+        report = "What the player saw: " + choice + "\n\n" + base
+        LogStore.shared.log("[get-help] not what you saw: \(choice)")
+        send()
+    }
+
     /// (works-now) First screen: a game with an unanswered report asks if it works now.
     @State private var worksState = 0   // 0 ask, 1 sending, 2 sent
     @ViewBuilder private var worksCard: some View {
@@ -1094,6 +1109,22 @@ struct GetHelpSheet: View {
                     Label("Sent to the Madeira team. You don't need to send anything else.", systemImage: "checkmark.circle.fill")
                         .font(.footnote).foregroundStyle(.secondary)
                         .padding(.bottom, 12)
+                }
+                // (works-now) "Not what you saw?": one tap asks again with what the player saw (once per Get Help).
+                if answer.request_id != nil, saw == nil, report != nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Not what you saw?").font(.subheadline.weight(.semibold))
+                        Text("Tap what happened and Get Help looks again.").font(.footnote).foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(Self.sawChoices, id: \.self) { choice in
+                                    Button(L(choice)) { lookAgain(choice) }
+                                        .buttonStyle(.bordered).controlSize(.small)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.bottom, 12)
                 }
             }
             Text(String(format: L("Step %d of %d"), index + 1, all.count).uppercased())

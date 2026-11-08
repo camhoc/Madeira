@@ -34881,42 +34881,42 @@
         }
       }
     },
-    "Makes one text file with the whole log. Post it in the Madeira Discord.": {
+    "Only if you want to chat in the Madeira Discord. The team already has your logs.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Erstellt eine Textdatei mit dem ganzen Protokoll. Poste sie im Madeira-Discord."
+            "value": "Nur wenn du im Madeira-Discord darüber reden möchtest. Das Team hat deine Protokolle schon."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Crea un archivo de texto con el registro completo. Publícalo en el Discord de Madeira."
+            "value": "Solo si quieres hablarlo en el Discord de Madeira. El equipo ya tiene tus registros."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "전체 로그가 담긴 텍스트 파일을 만듭니다. Madeira Discord에 올려 주세요."
+            "value": "Madeira Discord에서 이야기하고 싶을 때만 쓰세요. 팀은 이미 로그를 받았어요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cria um arquivo de texto com o log completo. Poste no Discord do Madeira."
+            "value": "Só se você quiser conversar no Discord do Madeira. A equipe já tem seus registros."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Создаёт текстовый файл с полным журналом. Опубликуйте его в Discord Madeira."
+            "value": "Только если хотите обсудить это в Discord Madeira. У команды уже есть ваши журналы."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "生成一个包含完整日志的文本文件。请把它发到 Madeira Discord。"
+            "value": "仅在你想去 Madeira Discord 聊聊时使用。团队已经收到你的日志。"
           }
         }
       }
@@ -35161,42 +35161,42 @@
         }
       }
     },
-    "Still stuck? Save copy for Discord": {
+    "Want to talk about it? Save copy for Discord": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Immer noch Probleme? Kopie für Discord speichern"
+            "value": "Möchtest du darüber reden? Kopie für Discord speichern"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "¿Sigues atascado? Guardar copia para Discord"
+            "value": "¿Quieres hablarlo? Guardar copia para Discord"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "아직 안 되나요? Discord용 사본 저장"
+            "value": "이야기하고 싶나요? Discord용 사본 저장"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ainda com problema? Salvar cópia para o Discord"
+            "value": "Quer conversar sobre isso? Salvar cópia para o Discord"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Всё ещё не работает? Сохранить копию для Discord"
+            "value": "Хотите обсудить? Сохранить копию для Discord"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还是不行？保存副本用于 Discord"
+            "value": "想聊聊吗？保存副本用于 Discord"
           }
         }
       }

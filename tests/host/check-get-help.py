@@ -75,7 +75,7 @@ check('model.stopStartToLibrary()' in view, 'closing Get Help over the starting 
 check('case step(String), apply([GetHelpCore.ConfigLine]), last' in view, 'the answer is a walkthrough')
 check('" log.txt"' in view and 'DiscordLog.file(title: entry?.title' in (root / 'app/Madeira/LogsView.swift').read_text(), 'Save copy for Discord and Share Logs make a .txt, not a .zip')
 check('ClaudeHelpButton(entry: entry)' not in lib and 'ClaudeHelpButton(' not in view, 'the Get Help sheet offers Save copy for Discord, not Get Help from Claude (Cameron, Nov 8)')
-check('var title = "Save copy for Discord"' in view and '"Still stuck? Save copy for Discord"' in view and 'use Get Help from Claude' not in core, 'the button is "Save copy for Discord" and the messages name it')
+check('var title = "Save copy for Discord"' in view and '"Want to talk about it? Save copy for Discord"' in view and 'use Get Help from Claude' not in core, 'the button is "Save copy for Discord" and the messages name it')
 
 # 4. The offer.
 check('GetHelpCenter.stopped(title: title, windowsPath: windowsPath' in trail, '[game-end] offers Get Help')

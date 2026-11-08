@@ -1233,8 +1233,8 @@ struct GetHelpSheet: View {
             }
         case .last:
             if entry != nil { bigButton(L("Play Again")) { playAgain() } } else { bigButton(L("Done")) { close() } }
-            DiscordLogButton(entry: entry, report: report, title: "Still stuck? Save copy for Discord")
-            Text("Makes one text file with the whole log. Post it in the Madeira Discord.")
+            DiscordLogButton(entry: entry, report: report, title: "Want to talk about it? Save copy for Discord")
+            Text("Only if you want to chat in the Madeira Discord. The team already has your logs.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
     }

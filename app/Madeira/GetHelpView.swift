@@ -174,6 +174,47 @@ enum GetHelp {
         fixChecks = all
     }
 
+    // MARK: Works now (a game that had a Get Help report and runs well afterwards)
+
+    /// A game this player sent a Get Help report for, until they answer "Does it work now?" once.
+    struct Reported: Codable, Equatable, Identifiable {
+        var title: String
+        var windowsPath: String
+        var at: Date
+        var asked: Bool
+        var id: String { windowsPath }
+    }
+
+    private static let reportedKey = "get-help-reported"
+    /// Windows path -> the game's last report from this player.
+    static var reported: [String: Reported] {
+        get { defaults.data(forKey: reportedKey).flatMap { try? JSONDecoder().decode([String: Reported].self, from: $0) } ?? [:] }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: reportedKey) }
+    }
+
+    /// A report was sent for this game: ask "Does it work now?" after a good play (once).
+    static func noteReport(title: String, windowsPath: String) {
+        var all = reported
+        all[windowsPath] = Reported(title: title, windowsPath: windowsPath, at: Date(), asked: false)
+        reported = all
+    }
+
+    /// The question was answered (or its logs sent): stop asking until the next report.
+    static func closeReport(_ windowsPath: String) {
+        var all = reported
+        guard all.removeValue(forKey: windowsPath) != nil else { return }
+        reported = all
+    }
+
+    /// The game's logs, sent as a run that works, and the question closed when they got there.
+    @MainActor static func sendWorks(_ report: Reported, done: @escaping (Bool) -> Void) {
+        let entry = LibraryModel.shared.entries.first { $0.windowsPath == report.windowsPath }
+        GetHelpUpload.sendWorks(title: report.title, windowsPath: report.windowsPath, gameText: entry.map(ClaudeHelp.gameText)) { ok in
+            if ok { closeReport(report.windowsPath) }
+            done(ok)
+        }
+    }
+
     /// POST /result: worked is the player's Yes / No (nil: Not Sure, or not asked after a crash).
     static func sendResult(_ check: FixCheck, worked: Bool?, seconds: Double, ended: String) {
         stopWatching(check.windowsPath)
@@ -315,6 +356,8 @@ struct GetHelpTarget: Identifiable, Equatable {
     /// (fix-check) "Did the fix work for <game>?", after the player ended a game played
     /// since Apply.
     @Published var fixAsk: FixAsk?
+    /// (works-now) "Does <game> work now?" after a good play of a game with a report.
+    @Published var worksAsk: GetHelp.Reported?
     struct FixAsk: Identifiable, Equatable {
         var check: GetHelp.FixCheck
         var seconds: Double
@@ -328,7 +371,13 @@ struct GetHelpTarget: Identifiable, Equatable {
         guard GetHelp.enabled, let windowsPath else { return }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                guard let check = GetHelp.fixChecks[windowsPath], started > check.appliedAt else { return }
+                guard let check = GetHelp.fixChecks[windowsPath], started > check.appliedAt else {
+                    // (works-now) A game with an unanswered report ran 3 minutes and ended normally: ask once.
+                    if ended != "crash", seconds >= 180, let report = GetHelp.reported[windowsPath], !report.asked, started > report.at {
+                        shared.worksAsk = report
+                    }
+                    return
+                }
                 if ended == "crash" {
                     GetHelp.sendResult(check, worked: nil, seconds: seconds, ended: ended)   // the "<game> Stopped" offer follows
                 } else {
@@ -384,6 +433,19 @@ struct GetHelpOffer: ViewModifier {
                         Text("Get Help changed this game's settings last time. Your answer helps us give the next player the right fix.")
                     }
             }
+            // (works-now) "Does it work now?": Yes sends that run's logs.
+            .background {
+                Color.clear
+                    .alert(String(format: L("Does %@ work now?"), center.worksAsk?.title ?? ""),
+                           isPresented: Binding(get: { center.worksAsk != nil && center.fixAsk == nil && center.offer == nil && model.error == nil && model.current == nil && center.open == nil },
+                                                set: { if !$0 { endWorksAsk() } })) {
+                        Button("Yes") { answerWorks(true) }
+                        Button("No") { answerWorks(false) }
+                        Button("Not Sure", role: .cancel) { answerWorks(nil) }
+                    } message: {
+                        Text("Get Help looked at this game before. If it runs well now, Yes sends its last run's logs, with personal details taken out, so the team can see what fixed it.")
+                    }
+            }
             .sheet(item: $center.open, onDismiss: startPlayAgain) { target in
                 GetHelpSheet(target: target)
                     .modifier(ClaimGamepadEvents())
@@ -407,6 +469,35 @@ struct GetHelpOffer: ViewModifier {
                 }
             }
         }
+    }
+
+    /// (works-now) Yes sends the logs; No opens Get Help again; Not Sure just ends the question.
+    private func answerWorks(_ worked: Bool?) {
+        guard let ask = center.worksAsk else { return }
+        center.worksAsk = nil
+        if worked == true {
+            GetHelp.sendWorks(ask) { _ in }
+        } else {
+            var all = GetHelp.reported
+            all[ask.windowsPath]?.asked = true
+            GetHelp.reported = all
+        }
+        if worked == false {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                MainActor.assumeIsolated {
+                    center.open = GetHelpTarget(title: ask.title, windowsPath: ask.windowsPath, reason: "player")
+                }
+            }
+        }
+    }
+
+    /// The alert went away some other way: counts as asked, so it does not come back.
+    private func endWorksAsk() {
+        guard let ask = center.worksAsk else { return }
+        center.worksAsk = nil
+        var all = GetHelp.reported
+        all[ask.windowsPath]?.asked = true
+        GetHelp.reported = all
     }
 
     private func startPlayAgain() {
@@ -510,7 +601,10 @@ struct GetHelpWorksSection: View {
             Button {
                 state = 1
                 GetHelpUpload.sendWorks(title: entry.title, windowsPath: entry.windowsPath,
-                                        gameText: ClaudeHelp.gameText(entry)) { ok in state = ok ? 2 : 3 }
+                                        gameText: ClaudeHelp.gameText(entry)) { ok in
+                                            if ok { GetHelp.closeReport(entry.windowsPath) }
+                                            state = ok ? 2 : 3
+                                        }
             } label: {
                 switch state {
                 case 1: Label("Sending…", systemImage: "arrow.up.circle")
@@ -903,11 +997,34 @@ struct GetHelpSheet: View {
         .modifier(GetHelpButtonStyle(prominent: false))
     }
 
+    /// (works-now) First screen: a game with an unanswered report asks if it works now.
+    @State private var worksState = 0   // 0 ask, 1 sending, 2 sent
+    @ViewBuilder private var worksCard: some View {
+        if worksState == 2 {
+            Label("Thanks. Your logs were sent so the team can see what fixed it.", systemImage: "checkmark.circle.fill")
+                .font(.callout).foregroundStyle(.secondary)
+        } else if let report = GetHelp.reported[target.windowsPath] {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(format: L("Does %@ work now?"), target.title)).font(.headline)
+                Text("If it runs well now, Yes sends its last run's logs, with personal details taken out, so the team can see what fixed it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                greyButton(worksState == 1 ? L("Sending…") : L("Yes, it works now"), "checkmark.circle") {
+                    guard worksState == 0 else { return }
+                    worksState = 1
+                    GetHelp.sendWorks(report) { ok in worksState = ok ? 2 : 0 }
+                }
+            }
+            .padding(14)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
     // MARK: Phases
 
     @ViewBuilder private var consent: some View {
         layout {
             errorLine
+            worksCard
             Text("Let's find out why").font(.largeTitle.bold())
             Text("Madeira sends a short report about this game and gets you an answer in a few seconds.")
                 .font(.title3).foregroundStyle(.secondary)
@@ -1172,6 +1289,7 @@ struct GetHelpSheet: View {
         if let id = answer.request_id, let report {
             GetHelpUpload.send(requestID: id, title: target.title, windowsPath: windowsPath, report: report,
                                gameText: entry.map(ClaudeHelp.gameText))
+            GetHelp.noteReport(title: target.title, windowsPath: windowsPath)
         }
         if answer.kind == "not_madeira" {
             var shown = answer; shown.answer = L(GetHelpCore.notMadeiraAnswer); shown.config = nil; shown.steps = []

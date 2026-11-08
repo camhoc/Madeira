@@ -32321,6 +32321,246 @@
         }
       }
     },
+    "Does %@ work now?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läuft %@ jetzt?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿%@ funciona ahora?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@이(가) 이제 잘 되나요?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ funciona agora?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ теперь работает?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 现在可以运行了吗？"
+          }
+        }
+      }
+    },
+    "Yes, it works now": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ja, es läuft jetzt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sí, ya funciona"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "네, 이제 잘 됩니다"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sim, funciona agora"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Да, теперь работает"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "是的，现在可以运行"
+          }
+        }
+      }
+    },
+    "Thanks. Your logs were sent so the team can see what fixed it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Danke. Deine Protokolle wurden gesendet, damit das Team sieht, was geholfen hat."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gracias. Tus registros se enviaron para que el equipo vea qué lo arregló."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "감사합니다. 팀이 무엇이 해결했는지 볼 수 있도록 로그를 보냈습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obrigado. Seus registros foram enviados para a equipe ver o que resolveu."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спасибо. Ваши логи отправлены, чтобы команда увидела, что помогло."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "谢谢。日志已发送，团队可以看到是什么解决了问题。"
+          }
+        }
+      }
+    },
+    "Get Help looked at this game before. If it runs well now, Yes sends its last run's logs, with personal details taken out, so the team can see what fixed it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Hilfe holen“ hat sich dieses Spiel schon angesehen. Läuft es jetzt gut, sendet „Ja“ die Protokolle des letzten Starts ohne persönliche Angaben, damit das Team sieht, was geholfen hat."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obtener ayuda ya revisó este juego. Si ahora funciona bien, Sí envía los registros de su última ejecución, sin datos personales, para que el equipo vea qué lo arregló."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "도움 받기가 전에 이 게임을 살펴봤습니다. 지금 잘 된다면 '예'를 누르면 마지막 실행의 로그가 개인 정보를 제거한 채 전송되어 팀이 무엇이 해결했는지 볼 수 있습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Obter ajuda já analisou este jogo. Se agora funciona bem, Sim envia os registros da última execução, sem dados pessoais, para a equipe ver o que resolveu."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get Help уже смотрел эту игру. Если теперь всё работает, «Да» отправит логи последнего запуска без личных данных, чтобы команда увидела, что помогло."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“获取帮助”之前检查过这款游戏。如果现在运行良好，选“是”会将上次运行的日志去除个人信息后发送，以便团队了解是什么解决了问题。"
+          }
+        }
+      }
+    },
+    "If it runs well now, Yes sends its last run's logs, with personal details taken out, so the team can see what fixed it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läuft es jetzt gut, sendet „Ja“ die Protokolle des letzten Starts ohne persönliche Angaben, damit das Team sieht, was geholfen hat."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si ahora funciona bien, Sí envía los registros de su última ejecución, sin datos personales, para que el equipo vea qué lo arregló."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지금 잘 된다면 '예'를 누르면 마지막 실행의 로그가 개인 정보를 제거한 채 전송되어 팀이 무엇이 해결했는지 볼 수 있습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se agora funciona bem, Sim envia os registros da última execução, sem dados pessoais, para a equipe ver o que resolveu."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Если теперь всё работает, «Да» отправит логи последнего запуска без личных данных, чтобы команда увидела, что помогло."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果现在运行良好，选“是”会将上次运行的日志去除个人信息后发送，以便团队了解是什么解决了问题。"
+          }
+        }
+      }
+    },
+    "Works now?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läuft es jetzt?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Ya funciona?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이제 되나요?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funciona agora?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Теперь работает?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现在好了吗？"
+          }
+        }
+      }
+    },
     "Takes out the settings Get Help added to this game on %@.": {
       "localizations": {
         "de": {

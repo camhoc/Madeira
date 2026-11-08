@@ -3030,6 +3030,8 @@ struct LibraryBadges: View {
         var texts: [String] = []
         if entry.isBatch { texts.append("Batch") }   // ml1163
         if let note { texts.append(note) }
+        // (works-now) A Get Help report from this player that "Does it work now?" has not closed.
+        if GetHelp.enabled, let report = GetHelp.reported[entry.windowsPath], !report.asked { texts.append(L("Works now?")) }
         return texts
     }
     static func sizeText(_ entry: LibraryEntry) -> String? {

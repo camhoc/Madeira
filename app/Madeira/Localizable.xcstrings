@@ -32481,6 +32481,46 @@
         }
       }
     },
+    "Looking closer at your game…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wir sehen uns dein Spiel genauer an …"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revisando tu juego más a fondo…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "게임을 더 자세히 살펴보는 중…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Olhando seu jogo mais de perto…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Смотрим вашу игру внимательнее…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在仔细查看你的游戏…"
+          }
+        }
+      }
+    },
     "Looking at what happened…": {
       "localizations": {
         "de": {

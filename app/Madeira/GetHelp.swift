@@ -23,6 +23,8 @@
 //  POST /help     {install_id, game, app_version, reason, report, keep_report, keep_policy}
 //                 -> {ok, request_id, kind, answer, steps, config: {lines, text} | null, confidence}
 //                 or {ok: false, error, message}: message is plain words, shown as is.
+//                 (get-help-files) can_send: the files the app can collect by itself; the answer's
+//                 need names up to 2, and the app asks again with follow_up + files (GetHelpFiles.swift).
 //  POST /feedback {request_id, helped}
 //
 
@@ -48,6 +50,16 @@ enum GetHelpCore {
         /// 2: the screen says reports are kept 30 days unless the player opts out (keep_report
         /// false); the server keeps older apps' reports only when ticked, for 7 days.
         var keep_policy: Int = 2
+        /// (get-help-files) Round 1: the kinds GetHelpFiles can collect on this device.
+        var can_send: [String]? = nil
+        /// Round 2: round 1's request id and the files its answer asked for.
+        var follow_up: String? = nil
+        var files: [ExtraFile]? = nil
+    }
+
+    struct ExtraFile: Codable, Equatable {
+        var kind: String
+        var text: String
     }
 
     struct ConfigLine: Codable, Hashable {
@@ -66,6 +78,8 @@ enum GetHelpCore {
         var steps: [String]?
         var config: Config?
         var confidence: String?
+        /// (get-help-files) The files that would settle it; the app collects them and asks again.
+        var need: [String]?
         var error: String?
         var message: String?
     }

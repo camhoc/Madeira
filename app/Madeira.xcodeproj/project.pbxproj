@@ -205,6 +205,7 @@
 		A1000E71 /* LogTrail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000E71 /* LogTrail.swift */; };
 		A1000E81 /* GetHelp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000E81 /* GetHelp.swift */; };
 		A1000E82 /* GetHelpView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000E82 /* GetHelpView.swift */; };
+		A1000E90 /* GetHelpFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000E90 /* GetHelpFiles.swift */; };
 		A1000976 /* LibraryGridZoomStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000976 /* LibraryGridZoomStart.swift */; };
 		A1000975 /* LibraryGridZoomIdle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000975 /* LibraryGridZoomIdle.swift */; };
 		A1000974 /* LibraryGridZoomHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000974 /* LibraryGridZoomHaptics.swift */; };
@@ -509,6 +510,7 @@
 		A2000E71 /* LogTrail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LogTrail.swift"; sourceTree = "<group>"; };
 		A2000E81 /* GetHelp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GetHelp.swift"; sourceTree = "<group>"; };
 		A2000E82 /* GetHelpView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GetHelpView.swift"; sourceTree = "<group>"; };
+		A2000E90 /* GetHelpFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GetHelpFiles.swift"; sourceTree = "<group>"; };
 		A2000976 /* LibraryGridZoomStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryGridZoomStart.swift"; sourceTree = "<group>"; };
 		A2000975 /* LibraryGridZoomIdle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryGridZoomIdle.swift"; sourceTree = "<group>"; };
 		A2000974 /* LibraryGridZoomHaptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryGridZoomHaptics.swift"; sourceTree = "<group>"; };
@@ -760,6 +762,7 @@
 				A2000E71 /* LogTrail.swift */,
 				A2000E81 /* GetHelp.swift */,
 				A2000E82 /* GetHelpView.swift */,
+				A2000E90 /* GetHelpFiles.swift */,
 				A2000976 /* LibraryGridZoomStart.swift */,
 				A2000975 /* LibraryGridZoomIdle.swift */,
 				A2000974 /* LibraryGridZoomHaptics.swift */,
@@ -1233,6 +1236,7 @@
 				A1000E71 /* LogTrail.swift in Sources */,
 				A1000E81 /* GetHelp.swift in Sources */,
 				A1000E82 /* GetHelpView.swift in Sources */,
+				A1000E90 /* GetHelpFiles.swift in Sources */,
 				A1000976 /* LibraryGridZoomStart.swift in Sources */,
 				A1000975 /* LibraryGridZoomIdle.swift in Sources */,
 				A1000974 /* LibraryGridZoomHaptics.swift in Sources */,

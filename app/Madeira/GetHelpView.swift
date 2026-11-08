@@ -97,6 +97,17 @@ enum GetHelp {
         return (GetHelpCore.clip(text), log != nil)
     }
 
+    /// (get-help-files) Where GetHelpFiles finds this game's files: the Dock Steam client, the
+    /// game's folder and its last run. Read on the main thread (the library), cheap.
+    static func places(for entry: LibraryEntry?, title: String, hasRun: Bool) -> GetHelpFiles.Places {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        return GetHelpFiles.Places(
+            steamRoot: MadeiraDock.clientRoot,
+            gameFolder: entry.flatMap { GetHelpFiles.gameFolder(drive: LibraryModel.drive, relativePath: $0.relativePath) },
+            runLog: { docs.flatMap { ClaudeHelp.gameRunLog(title: title, in: $0) } },
+            hasRun: hasRun)
+    }
+
     /// (game-log-pick) No log has this game's run: play it first.
     static let noRunMessage = "We couldn't find a log of this game. Play it once until it goes wrong, then tap Get Help again."
 
@@ -588,6 +599,9 @@ struct GetHelpSheet: View {
     @State private var copied = false
     @State private var page = 0
     @State private var seeReport = false
+    /// (get-help-files) The files this device can send, and whether the second round is running.
+    @State private var places: GetHelpFiles.Places?
+    @State private var lookingCloser = false
 
     private var entry: LibraryEntry? {
         model.entries.first { $0.windowsPath.lowercased() == target.windowsPath.lowercased() && !target.windowsPath.isEmpty }
@@ -704,7 +718,7 @@ struct GetHelpSheet: View {
             TimelineView(.periodic(from: sentAt, by: 1)) { context in
                 VStack(spacing: 18) {
                     ProgressView().controlSize(.large).padding(.top, 80)
-                    Text(report == nil ? "Reading the game's log…" : "Looking at what happened…").font(.title2.bold())
+                    Text(report == nil ? "Reading the game's log…" : (lookingCloser ? "Looking closer at your game…" : "Looking at what happened…")).font(.title2.bold())
                     Text(context.date.timeIntervalSince(sentAt) > 12 ? "Still working. Almost there." : "This usually takes about 5 seconds.")
                         .font(.title3).foregroundStyle(.secondary)
                 }
@@ -893,11 +907,13 @@ struct GetHelpSheet: View {
         let device = ClaudeHelp.deviceLine()
         let shown = target.error
         let title = target.title
+        let entryNow = entry
         let sendWhenReady = phase == .sending
         DispatchQueue.global(qos: .userInitiated).async {
             let made = GetHelp.reportAndRun(game: game, title: title, device: device, shown: shown)
             DispatchQueue.main.async {
                 report = made.text
+                places = GetHelp.places(for: entryNow, title: title, hasRun: made.foundRun)
                 // (game-log-pick) No run of this game in any log: say so instead of sending another game's log.
                 if !made.foundRun {
                     LogStore.shared.log("[get-help] log: no run of \(title) in any log")
@@ -917,20 +933,54 @@ struct GetHelpSheet: View {
         phase = .sending
         sentAt = Date()
         applied = nil; helped = nil; page = 0
-        let request = GetHelpCore.Request(install_id: GetHelp.installID, game: target.title, app_version: BuildStamp.text,
+        lookingCloser = false
+        var request = GetHelpCore.Request(install_id: GetHelp.installID, game: target.title, app_version: BuildStamp.text,
                                           reason: target.reason, report: report, keep_report: !dontKeep)
+        if let places { request.can_send = GetHelpFiles.available(places) }
         task?.cancel()
         task = GetHelp.send(request) { outcome, _ in
             switch outcome {
             case .answer(let answer):
-                if answer.kind == "not_madeira" {
-                    var shown = answer; shown.answer = L(GetHelpCore.notMadeiraAnswer); shown.config = nil; shown.steps = []
-                    phase = .answer(shown)
+                if let need = answer.need, !need.isEmpty, let id = answer.request_id, let places {
+                    lookClose(request, need: need, followUp: id, places: places, fallback: answer)
                 } else {
-                    phase = .answer(answer)
+                    show(answer)
                 }
             case .failed(let message):
                 phase = .failed(L(message))   // the app's own messages are translated; the server's stay as sent
+            }
+        }
+    }
+
+    private func show(_ answer: GetHelpCore.Answer) {
+        lookingCloser = false
+        if answer.kind == "not_madeira" {
+            var shown = answer; shown.answer = L(GetHelpCore.notMadeiraAnswer); shown.config = nil; shown.steps = []
+            phase = .answer(shown)
+        } else {
+            phase = .answer(answer)
+        }
+    }
+
+    /// (get-help-files) The answer asked for files: read them in the background and ask once more,
+    /// with nothing for the player to do. Any failure shows the first answer instead.
+    private func lookClose(_ first: GetHelpCore.Request, need: [String], followUp: String,
+                           places: GetHelpFiles.Places, fallback: GetHelpCore.Answer) {
+        lookingCloser = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let files = GetHelpFiles.collect(need, at: places, scrub: PrivacyScrub.text)
+            LogStore.shared.log("[get-help] looking closer: asked \(need.joined(separator: ",")), sending "
+                                + "\(files.map { "\($0.kind) \($0.text.utf8.count) B" }.joined(separator: ", "))")
+            DispatchQueue.main.async {
+                guard phase == .sending, lookingCloser else { return }   // closed or tried again meanwhile
+                guard !files.isEmpty else { show(fallback); return }
+                var again = first
+                again.can_send = nil
+                again.follow_up = followUp
+                again.files = files
+                task = GetHelp.send(again) { outcome, _ in
+                    if case .answer(let answer) = outcome { show(answer) } else { show(fallback) }
+                }
             }
         }
     }

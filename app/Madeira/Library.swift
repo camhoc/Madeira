@@ -5035,6 +5035,7 @@ struct LibraryDetail: View {
         // (get-help) While lines Get Help added are in this game's config (GetHelpView.swift).
         if GetHelp.enabled {
             GetHelpUndoSection(windowsPath: entry.windowsPath, title: entry.title) { reloadBCD() }
+            if GetHelp.key != nil { GetHelpWorksSection(entry: entry) }
         }
         // (compat-report) Discord: a one-tap copy of #game-compatibility's report format. Here and not in
         // Game details' last group, which stays short with Uninstall on its own. env.MADEIRA_COMPAT_REPORT = 0 hides it.

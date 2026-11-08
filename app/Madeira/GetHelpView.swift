@@ -499,6 +499,33 @@ struct GetHelpUndoSection: View {
     }
 }
 
+/// (works-now) Game details › Advanced: for a game that had a problem and runs well now. Sends its last
+/// run's scrubbed logs to the Madeira team (POST /works), so what fixed it can be seen next to the old reports.
+struct GetHelpWorksSection: View {
+    let entry: LibraryEntry
+    /// 0 ready, 1 sending, 2 sent, 3 failed (tap again to retry).
+    @State private var state = 0
+    var body: some View {
+        Section {
+            Button {
+                state = 1
+                GetHelpUpload.sendWorks(title: entry.title, windowsPath: entry.windowsPath,
+                                        gameText: ClaudeHelp.gameText(entry)) { ok in state = ok ? 2 : 3 }
+            } label: {
+                switch state {
+                case 1: Label("Sending…", systemImage: "arrow.up.circle")
+                case 2: Label("Sent. Thank you!", systemImage: "checkmark.circle")
+                case 3: Label("Couldn't send. Tap to try again", systemImage: "exclamationmark.circle")
+                default: Label("This game works now: send its logs", systemImage: "checkmark.seal")
+                }
+            }
+            .disabled(state == 1 || state == 2)
+        } footer: {
+            Text("For a game that had a problem and runs well now. Its last run's logs, with personal details taken out, go to the Madeira team so they can see what fixed it.")
+        }
+    }
+}
+
 /// (get-help-auto) "Save copy for Discord": the same short, scrubbed report Get Help sends, then
 /// (discord-full-log, Cameron Nov 8: "the full big megabyte file ... under 5 megabytes") the whole
 /// log it came from, scrubbed line by line, as one plain "<game> log.txt". A log bigger than the
@@ -599,6 +626,35 @@ enum GetHelpUpload {
             }
             if let zip { URLSession.shared.uploadTask(with: request, fromFile: zip, completionHandler: done).resume() }
             else { URLSession.shared.uploadTask(with: request, from: Data(), completionHandler: done).resume() }
+        }
+    }
+
+    /// (works-now) "This game works now": the same scrubbed zip, for a run that went well, sent to POST /works
+    /// so it sits in Sentry beside the reports from when the game didn't. `done(true)` on HTTP 200.
+    /// Call on the main thread (it reads the game's config); the rest runs in the background.
+    static func sendWorks(title: String, windowsPath: String, gameText: String?, done: @escaping (Bool) -> Void) {
+        guard let key = GetHelp.key else { done(false); return }
+        let deviceLine = ClaudeHelp.deviceLine()
+        let device = deviceLine + "\nMadeira " + BuildStamp.text
+        DispatchQueue.global(qos: .utility).async {
+            let report = GetHelp.report(game: gameText, title: title, device: deviceLine)
+            let zip = make(title: title, windowsPath: windowsPath, report: report, gameText: gameText, device: device)
+            var request = URLRequest(url: GetHelpCore.server.appendingPathComponent("works"), timeoutInterval: 300)
+            request.httpMethod = "POST"
+            request.setValue(key, forHTTPHeaderField: "x-madeira-key")
+            request.setValue(UUID().uuidString.lowercased(), forHTTPHeaderField: "x-request-id")
+            request.setValue(title.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "", forHTTPHeaderField: "x-game")
+            request.setValue(BuildStamp.text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "", forHTTPHeaderField: "x-app-version")
+            request.setValue("application/zip", forHTTPHeaderField: "content-type")
+            let finish: (Data?, URLResponse?, Error?) -> Void = { _, response, error in
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                LogStore.shared.log("[get-help] works-now: \(title), HTTP \(status)\(error.map { ", \($0)" } ?? "")",
+                                    level: status == 200 ? .info : .error)
+                if let zip { try? FileManager.default.removeItem(at: zip) }
+                DispatchQueue.main.async { done(status == 200) }
+            }
+            if let zip { URLSession.shared.uploadTask(with: request, fromFile: zip, completionHandler: finish).resume() }
+            else { URLSession.shared.uploadTask(with: request, from: Data(), completionHandler: finish).resume() }
         }
     }
 

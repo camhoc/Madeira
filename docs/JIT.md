@@ -150,6 +150,31 @@ device can't be reached, it offers **Connect LocalDevVPN**, or **Get
 LocalDevVPN** when the app isn't installed; LocalDevVPN returns to Madeira
 through its `madeira://` URL scheme once connected.
 
+## Madeira VPN (no LocalDevVPN)
+
+Madeira has its own loopback VPN, the packet-tunnel extension
+`MadeiraVPN.appex` (source in `app/MadeiraVPN`). It carries only 10.7.0.1. It
+sends every packet straight back into the device with the source and
+destination addresses swapped, so `lockdownd` answers at 10.7.0.1:62078 the way
+it does through LocalDevVPN. StikDebug can use it too, because the route is
+system-wide.
+
+It needs the Network Extensions entitlement
+(`com.apple.developer.networking.networkextension` containing
+`packet-tunnel-provider`) on both Madeira and the extension. A free Apple ID
+never has it, and SideStore removes it. A paid developer profile has it only when
+its App ID has Network Extensions turned on. A wildcard App ID (`com.example.*`)
+can't have it. **Settings › JIT › JIT setup** shows whether Madeira VPN is
+available, and why not.
+
+When it is available, **Enable JIT** checks the loopback, connects Madeira VPN
+if nothing answers (iOS asks once to allow the VPN configuration), and waits up
+to 10 seconds for it to route. If it still doesn't answer and the Madeira JIT
+shortcut is on, the shortcut runs as described below. Madeira VPN has the same
+limit as LocalDevVPN: it does not work over cellular data with no Wi-Fi. The
+log tag is `[jit-vpn]`. When it is not available, Madeira uses LocalDevVPN as
+before.
+
 ## LocalDevVPN, cellular data and the Madeira JIT shortcut
 
 Both methods reach this iPhone's `lockdownd` through LocalDevVPN's loopback

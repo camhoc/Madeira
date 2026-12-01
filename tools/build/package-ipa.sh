@@ -49,6 +49,12 @@ python3 "$ROOT/tools/build/runtime-components.py" bundle "$APP"
 # Preserve Madeira's requested JIT/debug entitlements in the IPA. SideStore will
 # replace this ad-hoc signature with the user's development signature while
 # retaining the supported entitlements.
+# Madeira VPN (app/MadeiraVPN) first: nested code is signed before the app, and its
+# packet-tunnel entitlement stays on it for signers that keep entitlements.
+codesign --force --sign - \
+  --entitlements "$ROOT/app/MadeiraVPN/MadeiraVPN.entitlements" \
+  "$APP/PlugIns/MadeiraVPN.appex"
+
 codesign --force --sign - \
   --entitlements "$ROOT/app/Madeira/Madeira.entitlements" \
   "$APP"

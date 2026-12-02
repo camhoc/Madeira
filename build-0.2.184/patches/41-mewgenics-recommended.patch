@@ -1,0 +1,71 @@
+diff --git a/app/Madeira/GameRecommendations.swift b/app/Madeira/GameRecommendations.swift
+index 1cd37083..b4e54d06 100644
+--- a/app/Madeira/GameRecommendations.swift
++++ b/app/Madeira/GameRecommendations.swift
+@@ -1723,6 +1723,8 @@ extension GameRecommendations {
+                    programs: ["terraria.exe"], steamPrograms: [], list: terraria),
+         SteamTitle(appIDs: [294100], folders: ["rimworld"],
+                    programs: [], steamPrograms: ["rimworldwin64.exe"], list: rimWorld),
++        SteamTitle(appIDs: [686060], folders: ["mewgenics"],
++                   programs: ["mewgenics.exe"], steamPrograms: [], list: mewgenics),
+         SteamTitle(appIDs: [], folders: ["resident evil 5"],
+                    programs: ["re5dx9.exe"], steamPrograms: [], list: residentEvil5),
+         SteamTitle(appIDs: [], folders: ["euro truck simulator 2"],
+@@ -1965,6 +1967,26 @@ extension GameRecommendations {
+         """,
+         avx: false, nvidia: false, wineVCRT: false, display: "fit")
+ 
++    /// Mewgenics (Steam App ID 686060, UNVERIFIED; exe name unverified). PLAYER-REPORTED, NOT TESTED BY US: Discord player
++    /// "madeline 2" (Mewgenics thread, 2026-12-02) posted a Memory & sync screenshot and said this is how they got it
++    /// running on the nightly. Screenshot: JIT pool Default (896 MB), Video memory 6 GB, Swap tier 4 GB, Swap coverage
++    /// "1 MB+ and overflow", Donor pool 4 GB, 32-bit programs "Donor RAM, then the swap file", Sync engine Fastsync
++    /// (default), Eco off. Keys from Library.swift memory section: vram-mb, swap-mb, env.MADEIRA_SWAP_COVERAGE=wide,
++    /// donor-pool-mb, swap-wow64=1. Older black-square texture fix (env.MESA_EXTENSION_OVERRIDE, Nov 9) NOT included.
++    /// Off switch: delete the lines (or Reset to Recommended after removing this list).
++    static let mewgenics = GameRecommendation(
++        id: "mewgenics", title: "Mewgenics", version: 1,
++        config: """
++        # Madeira's recommended settings for Mewgenics.
++        # Reset to Recommended, at the bottom of the game's settings, brings them back.
++        vram-mb = 6144
++        swap-mb = 4096
++        env.MADEIRA_SWAP_COVERAGE = wide
++        donor-pool-mb = 4096
++        swap-wow64 = 1
++        """,
++        avx: false, nvidia: false, wineVCRT: false, display: "fit")
++
+     /// RimWorld (Steam App ID 294100). env.MADEIRA_ARIAL_FONT = 1: without Arial the 183 run threw ~94,000 C0000005 reads
+     /// and sat on a black screen; with it the menu draws readable text and a new colony loads at 60 FPS (iPad, 183,
+     /// 2026-12-01). Loading an old 1.4 autosave still crashes (cause unproven).
+diff --git a/tests/host/check-game-recommendations.py b/tests/host/check-game-recommendations.py
+index 0ef707bb..3ad0ab6f 100644
+--- a/tests/host/check-game-recommendations.py
++++ b/tests/host/check-game-recommendations.py
+@@ -71,7 +71,7 @@ MERGED = {'msfs-2024', 'counter-strike-2', 'breakneck', 'spelunky-2', 'albion-on
+           'no-rest-for-the-wicked', 'quaver', 'dying-light', 'beamng-drive', 'monster-hunter-stories-3-trial', 'pwaat',
+           'american-truck-simulator', 'marvels-spider-man-miles-morales', 'diablo-ii-resurrected', 'clair-obscur-expedition-33', 'gtasa-de-steam', 'unrailed-2-back-on-track',
+           'blazblue-entropy-effect', 'marvels-spider-man-remastered', 'marvels-spider-man-2', 'raidou-remastered', 'yakuza-like-a-dragon',
+-          'batman-arkham-city-goty', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld', 'supermarket-simulator', 'trails-in-the-sky-1st-chapter', 'subnautica-2', 'rdr1-steam', 'resident-evil-requiem', 'resident-evil-requiem-demo',
++          'batman-arkham-city-goty', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld', 'supermarket-simulator', 'mewgenics', 'trails-in-the-sky-1st-chapter', 'subnautica-2', 'rdr1-steam', 'resident-evil-requiem', 'resident-evil-requiem-demo',
+           'life-is-strange-remastered', 'life-is-strange-2', 'project-zomboid', 'spiderheck', 'rounds', 'plateup',
+           'final-fantasy-tactics-ivalice-chronicles', 'jetboard-joust', 'dead-as-disco', 'tung', 'sekiro-shadows-die-twice', 'stardew-valley', 'slay-the-spire-2',
+           'glyphica-typing-survival', 'football-manager-27', 'the-adventures-of-elliot', 'the-escapists-2', 'garrys-mod', 'persona-3-reload', 'grounded', 'innerspace', 'satisfactory-steam', 'blue-prince', 'the-forest', 'steep', 'just-cause-2', 'goals', 'dotnet-large-heap', 'cyberpunk-2077', 'resident-evil-5', 'euro-truck-simulator-2', 'welcome-to-elderfield'}
+@@ -197,7 +197,7 @@ for ident, p in presets.items():
+         continue
+     # These lists were tested without madeira-bcd's defaults.
+     if ident in ('standard', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2', 'persona-3-reload', 'avicii-invector', 'planet-crafter', 'halo-mcc',
+-                  'satisfactory-steam', 'melonloader', 'final-fantasy-resonance', 'metaphor-refantazio', 'dying-light-2', 'baldurs-gate-3', 'blue-prince', 'the-forest', 'steep', 'resident-evil-5', 'euro-truck-simulator-2', 'welcome-to-elderfield', 'just-cause-2', 'sonic-generations', 'detroit-become-human', 'cyberpunk-2077', 'football-manager-27', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld', 'supermarket-simulator'):
++                  'satisfactory-steam', 'melonloader', 'final-fantasy-resonance', 'metaphor-refantazio', 'dying-light-2', 'baldurs-gate-3', 'blue-prince', 'the-forest', 'steep', 'resident-evil-5', 'euro-truck-simulator-2', 'welcome-to-elderfield', 'just-cause-2', 'sonic-generations', 'detroit-become-human', 'cyberpunk-2077', 'football-manager-27', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld', 'supermarket-simulator', 'mewgenics'):
+         # steep-epic-launcher-wait: Steep's own fix IS the wait-for-children rule, not the community defaults
+         own_fix = {'env.MADEIRA_WAIT_CHILDREN = 1'} if ident == 'steep' else set()
+         assert not (set(FORK_DEFAULTS) - own_fix) & set(p['lines']), (ident, "the standard list has none of madeira-bcd's defaults")
+@@ -969,7 +969,7 @@ check(id(#"C:\Program Files\Epic Games\InnerSpace\InnerSpace.exe"#,
+          files: [#"C:\Program Files\Epic Games\InnerSpace\version.dll"#, #"C:\Program Files\Epic Games\InnerSpace\MelonLoader"#]) == "innerspace",
+       "a game's own list wins over the MelonLoader list")
+ check(R.melonLoader.fileText.contains("\noversize-reserve = 1\n"), "the MelonLoader list serves large reservations in part")
+-check(R.steamTitles.count == 86 && R.all.count == 115, "86 titles in the Steam table, 115 lists (+ Supermarket Simulator (supermarket-sim-mip-clamp), RimWorld (rimworld-arial-recommended), Terraria (terraria-rwx-plain-0), Hollow Knight: Silksong (silksong-wg64), Batman: Arkham Asylum (raw-abs-delta), Deep Rock Galactic (drg-dx11-recommended), Halo MCC, Yume Nikki, Welcome to Elderfield, Resident Evil 5, Euro Truck Simulator 2, The Planet Crafter, Football Manager 27, GOALS, Portal, .NET program, The Forest, Steep, Just Cause 2, Sonic Generations, Detroit, Hades II, L.A. Noire, Cyberpunk 2077; The Witcher 3 dropped)")
++check(R.steamTitles.count == 87 && R.all.count == 116, "87 titles in the Steam table, 116 lists (+ Mewgenics (mewgenics-recommended), Supermarket Simulator (supermarket-sim-mip-clamp), RimWorld (rimworld-arial-recommended), Terraria (terraria-rwx-plain-0), Hollow Knight: Silksong (silksong-wg64), Batman: Arkham Asylum (raw-abs-delta), Deep Rock Galactic (drg-dx11-recommended), Halo MCC, Yume Nikki, Welcome to Elderfield, Resident Evil 5, Euro Truck Simulator 2, The Planet Crafter, Football Manager 27, GOALS, Portal, .NET program, The Forest, Steep, Just Cause 2, Sonic Generations, Detroit, Hades II, L.A. Noire, Cyberpunk 2077; The Witcher 3 dropped)")
+ check(id(steam + #"\Cyberpunk 2077"#, 1091500) == "cyberpunk-2077" && id(steam + #"\Cyberpunk 2077"#) == "cyberpunk-2077"
+       && id(#"C:\GOG Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"#) == "cyberpunk-2077"
+       && id(#"C:\GOG Games\Cyberpunk 2077\REDprelauncher.exe"#, files: [#"C:\GOG Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"#]) == "cyberpunk-2077"

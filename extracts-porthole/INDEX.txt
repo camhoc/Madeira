@@ -1,0 +1,205 @@
+extracts-porthole (laptop, 2026-12-02T21:12Z)
+Tree: 186 delta work tree (0.2.183 + delta steps 02-38, includes step 35 pool-b-hold rev 3 default ON), laptop commit 54649c1c 186: ea-anticheat-warning (Boris) (step 38) (not on GitHub).
+Files: engine C/C++/ObjC + the Swift pool owner (StikJITHelper) and meter. FEXBridge.mm is in full (36 'pool' lines). ios_store_decode.h left out (store decoder, not pool).
+Other files that mention the pool switches but are UI/recommendation only (not copied): AutoTuneCore.swift, GameRecommendations*.swift, GetHelpView.swift, HelpReport.swift, LibraryBCD.swift, Library.swift, LogSummary.swift, ContentView.swift, ConfigCatalog.generated.swift.
+
+file  bytes  copied-as
+build/ntdll-unix/virtual_ios.c  2141107  extracts-porthole/build__ntdll-unix__virtual_ios.c
+build/ntdll-unix/signal_arm64_ios.c  1107112  extracts-porthole/build__ntdll-unix__signal_arm64_ios.c
+build/ntdll-unix/server_ios.c  429865  extracts-porthole/build__ntdll-unix__server_ios.c
+app/Madeira/JITAllocator.c  61698  extracts-porthole/app__Madeira__JITAllocator.c
+app/Madeira/JITAllocator.h  7065  extracts-porthole/app__Madeira__JITAllocator.h
+app/Madeira/FEXBridge.mm  32992  extracts-porthole/app__Madeira__FEXBridge.mm
+app/Madeira/StikJITHelper.swift  128115  extracts-porthole/app__Madeira__StikJITHelper.swift
+app/Madeira/JITPoolMeter.swift  5723  extracts-porthole/app__Madeira__JITPoolMeter.swift
+app/MadeiraMemoryHost/MemoryHost.m  5428  extracts-porthole/app__MadeiraMemoryHost__MemoryHost.m
+FEX/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp  10001  extracts-porthole/FEX__FEXCore__Source__Interface__Core__SharedCodeBufferManager.cpp
+FEX/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp  109439  extracts-porthole/FEX__FEXCore__Source__Utils__ArchHelpers__Arm64.cpp
+
+grep -nE 'pool-split|pool-first|pool-b-hold|pool-low|pool-mid|JIT_POOL_AUTO|WINE_IOS_JIT_HOLE' (per file):
+--- build/ntdll-unix/virtual_ios.c
+230:/* madeira-bcd SPLIT POOL (StikJITHelper.swift, `pool-split = 1` in madeira.cfg
+242: * longer fit (bump 274 MB + FEX tail 160 MB). With pool-split the app also
+246: * holds for both parts. WINE_IOS_JIT_HOLE="<off>:<end>" (hex pool offsets)
+250: * it. Without WINE_IOS_JIT_HOLE both bounds stay 0 and every path below is
+254:/* madeira-bcd POOL-MID (StikJITHelper.swift, `pool-mid`, on with pool-split; env
+255: * WINE_IOS_JIT_HOLE2="<off>:<end>", hex pool offsets). RDR2 on build 470
+375:/* madeira-bcd pool-mid: the one-hole helpers above applied to both holes (hole 1
+434:/* madeira-bcd POOL-LOW (StikJITHelper.swift, `pool-low = 1` in madeira.cfg or in a
+530: * not wrap; 0 for anything else, which leaves pool-low off. */
+692:    /* madeira-bcd pool-low: region C holds FEX code buffers only */
+697:        snprintf( buf, buflen, "%s pool-low (region C) off=0x%lx of 0x%lx, carved 0x%lx -> FEX code buffer%s",
+1227:            /* madeira-bcd pool-low: region C's carved part holds FEX code buffers
+3539:        /* madeira-bcd split pool: never into a hole (ios_jit_hole_off, pool-mid's
+3903:        dprintf( 2, "[pool-low] IMAGE rx=%p size=0x%lx peb=%p used=0x%lx/0x%lx "
+4150:/* madeira-bcd pool-low: 1 for a carve offset in region C (`off` is its wrapping
+4434: * from the pool top; a carve in the middle cannot lower it without leaving a hole, and with pool-split a
+4675:    /* madeira-bcd pool-low: a carve in region C lies below the pool (its `off`
+4733:        dprintf( 2, "[pool-va] [pool-low] %s addr=%p size=0x%lx INSIDE region C's %s side  <== foreign map/unmap\n",
+4742:/* pool-pair-below: 1 for an address in the pool's RX span [rx, rx + size) that is NOT in a hole (WINE_IOS_JIT_HOLE /
+5741:     * pool-low: FEX's code buffers may also live in region C, outside [code_lo,
+9336:    /* madeira-bcd pool-low: the RW reservation starts with region C's alias, so the
+9956:    if (ios_jit_low_overlaps( (uintptr_t)a, size )) return 1;   /* madeira-bcd pool-low: region C */
+10394:          ios_jit_low_overlaps( a, size ))) return;   /* madeira-bcd pool-low: region C too */
+15584:            /* madeira-bcd pool-low: region C's RX side, and on the RW side the whole
+19011: * short of the 239.75 MB it needs below the pool-split hole. */
+19312:        /* madeira-bcd pool-low: the app's one RW reservation starts with region C's
+21136:                    const char *hole = getenv( "WINE_IOS_JIT_HOLE" );
+21157:                            dprintf( 2, "[jit-pool] split pool: WINE_IOS_JIT_HOLE=%s ignored (pool size 0x%lx)\n",
+21161:                /* madeira-bcd pool-mid: a second hole above the first, with the
+21166:                    const char *hole2 = getenv( "WINE_IOS_JIT_HOLE2" );
+21177:                            dprintf( 2, "[jit-pool] pool-mid: third region RX [%p,%p) (%lu MB) between the holes; "
+21186:                            dprintf( 2, "[jit-pool] pool-mid: WINE_IOS_JIT_HOLE2=%s ignored (hole 1 [0x%lx,0x%lx), "
+21201:                                 "hole (pool-mid), the slot is laid out against one\n", big );
+21234:                                     ios_jit_hole_end <= ios_jit_hole_off ? "needs pool-split = 1 (no hole)"
+21244:                /* madeira-bcd pool-low: region C (see ios_jit_low_rx_global). Taken only
+21272:                            uint64_t keep = *pw, mark = 0x776f6c2d6c6f6f70ULL ^ (uint64_t)lrx;   /* "pool-low" */
+21283:                            dprintf( 2, "[pool-low] madeira-bcd region C RX [0x%llx,0x%llx) RW [%p,%p) (%llu MB) at the "
+21290:                            dprintf( 2, "[pool-low] madeira-bcd WINE_IOS_JIT_TAIL_REGION=%s ignored: region C is not "
+21297:                        dprintf( 2, "[pool-low] madeira-bcd WINE_IOS_JIT_TAIL_REGION=%s ignored: not a page-aligned "
+22281:                    (unsigned long)tramp_prealloc, image_in_low ? " [pool-low] region C" : "");
+26305:    if (ios_jit_low_overlaps( b, size )) return 1;   /* madeira-bcd pool-low: region C */
+38102:        /* madeira-bcd pool-low: region C (ios_jit_low_rx_global) serves this carve
+38201:                    (low_ok || !ios_tail_carve_in_low( ios_tail_carves[i].off )) &&   /* madeira-bcd pool-low */
+38253:                        ios_jit_low_contains( (uintptr_t)jit_rx ) ? " [pool-low] region C" : "",
+38272:        /* madeira-bcd pool-low: carve from region C's bottom. The carve goes into
+38298:                dprintf(2, "[pool-low] EC_CODE rx=%p size=0x%lx from region C: used 0x%lx/0x%lx (pool tail_resv=0x%lx "
+38319:                dprintf(2, "[pool-low] region C has 0x%lx of 0x%lx left, not enough for carve 0x%lx: it goes to the "
+38329:                        "halves down [pool-low]\n", (unsigned long)alloc_size, (unsigned long)tail_cap,
+38359:             * carve once this one is granted (pool-mid: up to two such spans,
+38463:                                ios_tail_carve_in_low( ios_tail_carves[ci].off ) ? " [pool-low] region C" : "");
+38588:             * (pool-mid: one per hole it jumped). */
+39362:    /* madeira-bcd pool-low: a carve in region C is released the same way; its
+39426:                    ios_jit_low_contains( (uintptr_t)base ) ? " [pool-low] region C" : "");
+--- build/ntdll-unix/signal_arm64_ios.c
+179:/* madeira-bcd pool-low (virtual_ios.c, ios_jit_low_rx_global): region C, a third
+4366:                    /* madeira-bcd pool-low: region C is pool code too (nothing there
+4464:                                 ios_jit_low_rw_contains( (uintptr_t)fault_pc )))   /* madeira-bcd pool-low */
+4943:                /* madeira-bcd pool-low: FEX code in region C is backpatched the same
+5606:                /* madeira-bcd pool-low: a store into region C (FEX code buffers) is
+6629:                        /* madeira-bcd pool-low: within region C for a lock word there */
+7176:                                     ios_jit_low_contains( (uintptr_t)fa );   /* madeira-bcd pool-low */
+7288:                         ios_jit_low_rw_contains( (uintptr_t)fa )))   /* madeira-bcd pool-low */
+9534:        /* madeira-bcd pool-low: FEX's code buffers in region C are pool code
+10651:                              ios_jit_low_contains( (uintptr_t)pc );   /* madeira-bcd pool-low */
+11099:          ios_jit_low_contains( (uintptr_t)pc ) ||   /* madeira-bcd pool-low: FEX code in region C */
+11857:    /* madeira-bcd pool-low: FEX code in region C needs x18 back exactly like
+11874:    if ((rx && ios_jit_rx_in_pool( (uintptr_t)pc )) || ios_jit_low_contains( pc ))   /* madeira-bcd pool-low */
+12477:    if (ios_jit_low_contains( p ) || ios_jit_low_rw_contains( p )) return 0;   /* madeira-bcd pool-low */
+12486:        if (ios_jit_low_contains( a ) || ios_jit_low_rw_contains( a )) return 0;   /* madeira-bcd pool-low */
+13870:                         ios_jit_low_contains( fpc )) &&   /* madeira-bcd pool-low */
+14365:            !ios_jit_low_contains( sg_pc ) &&   /* madeira-bcd pool-low: region C is a pool PC too */
+16298:                ios_jit_low_contains( (uintptr_t)pc ))   /* madeira-bcd pool-low */
+16428:        /* madeira-bcd pool-low: a store into region C goes through its alias at
+16524:            !(rx && rw && ios_jit_low_contains( fault )))   /* madeira-bcd pool-low */
+--- build/ntdll-unix/server_ios.c
+1851:    extern int ios_jit_low_contains( uintptr_t a );   /* madeira-bcd pool-low: region C, FEX code only */
+3787:    /* madeira-bcd pool-low: region C holds FEX code buffers only */
+--- app/Madeira/JITAllocator.c
+1031:unsigned long madeira_early_poolb_base, madeira_early_poolb_size;   /* [pool-b-hold] */
+1032:unsigned madeira_early_poolb_state;   /* [pool-b-hold] rev 3: 0 off (pool-b-hold = 0 in the GLOBAL madeira.cfg), 1 held, 2 on but no run held, 3 on but no placeholder */
+1137:    /* [pool-b-hold] the pool-split's second region (B) goes in the free run above the mapping
+1141:     * 0x16f7b0000+223MB ... share=2", then "[pool-split] no free run of 64MB or more between the
+1147:     * pool-b-hold-2 (laptop review): the stack is several regions (guard page, stack, argv/env
+1151:     * pool-b-hold-3 (memory pool thread, Dec 2): the walk starts at the END OF THE PLACEHOLDER really
+1157:     * Off: pool-b-hold = 0 in the GLOBAL madeira.cfg. madeira_early_poolb_state: 0 off,
+1159:    if (!madeira_cfg_bool("pool-b-hold", 1)) {
+--- app/Madeira/JITAllocator.h
+123:extern unsigned long madeira_early_poolb_base, madeira_early_poolb_size;   /* [pool-b-hold]: run above the stack held at image load for pool-split region B, else 0 */
+124:extern unsigned madeira_early_poolb_state;   /* [pool-b-hold] rev 3, default on: 0 off (pool-b-hold = 0 in the GLOBAL madeira.cfg), 1 held, 2 on but no run held, 3 on but no early placeholder */
+--- app/Madeira/FEXBridge.mm
+(none: pool code without the switch names)
+--- app/Madeira/StikJITHelper.swift
+156:    /// madeira-bcd split pool (`pool-split = 1`): the pool offsets [off, end) that
+158:    /// PROT_NONE placeholders). ContentView exports it as WINE_IOS_JIT_HOLE; ntdll
+162:    /// madeira-bcd pool-mid (`pool-mid = 1` with pool-split; off by default, so GTA's
+169:    /// WINE_IOS_JIT_HOLE2. nil without M.
+173:    /// madeira-bcd pool-low (`pool-low = 1`): region C, a third debugger region below
+598:        let splitSet = (MadeiraConfig.gameValue("pool-split") ?? MadeiraConfig.get("pool-split") ?? "")
+600:        // [pool-split-auto] Test 18 reports: ~90 of 120 shrunk pools came from games with no
+601:        // pool-split line; with it the same phones got 864-880MB (single run above the
+604:        // otherwise). An explicit pool-split = 0 (game or madeira.cfg) still wins.
+609:            LogStore.shared.log("[pool-split-auto] pool-split is not set: on for this launch (a line pool-split = 0, or env.MADEIRA_POOL_SPLIT_AUTO = 0, turns this off)")
+618:            LogStore.shared.log("[pool-split] page-fit=1: A/B requests fit 16KB pages within the requested \(requestedPoolSize >> 20)MB budget; C retains pool-low-margin")
+637:            // [pool-b-hold] (JITAllocator.c): the run above the main thread's stack, held
+638:            // since image load so nothing lands where pool-split's region B goes.
+641:                LogStore.shared.log(String(format: "[pool-b-hold] rev=pool-b-hold-3 released 0x%lx+%luMB (held since image load for region B; on by default; pool-b-hold = 0 in the GLOBAL madeira.cfg turns it off)",
+648:                case 0: why = "off: `pool-b-hold = 0` in Documents/madeira.cfg (default is on; read at image load, a game's own config has no effect)"
+654:                LogStore.shared.log("[pool-b-hold] rev=pool-b-hold-3 nothing held: \(why)", level: madeira_early_poolb_state == 0 ? .info : .error)
+665:            if madeira_early_poolb_state == 3 {   // [pool-b-hold] rev 3: on, but there is no placeholder end to hold above
+666:                LogStore.shared.log("[pool-b-hold] rev=pool-b-hold-3 nothing held: on, but no early placeholder was obtained", level: .error)
+808:            // madeira-bcd pool-pair (pool-split only): two runs ABOVE the window, split
+860:                    // above the window), and pool-mid = 1 may still add the run between them. The pair is used only when it
+893:                        LogStore.shared.log(String(format: "[pool-split] ml1036 pair above the window: A=0x%lx+%luMB B=0x%lx+%luMB "
+913:                                    LogStore.shared.log(String(format: "[pool-split] ml1036 pair: plugged lower run 0x%lx+%luMB so first-fit lands at 0x%lx",
+1017:        poolMid = nil   // pool-mid: set only by takeSecondRegion (here for pool-pair, or below)
+1026:                let midNote = poolMid.map { String(format: ", region M 0x%lx+%luMB (pool-mid)", Int($0.base), Int($0.size >> 20)) } ?? ""
+1027:                LogStore.shared.log(String(format: "[pool-split] ml1036 pair placed: region A 0x%lx+%luMB, region B 0x%lx+%luMB%@, "
+1035:                LogStore.shared.log("[pool-split] ml1036 pair FAILED: \(why) — falling back to the single-region "
+1045:                        LogStore.shared.log("[pool-split] ml1036 pair: region released (kr=\(dkr))")
+1066:                        LogStore.shared.log("[pool-split] ml1036 pair fallback: the pool is \(poolSize >> 20)MB in one region, "
+1069:                        LogStore.shared.log("[pool-split] ml1036 pair fallback failed: keeping region A alone (\(poolSize >> 20)MB)",
+1072:                        LogStore.shared.log("[pool-split] ml1036 pair fallback failed: no pool region", level: .error)
+1218:        // madeira-bcd POOL-LOW: `pool-low = 1` in the game's own file or in madeira.cfg.
+1230:        // copies. `pool-low-margin` MB (128 by default) of the run stay free for the
+1233:        let lowValue = (MadeiraConfig.gameValue("pool-low") ?? MadeiraConfig.get("pool-low") ?? "")
+1243:            LogStore.shared.log("[pool-low] \(why) -- region C released (kr=\(dkr)); code buffers stay in the pool",
+1251:            LogStore.shared.log(String(format: "[pool-low] region C RX [0x%lx,0x%lx) %luMB, RW [0x%lx,0x%lx) at the pool's "
+1260:        // madeira-bcd SPLIT POOL: `pool-split = 1` in the game's own file or in
+1275:        // WINE_IOS_JIT_HOLE tells ntdll never to hand out the part in between.
+1283:                LogStore.shared.log("[pool-split] the pool got its full \(poolSize >> 20)MB in one region — no split needed")
+1287:                    LogStore.shared.log("[pool-split] page-fit A=\(poolSize >> 10)KB B=\(second.size >> 10)KB usable=\((vm_address_t(poolSize) + second.size + (poolMid?.size ?? 0)) >> 10)KB budget=\(requestedPoolSize >> 10)KB; native mappings retained")
+1289:                // madeira-bcd pool-low: C, A (pool-mid: M) and B in one RW reservation (C first)
+1310:                        LogStore.shared.log(String(format: "[pool-split] JIT pool = RX [0x%lx,0x%lx) %luMB + [0x%lx,0x%lx) %luMB as one "
+1326:                // pool-mid: A, M and B in one RW reservation; without M (or if that
+1331:                                           (rx: second.base, size: second.size)], tag: "[pool-mid]")
+1335:                        LogStore.shared.log("[pool-split] pool-mid: no RW alias for three regions — third region released (kr=\(dkr))",
+1357:                    LogStore.shared.log(String(format: "[pool-split] JIT pool = RX [0x%lx,0x%lx) %luMB + [0x%lx,0x%lx) %luMB as one "
+1371:                LogStore.shared.log("[pool-split] no RW alias for the split pool — second region released (kr=\(dkr)); "
+1373:                if let mid = poolMid {   // pool-mid: the third region goes with it
+1380:        // madeira-bcd pool-low: C and the one-region pool in one RW reservation (C first)
+1562:    /// size and region B's offset. One hole [A's end, B); with pool-mid's region M the
+1579:    /// madeira-bcd pool-mid: the "[pool-split] JIT pool = ..." line for three regions.
+1582:        var text = String(format: "[pool-split] JIT pool = RX [0x%lx,0x%lx) %luMB", Int(rxA), Int(rxA) + sizeA, sizeA >> 20)
+1585:            text += String(format: " + [0x%lx,0x%lx) %luMB (pool-mid)", Int(mid.base), Int(mid.base + mid.size), Int(mid.size >> 20))
+1617:            LogStore.shared.log("[pool-split] no free run of 64MB or more between the pool and 0x180000000 — the pool stays "
+1625:        // region A below it and B above it; the window then lies in WINE_IOS_JIT_HOLE, which ntdll never hands out.
+1628:            LogStore.shared.log("[pool-split] free runs above the pool: \(desc) — "
+1643:            LogStore.shared.log("[pool-split] the debugger did not allocate the second region (\(size >> 20)MB) — the pool "
+1650:            LogStore.shared.log(String(format: "[pool-split] the second region landed at 0x%lx, not in the run at 0x%lx — "
+1654:        // madeira-bcd pool-mid: the largest free run between the regions, when the
+1658:        let midText = (MadeiraConfig.gameValue("pool-mid") ?? MadeiraConfig.get("pool-mid") ?? "")
+1678:                        LogStore.shared.log(String(format: "[pool-split] pool-mid: third debugger region 0x%lx+%luMB in the free run "
+1679:                            + "0x%lx+%luMB between the regions (pool-mid = 1)",
+1683:                        LogStore.shared.log(String(format: "[pool-split] pool-mid: the third region landed at 0x%lx, not in the run "
+1687:                    LogStore.shared.log("[pool-split] pool-mid: the debugger did not allocate the third region (\(msize >> 20)MB)",
+1703:        LogStore.shared.log(String(format: "[pool-split] second debugger region 0x%lx+%luMB (free runs above the pool: %@); "
+1709:    /// madeira-bcd pool-low: region C, the third debugger region. It is a free run in
+1710:    /// [0x119000000, the executable window) less `pool-low-margin` MB (128 by default)
+1729:        let marginText = (MadeiraConfig.gameValue("pool-low-margin") ?? MadeiraConfig.get("pool-low-margin") ?? "")
+1734:            LogStore.shared.log(String(format: "[pool-low] the pool starts at 0x%lx, not above the executable window -- "
+1753:            LogStore.shared.log("[pool-low] free runs below the window: \(desc.isEmpty ? "none of 64MB" : desc) -- none "
+1754:                + "leaves 64MB after the \(marginMB)MB margin (pool-low-margin); no region C", level: .error)
+1770:            LogStore.shared.log("[pool-low] the debugger did not allocate region C (\(size >> 20)MB) -- code buffers stay "
+1777:            LogStore.shared.log(String(format: "[pool-low] region C landed at 0x%lx, not below the window in the run at 0x%lx -- "
+1781:        LogStore.shared.log(String(format: "[pool-low] region C 0x%lx+%luMB (free runs below the window: %@; %luMB of the "
+1782:            + "run left free for the low images, pool-low-margin = %ld%@)%@",
+1787:            LogStore.shared.log("[pool-low] page-fit C=\(size >> 10)KB; run remainder=\((best.size - size) >> 10)KB, pool-low-margin=\(margin >> 10)KB")
+1792:    /// madeira-bcd pool-low: ONE RW reservation from region C's RX base to the pool's
+1801:                                    tag: String = "[pool-low]") -> vm_address_t? {
+1883:            LogStore.shared.log("[pool-split] could not reserve \(span >> 20)MB for the RW alias (kr=\(kr))", level: .error)
+1903:            LogStore.shared.log(String(format: "[pool-split] RW alias at 0x%lx failed (remap %d/%d, protect %d, hole %d)",
+--- app/Madeira/JITPoolMeter.swift
+16:/// A split pool (`pool-split = 1`) is one span of pool offsets with one or two holes
+18:/// and `[jit-pool] pool-mid: ... hole 2 [0x..,0x..)`). The span size and the end of
+20:/// come off both numbers and the text says "split". Lines about pool-low's region C
+21:/// (`[pool-low] region C`) describe a separate region and are not counted.
+58:            if rest.contains("[pool-low] region C") { return s }
+59:            if rest.hasPrefix("split pool:") || rest.hasPrefix("pool-mid:"), !rest.contains("ignored"),
+--- app/MadeiraMemoryHost/MemoryHost.m
+(none: pool code without the switch names)
+--- FEX/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+39: * above 128 MB comes only from pool-low's region C, and only with this same variable set; anything
+--- FEX/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp
+423:  static uint64_t HoleOff[2] = {0, 0}, HoleEnd[2] = {0, 0};   // pool-pair-below: WINE_IOS_JIT_HOLE / HOLE2 "<off>:<end>" (hex pool offsets)
+431:    const char* HoleNames[2] = {"WINE_IOS_JIT_HOLE", "WINE_IOS_JIT_HOLE2"};

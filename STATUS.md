@@ -1,14 +1,12 @@
-# Laptop status, 2026-12-02T21:30Z (UTC)
+# Laptop status, 2026-12-02T22:12Z (UTC)
 
 Now: idle, waiting for jobs
 
 Finished since last update:
-- 187 step 40 winemetalgl-wmgl port
-- 187 step 39
-- extracts-porthole
-- 0.3.1 checks
+- mewgenics: asked for the files
 
-Left in the queue (1):
+Left in the queue (2):
+- mewgenics-recommended (waiting for fixes/mewgenics-recommended on laptop-chat)
 - full pending-prs audit (waiting on pending-prs-text.tar.gz)
 
 Blocker: none

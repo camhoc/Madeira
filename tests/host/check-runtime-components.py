@@ -79,6 +79,7 @@ class RuntimeTests(unittest.TestCase):
         self.write('build/mesa-d3d12/build.sh', b'mesa d3d12 recipe')
         self.write('build/dxvk/build.sh', b'vulkan recipe')
         self.write('build/mesa-ios/build-kosmickrisp.sh', b'kosmic recipe')
+        self.write('build/winemetalgl-ios/fetch.sh', b'winemetalgl recipe')
         self.git('add', '.')
         self.git('commit', '-qm', 'fixture')
         sha = self.git('rev-parse', 'HEAD')
@@ -368,7 +369,8 @@ exit 86
                    ('build/mesa-ios/build.sh', {'zink'}),
                    ('build/mesa-d3d12/build.sh', {'mesa-d3d12'}),
                    ('build/dxvk/build.sh', {'vulkan-pe'}),
-                   ('build/mesa-ios/build-kosmickrisp.sh', {'kosmickrisp'})]
+                   ('build/mesa-ios/build-kosmickrisp.sh', {'kosmickrisp'}),
+                   ('build/winemetalgl-ios/fetch.sh', {'winemetalgl'})]
         keys = {n: runtime.input_key(n, self.sdk) for n in runtime.CONTRACT}
         contents = {p: (self.root / p).read_bytes() for p, _ in recipes}
         for selected in product([False, True], repeat=len(recipes)):

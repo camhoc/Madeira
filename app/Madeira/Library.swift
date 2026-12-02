@@ -5303,6 +5303,8 @@ struct GraphicsSettings: View {
     static let hasDxvk = ["d3d11", "d3d10core", "dxgi"].allSatisfy { bundled("vulkan/arm64ec-windows/dxvk-\($0).dll") }
     /// The Zink OpenGL backend's library; without it the default backend is OpenGL ES, where wined3d finds no context.
     static let hasZink = bundled("gl/libOSMesa.dylib")
+    /// WineMetalGL's library, the other desktop OpenGL backend (gl-backend = wmgl, docs/WINEMETALGL.md).
+    static let hasWineMetalGL = bundled("gl/libwinemetalgl.dylib")
     /// KosmicKrisp takes the first Metal 4 device: iOS 26 with an A14 or newer.
     static let metal4: Bool = {
         #if targetEnvironment(simulator)
@@ -5393,9 +5395,11 @@ struct GraphicsSettings: View {
             note(d3d9Note)
             if d3d9 == "wined3d" {
                 let backend = (MadeiraConfig.get(Self.glBackendKey) ?? "").lowercased()
-                if !Self.hasZink || (!backend.isEmpty && backend != "zink") {
-                    note(Self.hasZink ? "madeira.cfg sets gl-backend = \(backend); wined3d needs gl-backend = zink."
-                                      : L("This build has no Zink OpenGL backend (gl/ folder), so wined3d cannot start."), warning: true)
+                let desktopGL = backend == "wmgl" ? Self.hasWineMetalGL : Self.hasZink && (backend.isEmpty || backend == "zink")
+                if !desktopGL {
+                    note(backend == "wmgl" ? "madeira.cfg sets gl-backend = wmgl, but this build has no gl/libwinemetalgl.dylib, so wined3d cannot start."
+                         : Self.hasZink ? "madeira.cfg sets gl-backend = \(backend); wined3d needs gl-backend = zink or wmgl."
+                                        : L("This build has no Zink OpenGL backend (gl/ folder), so wined3d cannot start."), warning: true)
                 }
             }
 

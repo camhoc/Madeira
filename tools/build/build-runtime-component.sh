@@ -8,6 +8,7 @@ case "${1:-}" in
   moltenvk) deps=(cmake ninja) ;;
   zink) deps=(bison flex pkg-config) ;;
   kosmickrisp) deps=(cmake ninja pkg-config llvm@21 spirv-tools) ;;
+  winemetalgl) deps=() ;;
   mesa-d3d12) deps=(ninja bison) ;;
   vulkan-pe) deps=(meson ninja glslang) ;;
   *) echo "Unknown runtime component: ${1:-}" >&2; exit 2 ;;
@@ -32,6 +33,7 @@ case "${1:-}" in
   windows) bash "$ROOT/build/windows-runtime/build.sh" ;;
   moltenvk|zink|kosmickrisp) bash "$ROOT/tools/build/prepare-graphics.sh" "$1" ;;
   mesa-d3d12) bash "$ROOT/build/mesa-d3d12/build.sh" ;;
+  winemetalgl) bash "$ROOT/build/winemetalgl-ios/fetch.sh" ;;
   vulkan-pe)
     bash "$ROOT/build/dxvk/build.sh"
     bash "$ROOT/build/vkd3d-proton/build.sh"

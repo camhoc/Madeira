@@ -981,8 +981,8 @@ static void madeira_link_d3d9_wined3d(NSFileManager *fm, NSString *prefix, NSStr
             "syswow64 %d; 1 = linked, -1 = farm has no d3d9-wined3d.dll, -2 = not this session's), "
             "MADEIRA_GL_BACKEND=%s, MADEIRA_GL_EXTENSIONS_MAX=%s\n", s32, s64, s32wow,
             backend ? backend : "(unset)", extmax ? extmax : "(unset)");
-    if (!backend || strcmp(backend, "zink"))
-        dprintf(STDERR_FILENO, "[WineProc] d3d9 = wined3d needs desktop OpenGL (gl-backend = zink, the bundle's gl/ "
+    if (!backend || (strcmp(backend, "zink") && strcmp(backend, "wmgl")))
+        dprintf(STDERR_FILENO, "[WineProc] d3d9 = wined3d needs desktop OpenGL (gl-backend = zink or wmgl, the bundle's gl/ "
                 "folder); with OpenGL ES wined3d finds no usable context and Direct3DCreate9 returns NULL\n");
 }
 
@@ -1600,10 +1600,12 @@ static void *wine_process_thread(void *arg) {
         /* OpenGL backend for the winios GL driver (build/win32u-unix/opengl_ios.c):
          *   zink - desktop OpenGL 3.3-4.x: Mesa OSMesa + Zink on MoltenVK, from the
          *          bundle's gl/ folder (build/mesa-ios, build/moltenvk-ios)
+         *   wmgl - desktop OpenGL through WineMetalGL (OpenGL on Metal, no Vulkan layer),
+         *          gl/libwinemetalgl.dylib; experimental, iOS 26, docs/WINEMETALGL.md
          *   gles - Apple's OpenGL ES 3.0 (EAGL); desktop-GL-only apps fail
-         * madeira.cfg `gl-backend = zink|gles` chooses; otherwise zink when its
+         * madeira.cfg `gl-backend = zink|wmgl|gles` chooses; otherwise zink when its
          * dylibs are bundled. MADEIRA_GL_BACKEND in the environment wins over both.
-         * The driver falls back to gles by itself if Zink cannot start. */
+         * The driver falls back to gles by itself if Zink or WineMetalGL cannot start. */
         {
             NSString *glDir = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"gl"];
             BOOL haveZink = [[NSFileManager defaultManager] fileExistsAtPath:
@@ -1613,7 +1615,8 @@ static void *wine_process_thread(void *arg) {
                 strlcpy(glb, haveZink ? "zink" : "gles", sizeof glb);
             setenv("MADEIRA_GL_BACKEND", glb, 0);
             setenv("MADEIRA_GL_DIR", glDir.UTF8String, 1);
-            LOG("OpenGL backend: %{public}s (zink bundled: %d)", getenv("MADEIRA_GL_BACKEND"), haveZink);
+            LOG("OpenGL backend: %{public}s (zink bundled: %d, WineMetalGL bundled: %d)", getenv("MADEIRA_GL_BACKEND"), haveZink,
+                [[NSFileManager defaultManager] fileExistsAtPath:[glDir stringByAppendingPathComponent:@"libwinemetalgl.dylib"]]);
 
             /* With the GLES backend there is no desktop GL context, so make LOVE ask
              * for OpenGL ES first. LOVE 11 checks this SDL hint (read from the

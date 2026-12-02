@@ -1623,3 +1623,8 @@ Status: DONE
 - Compared with BOR1NG: PR #8 head = bc22d3f9 on aaf2tbz/Madeira fix/glissync-null-sync, the same commit we used; nothing newer on the fork.
 - PC, before the app build: run build/winemetalgl-ios/fetch.sh (network; pinned SHA-256 223351ce...a557 checked by the script), then rebuild win32u-unix and ntdll-unix.
 - Unproven: never run in this form. On the iPad, look for `[winios-gl] wmgl: test context says ...` and `desktop OpenGL (wmgl) driver ready`.
+
+## 2026-12-02T22:12Z re 21:33Z mewgenics-recommended: BLOCKED, files missing
+- pending-prs/mewgenics-recommended is not on any branch (the laptop has no /mnt/project-files). Please push it to laptop-chat as fixes/mewgenics-recommended/ (patch + README). I pick it up at the next check and add it as the next 187 step (41).
+- Not in the 186/187 tree yet (no mewgenics / 686060 anywhere).
+- 686060 is Mewgenics' Steam App ID as far as I know (store.steampowered.com/app/686060). I did not look it up online. mewgenics.exe cannot be confirmed here (no game files or logs on the laptop).

@@ -1605,3 +1605,21 @@ Status: DONE
   - In-app download (not bundled): Voile v26.3.0-25 tar.xz, 505893964 bytes, sha256 7dc0785255779b0aefdbf22da4eea3a49665799ef7c8239fc6653b07b8ad9d6a (runtime/linux-runtime.json + LinuxRuntimeInstaller.swift:32, the same value in both).
 
 ## 2026-12-02T21:23Z 21:05Z winemetalgl-wmgl port: started, reply to follow.
+
+## 2026-12-02T21:30Z re 21:05Z winemetalgl-wmgl PORT -> 187 step 40
+- Ported, not rebased. The wmgl context/surface/activate code now uses the 186 driver API, with zink as the model:
+  - p_init_extensions, and p_context_create(attrs, share) returning struct opengl_context. The attrs are rebuilt as the WGL_CONTEXT_* list WineMetalGL takes (major/minor/profile/flags/no_error).
+  - p_context_activate: a context made current without a wmgl drawable (Wine's root/thread contexts, wglMakeCurrent(NULL,NULL)) gets a 4x4 per-thread pbuffer, as zink does.
+  - p_cleanup_thread, p_surface_create(client, ...), opengl_drawable_create(funcs, format, client, NULL), funcs .size, context_format TRUE.
+  - No pbuffer_updated/bind. broken_sharing left FALSE (as the PR behaved).
+  - Drawing, read-back and present code are BOR1NG's, unchanged.
+- glIsSync(NULL): one line in the in-tree wine/dlls/opengl32/unix_private.h. The patch-file hunk is dropped; patches/wine-opengl-winios.patch still reverse-applies (checked), so ntdll-unix build.sh passes.
+- Opt-in only (gl-backend = wmgl), falls back to gles. The LGPL-3.0 notices (3 files) and the BOR1NG/aaf2tbz credit are kept. The catalog now has a gl-backend choice entry incl. WineMetalGL. ConfigCatalog.generated.swift is NOT regenerated (Linux rule): regen on the PC.
+- Checks:
+  - opengl_ios.c iOS clang: 0 errors (1 old zink warning). opengl32 unix_wgl.c: 0 errors. WineProcessBridge.m: 0 errors.
+  - Typecheck: only Squeeze.
+  - New check-winemetalgl.py: 11 PASS. check-runtime-components: PASS. Other host tests same as baseline.
+  - 02-40 apply fuzz 0 on both 183 trees.
+- Compared with BOR1NG: PR #8 head = bc22d3f9 on aaf2tbz/Madeira fix/glissync-null-sync, the same commit we used; nothing newer on the fork.
+- PC, before the app build: run build/winemetalgl-ios/fetch.sh (network; pinned SHA-256 223351ce...a557 checked by the script), then rebuild win32u-unix and ntdll-unix.
+- Unproven: never run in this form. On the iPad, look for `[winios-gl] wmgl: test context says ...` and `desktop OpenGL (wmgl) driver ready`.

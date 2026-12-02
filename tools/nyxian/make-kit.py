@@ -278,6 +278,10 @@ CLANG_DROP_VALUE = {"-target", "-isysroot", "-o", "-x", "-MF", "-MT", "-MQ", "-a
                     "-fmodules-cache-path", "-index-unit-output-path", "-Xclang"}
 
 
+# libSystem functions the native libraries use that the iOS 26.5 SDK does not export
+# (found by tools/nyxian/test-kit.py with Xcode 26.5). They exist on iOS 27.
+NEWER_SDK_SYMBOLS = ["_pipe2"]
+
 INCLUDE_RE = re.compile(r'^\s*#\s*(?:include|import)\s*"([^"]+)"', re.M)
 
 
@@ -674,6 +678,11 @@ def main():
 
     # Link
     linker_flags = parse_link(link_cmd, mapper, out) if link_cmd else []
+    # Nyxian 0.11.4 links against the iOS 26.5 SDK. Symbols the prebuilt native
+    # libraries take from newer iOS releases are looked up when the app starts.
+    for sym in NEWER_SDK_SYMBOLS:
+        linker_flags += ["-U", sym]
+    note("link: looked up at launch (not in Nyxian's iOS 26.5 SDK): " + " ".join(NEWER_SDK_SYMBOLS))
     if prebuilt_objs:
         linker_flags = prebuilt_objs + linker_flags
         if "-lc++" not in linker_flags:

@@ -64,4 +64,6 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
 
       - name: Build the kit with Xcode ${{ inputs.xcode || '26.5' }}
+        env:
+          NYXIAN_KIT_EXTRA_UNDEFINED: _pipe2
         run: python3 tools/nyxian/test-kit.py kit/*/

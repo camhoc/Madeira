@@ -16,6 +16,7 @@ Usage: test-kit.py KIT_DIR
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -105,6 +106,10 @@ name = proj.get("NXDisplayName", "Madeira")
 swift_flags = flags("NXSwiftFlags")
 clang_flags = flags("NXClangFlags")
 linker_flags = flags("NXLinkerFlags")
+# Kits made before make-kit.py added these still get them here, so the rest can be checked.
+for sym in os.environ.get("NYXIAN_KIT_EXTRA_UNDEFINED", "").split():
+    if sym not in linker_flags:
+        linker_flags += ["-U", sym]
 swift_files = files({".swift"})
 clang_files = files({".c", ".cpp", ".cc", ".cxx", ".m", ".mm"})
 print(f"[nyxian-kit-test] {len(swift_files)} Swift, {len(clang_files)} C-family files")
@@ -118,6 +123,7 @@ p = subprocess.run(["xcrun", "swiftc", "-driver-print-jobs"] + swift_files + cla
 print((p.stderr or "")[:4000] or "(no driver errors)")
 print("::endgroup::")
 print(f"[nyxian-kit-test] 1. legacy driver: {'OK' if p.returncode == 0 else 'FAILED exit %d' % p.returncode}")
+driver_jobs = p.stdout if p.returncode == 0 else ""
 
 # 2. Swift compile
 objdir = os.path.join(work, "obj")
@@ -159,4 +165,61 @@ for a in linker_flags:
     link += ["-Xlinker", a]
 link += ["-framework", "Foundation", "-framework", "UIKit"]
 run("4. link", link)
+
+
+# 5. Nyxian's own flow: run the legacy driver's jobs one by one, the way Nyxian does
+#    (CCDriver.cpp / MDKPhaseEngine.m in 0.11.4). Swift jobs run as printed. The final
+#    ld job becomes one clang run: its arguments folded into -Wl, the C files as
+#    inputs, then NXClangFlags; NXLinkerFlags go to the linker.
+#    Nyxian drops any error that has no file and line, so those are flagged here.
+def nyxian_flow():
+    jobs = [shlex.split(l) for l in driver_jobs.splitlines() if l.strip()]
+    if not jobs:
+        print("[nyxian-kit-test] 5. Nyxian flow: skipped (no driver jobs)")
+        return
+    print(f"[nyxian-kit-test] 5. Nyxian flow: {len(jobs)} driver jobs")
+    for n, job in enumerate(jobs):
+        tool = os.path.basename(job[0])
+        if tool == "swift-frontend" or tool == "swift":
+            q = subprocess.run(job, capture_output=True, text=True)
+            out = (q.stdout + q.stderr).splitlines()
+            errs = [l for l in out if "error:" in l]
+            hidden = [l for l in errs if not re.match(r"^/\S+:\d+:\d+: error:", l)]
+            kind = "pch" if "-emit-pch" in job else ("compile " + os.path.basename(
+                job[job.index("-primary-file") + 1]) if "-primary-file" in job else " ".join(job[1:3]))
+            if q.returncode != 0:
+                print(f"::group::5.{n} swift job FAILED: {kind}")
+                for l in (errs or out)[:60]:
+                    print(l)
+                print("::endgroup::")
+                print(f"[nyxian-kit-test] 5. swift job {n} ({kind}) FAILED exit {q.returncode}; "
+                      f"{len(errs)} errors, {len(hidden)} with no file/line (Nyxian hides these)")
+                for l in hidden[:10]:
+                    print(f"[nyxian-kit-test]   hidden: {l}")
+                return
+        elif tool in ("ld", "clang"):
+            ld_args, inputs, out_path = [], [], None
+            i = 1
+            while i < len(job):
+                a = job[i]
+                if a == "-o" and i + 1 < len(job):
+                    out_path = job[i + 1]
+                    i += 2
+                    continue
+                if os.path.splitext(a)[1] in (".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".S", ".s"):
+                    inputs.append(a)
+                else:
+                    ld_args.append(a)
+                i += 1
+            cmd = ["xcrun", "clang"] + (["-Wl," + ",".join(ld_args)] if ld_args else []) + inputs
+            cmd += ["-o", out_path or os.path.join(work, name + ".nyx")] + clang_flags
+            for a in linker_flags:
+                cmd += ["-Xlinker", a]
+            run(f"5.{n} Nyxian-style clang compile + link ({len(inputs)} C files)", cmd)
+        else:
+            print(f"[nyxian-kit-test] 5. job {n}: {tool} (Nyxian ignores this job type)")
+    print("[nyxian-kit-test] 5. Nyxian flow: done")
+
+
+nyxian_flow()
 shutil.rmtree(work, ignore_errors=True)

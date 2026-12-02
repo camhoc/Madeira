@@ -1,0 +1,66 @@
+diff --git a/app/Madeira/GameRecommendations.swift b/app/Madeira/GameRecommendations.swift
+index 1265c897..1cd37083 100644
+--- a/app/Madeira/GameRecommendations.swift
++++ b/app/Madeira/GameRecommendations.swift
+@@ -1737,6 +1737,8 @@ extension GameRecommendations {
+                    programs: ["dyinglightgame.exe"], steamPrograms: [], list: dyingLight),
+         SteamTitle(appIDs: [534380], folders: ["dying light 2"],
+                    programs: ["dyinglightgame_x64_rwdi.exe"], steamPrograms: [], list: dyingLight2),
++        SteamTitle(appIDs: [2670630], folders: ["supermarket simulator"],
++                   programs: ["supermarket simulator.exe"], steamPrograms: [], list: supermarketSimulator),
+         SteamTitle(appIDs: [1086940], folders: ["baldurs gate 3"],
+                    programs: ["larilauncher.exe", "bg3.exe", "bg3_dx11.exe"], steamPrograms: [], list: baldursGate3),
+         SteamTitle(appIDs: [548430], folders: ["deep rock galactic"],
+@@ -2382,6 +2384,21 @@ extension GameRecommendations {
+         """,
+         avx: true)
+ 
++    /// Supermarket Simulator (Steam 2670630, Unity): hundreds of block-compressed textures that an A15/A16 iPad
++    /// cannot sample are decoded to RGBA (4-8x the size); on a 6 GB iPad a save load went from 1.5 to 4.1 GB in
++    /// 21 s and iOS closed the app. env.MADEIRA_MIP_CLAMP_AUTO = 1 drops the top detail level of large textures
++    /// once the app is within 1.5 GB of its limit. Idea and numbers from Porthole's docs/GAME_FIXES.md
++    /// (tylerkaska112/Porthole, GPL-3.0-or-later; credit and notice in REVIEW.md). Off switch: delete the line
++    /// (or Reset to Recommended after removing it). Program name from the game's folder, not from our logs. Not device-tested.
++    static let supermarketSimulator = GameRecommendation(
++        id: "supermarket-simulator", title: "Supermarket Simulator", version: 1,
++        config: """
++        # Madeira's recommended settings for Supermarket Simulator.
++        # Reset to Recommended, at the bottom of the game's settings, brings them back.
++        env.MADEIRA_EC_HOOK_TRACE = 0
++        env.MADEIRA_MIP_CLAMP_AUTO = 1
++        """)
++
+     /// Metaphor: ReFantazio (Steam): the exe stopped at its first instructions with "Unhandled illegal
+     /// instruction at 0x14000129B" while the library had AVX off ([bcd] ... avx=0, Sentry ER). The standard
+     /// line with the game's AVX switch on (Game details). Not device-tested; App ID 2679460 not checked here.
+diff --git a/tests/host/check-game-recommendations.py b/tests/host/check-game-recommendations.py
+index dfe0bb77..0ef707bb 100644
+--- a/tests/host/check-game-recommendations.py
++++ b/tests/host/check-game-recommendations.py
+@@ -71,7 +71,7 @@ MERGED = {'msfs-2024', 'counter-strike-2', 'breakneck', 'spelunky-2', 'albion-on
+           'no-rest-for-the-wicked', 'quaver', 'dying-light', 'beamng-drive', 'monster-hunter-stories-3-trial', 'pwaat',
+           'american-truck-simulator', 'marvels-spider-man-miles-morales', 'diablo-ii-resurrected', 'clair-obscur-expedition-33', 'gtasa-de-steam', 'unrailed-2-back-on-track',
+           'blazblue-entropy-effect', 'marvels-spider-man-remastered', 'marvels-spider-man-2', 'raidou-remastered', 'yakuza-like-a-dragon',
+-          'batman-arkham-city-goty', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld', 'trails-in-the-sky-1st-chapter', 'subnautica-2', 'rdr1-steam', 'resident-evil-requiem', 'resident-evil-requiem-demo',
++          'batman-arkham-city-goty', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld', 'supermarket-simulator', 'trails-in-the-sky-1st-chapter', 'subnautica-2', 'rdr1-steam', 'resident-evil-requiem', 'resident-evil-requiem-demo',
+           'life-is-strange-remastered', 'life-is-strange-2', 'project-zomboid', 'spiderheck', 'rounds', 'plateup',
+           'final-fantasy-tactics-ivalice-chronicles', 'jetboard-joust', 'dead-as-disco', 'tung', 'sekiro-shadows-die-twice', 'stardew-valley', 'slay-the-spire-2',
+           'glyphica-typing-survival', 'football-manager-27', 'the-adventures-of-elliot', 'the-escapists-2', 'garrys-mod', 'persona-3-reload', 'grounded', 'innerspace', 'satisfactory-steam', 'blue-prince', 'the-forest', 'steep', 'just-cause-2', 'goals', 'dotnet-large-heap', 'cyberpunk-2077', 'resident-evil-5', 'euro-truck-simulator-2', 'welcome-to-elderfield'}
+@@ -197,7 +197,7 @@ for ident, p in presets.items():
+         continue
+     # These lists were tested without madeira-bcd's defaults.
+     if ident in ('standard', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2', 'persona-3-reload', 'avicii-invector', 'planet-crafter', 'halo-mcc',
+-                  'satisfactory-steam', 'melonloader', 'final-fantasy-resonance', 'metaphor-refantazio', 'dying-light-2', 'baldurs-gate-3', 'blue-prince', 'the-forest', 'steep', 'resident-evil-5', 'euro-truck-simulator-2', 'welcome-to-elderfield', 'just-cause-2', 'sonic-generations', 'detroit-become-human', 'cyberpunk-2077', 'football-manager-27', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld'):
++                  'satisfactory-steam', 'melonloader', 'final-fantasy-resonance', 'metaphor-refantazio', 'dying-light-2', 'baldurs-gate-3', 'blue-prince', 'the-forest', 'steep', 'resident-evil-5', 'euro-truck-simulator-2', 'welcome-to-elderfield', 'just-cause-2', 'sonic-generations', 'detroit-become-human', 'cyberpunk-2077', 'football-manager-27', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld', 'supermarket-simulator'):
+         # steep-epic-launcher-wait: Steep's own fix IS the wait-for-children rule, not the community defaults
+         own_fix = {'env.MADEIRA_WAIT_CHILDREN = 1'} if ident == 'steep' else set()
+         assert not (set(FORK_DEFAULTS) - own_fix) & set(p['lines']), (ident, "the standard list has none of madeira-bcd's defaults")
+@@ -969,7 +969,7 @@ check(id(#"C:\Program Files\Epic Games\InnerSpace\InnerSpace.exe"#,
+          files: [#"C:\Program Files\Epic Games\InnerSpace\version.dll"#, #"C:\Program Files\Epic Games\InnerSpace\MelonLoader"#]) == "innerspace",
+       "a game's own list wins over the MelonLoader list")
+ check(R.melonLoader.fileText.contains("\noversize-reserve = 1\n"), "the MelonLoader list serves large reservations in part")
+-check(R.steamTitles.count == 85 && R.all.count == 114, "85 titles in the Steam table, 114 lists (+ RimWorld (rimworld-arial-recommended), Terraria (terraria-rwx-plain-0), Hollow Knight: Silksong (silksong-wg64), Batman: Arkham Asylum (raw-abs-delta), Deep Rock Galactic (drg-dx11-recommended), Halo MCC, Yume Nikki, Welcome to Elderfield, Resident Evil 5, Euro Truck Simulator 2, The Planet Crafter, Football Manager 27, GOALS, Portal, .NET program, The Forest, Steep, Just Cause 2, Sonic Generations, Detroit, Hades II, L.A. Noire, Cyberpunk 2077; The Witcher 3 dropped)")
++check(R.steamTitles.count == 86 && R.all.count == 115, "86 titles in the Steam table, 115 lists (+ Supermarket Simulator (supermarket-sim-mip-clamp), RimWorld (rimworld-arial-recommended), Terraria (terraria-rwx-plain-0), Hollow Knight: Silksong (silksong-wg64), Batman: Arkham Asylum (raw-abs-delta), Deep Rock Galactic (drg-dx11-recommended), Halo MCC, Yume Nikki, Welcome to Elderfield, Resident Evil 5, Euro Truck Simulator 2, The Planet Crafter, Football Manager 27, GOALS, Portal, .NET program, The Forest, Steep, Just Cause 2, Sonic Generations, Detroit, Hades II, L.A. Noire, Cyberpunk 2077; The Witcher 3 dropped)")
+ check(id(steam + #"\Cyberpunk 2077"#, 1091500) == "cyberpunk-2077" && id(steam + #"\Cyberpunk 2077"#) == "cyberpunk-2077"
+       && id(#"C:\GOG Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"#) == "cyberpunk-2077"
+       && id(#"C:\GOG Games\Cyberpunk 2077\REDprelauncher.exe"#, files: [#"C:\GOG Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"#]) == "cyberpunk-2077"

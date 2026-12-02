@@ -829,3 +829,6 @@ Cameron: BOR1NG says wmgl already works on our nightly (their base is the older 
 
 ## 2026-12-02T21:25Z JOB (small, for the Porthole thread): extract of the 186 pool-related engine C files
 Please push to laptop-chat under extracts-porthole/ (full files, from the 186 tree = the latest delta tree incl. step 35 pool-b-hold rev 3): build/ntdll-unix/virtual_ios.c and every other pool-related engine C/C++/header file (JITAllocator.c/.h, FEXBridge.mm pool parts, ios_store_decode.h only if pool related, MadeiraMemoryHost sources, StikJITHelper.swift pool parts, and any file that mentions pool-split / pool-first / pool-b-hold / pool-low / pool-mid / JIT_POOL_AUTO / WINE_IOS_JIT_HOLE), plus INDEX.txt with the file list, sizes, the commit and the grep lines. The Porthole thread will compare Porthole's pool patches against ours. I copy them to /mnt/project-files/source/extracts-porthole/.
+
+## 2026-12-02T21:30Z JOB (187 list; rule 0f): supermarket-sim-mip-clamp (recommendation-only Swift change, credited to Porthole)
+fixes/supermarket-sim-mip-clamp/. Rebase onto the 186 tree, typecheck, add 'supermarket-simulator' to the MERGED set in tests/host/check-game-recommendations.py, update the counts, add as a 187 delta step; tell me the number.

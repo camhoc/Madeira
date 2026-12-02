@@ -1,0 +1,116 @@
+diff --git a/app/Madeira/FPSOverlay.swift b/app/Madeira/FPSOverlay.swift
+index 4a217052..958d6953 100644
+--- a/app/Madeira/FPSOverlay.swift
++++ b/app/Madeira/FPSOverlay.swift
+@@ -281,6 +281,10 @@ struct FPSOverlay: View {
+     /// ml606: live phys_footprint in MB, refreshed on the 250ms display tick.
+     @State private var memMB: Int = 0
+     @State private var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
++    /// iOS sent a memory warning (UIApplication.didReceiveMemoryWarningNotification) in the last
++    /// 10 s: memoryWarningUntil is when it stops counting, checked on the 250ms display tick.
++    @State private var memoryWarning = false
++    @State private var memoryWarningUntil: CFAbsoluteTime = 0
+ 
+     /// iOS jetsams this app at EXACTLY 4096MB of phys_footprint (memory:
+     /// "Jetsam = EXACTLY 4096MB"). task_info(TASK_VM_INFO) reports the very
+@@ -321,6 +325,7 @@ struct FPSOverlay: View {
+                     capturePill
+                     ecoPill
+                     fencePill
++                    memoryPill
+                     thermalPill
+                 }
+                 .font(.system(.caption, design: .monospaced))
+@@ -353,6 +358,7 @@ struct FPSOverlay: View {
+                     capturePill
+                     ecoPill
+                     fencePill
++                    memoryPill
+                     thermalPill
+                 }
+                 .font(.system(.caption, design: .monospaced))
+@@ -362,13 +368,17 @@ struct FPSOverlay: View {
+                 .cornerRadius(6)
+             } else {
+                 Circle()
+-                    .fill(Color.black.opacity(0.3))
++                    .fill(memoryLowNow ? Color.orange : Color.black.opacity(0.3))
+                     .frame(width: 12, height: 12)
+             }
+         }
+         .onTapGesture { visible.toggle() }
+         .onAppear { startTimers() }
+         .onDisappear { stopTimers() }
++        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
++            memoryWarningUntil = CFAbsoluteTimeGetCurrent() + 10
++            memoryWarning = true
++        }
+     }
+ 
+     /// Pacing pill, cycles 60 → MAX(n) → RAW → 30 → 40 → 60. Shared by the wide
+@@ -484,6 +494,29 @@ struct FPSOverlay: View {
+         }
+     }
+ 
++    /// The jetsam warning: iOS ends Madeira at 4096 MB and sends a memory warning before that
++    /// (in the logs at about 670 to 820 MB left). True from 384 MB of headroom (memColor's
++    /// orange and red tiers) and for 10 s after an iOS memory warning. The collapsed dot
++    /// turns orange too, so the warning shows when the readout is hidden.
++    private var memoryLowNow: Bool { Self.lowMemPillEnabled && (memoryWarning || (memMB > 0 && Self.jetsamLimitMB - memMB <= 384)) }
++
++    /// Off with `env.MADEIRA_LOW_MEM_PILL = 0`.
++    private static var lowMemPillEnabled: Bool { SteamSignIn.flag("MADEIRA_LOW_MEM_PILL", default: true) }
++
++    @ViewBuilder
++    private var memoryPill: some View {
++        if memoryLowNow {
++            let critical = memMB > 0 && Self.jetsamLimitMB - memMB <= 128
++            Text(critical ? "MEM!" : "LOW MEM")
++                .foregroundColor(.white)
++                .padding(.horizontal, 5)
++                .padding(.vertical, 1)
++                .background(critical ? Color.red : Color.orange)
++                .overlay(RoundedRectangle(cornerRadius: 4).stroke(critical ? Color.red : Color.orange, lineWidth: 1))
++                .accessibilityLabel("Memory is low. iOS may close Madeira.")
++        }
++    }
++
+     private func pillLabel(for mode: Int32) -> String {
+         switch mode {
+         case 1: return "60"
+@@ -539,6 +572,7 @@ struct FPSOverlay: View {
+             // task_info per 250ms and no additional SwiftUI invalidation.
+             memMB = readFootprintMB()
+             thermalState = ProcessInfo.processInfo.thermalState
++            if memoryWarning && CFAbsoluteTimeGetCurrent() > memoryWarningUntil { memoryWarning = false }
+         }
+     }
+ 
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index d62adc51..58760f67 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -69,6 +69,9 @@ OVERLAY = {
+                 "note": "Default on. Two buttons under Play on a game's page. They do the same as the copies in Advanced, which stay. Hidden when auto-tune is off (env.MADEIRA_AUTO_TUNE = 0). 0: only Advanced has them."},
+     "env.MADEIRA_STOPPED_FIX": {"category": "App & front end", "title": "Fix this game in the Stopped box", "kind": "bool", "default": "1",
+                 "note": "Default on. When a game stopped the same way twice and Madeira knows one fix, the Stopped box also offers Fix this game. 0: the box is as before."},
++    # (low-memory-pill, Boris / brogamery2-byte) app/Madeira/FPSOverlay.swift.
++    "env.MADEIRA_LOW_MEM_PILL": {"category": "App & front end", "title": "In-game overlay: LOW MEM pill before iOS closes Madeira", "kind": "bool", "default": "1",
++                "note": "Default on (idea and code: Boris, brogamery2-byte). The overlay shows an orange LOW MEM pill from 384 MB of headroom below the 4096 MB limit (red MEM! at 128 MB or less) and for 10 s after an iOS memory warning; the collapsed dot turns orange. 0: no pill."},
+     # (graphics-presets) app/Madeira/GraphicsPresets.swift.
+     "env.MADEIRA_GRAPHICS_PRESETS": {"category": "App & front end", "title": "Game details > Display > Graphics: Game's own / Recommended / Faster", "kind": "bool", "default": "1",
+                 "note": "[preset] / [preset-dump] Default on, only for games with a preset (Elden Ring first). The picker starts at Game's own, which changes nothing. A tier sets MetalFX and frame generation and only the listed keys in the game's own settings file (one .madeira-orig backup; Game's own puts it back). At launch the game's settings files are listed in the log. 0: no picker, no file writes, no dump."},
+diff --git a/tests/host/check-frontend.py b/tests/host/check-frontend.py
+index 56def953..aac1d2d0 100644
+--- a/tests/host/check-frontend.py
++++ b/tests/host/check-frontend.py
+@@ -561,6 +561,9 @@ check('__attribute__((weak)) void madeira_set_display_max_fps' in shim and 'ProM
+ check('__attribute__((weak)) int madeira_dxmt_has_40_cap(void) {\n    return 0;' in shim
+       and 'madeira_dxmt_has_40_cap() != 0 && panelMaxFPS >= 120' in fps
+       and 'ProMotionIntent.has40Cap || mode == 4' in lib, 'the 40 FPS cap is offered only with DXMT support and a 120 Hz panel')
++check('didReceiveMemoryWarningNotification' in fps and 'private var memoryPill' in fps
++      and fps.count('memoryPill\n                    thermalPill') == 2,
++      'the overlay warns that iOS may end Madeira: a LOW MEM pill from 384 MB of headroom or after an iOS memory warning')
+ check('LibraryView(play: launchLibraryEntry' in content, 'ContentView shows the library when it is the chosen interface')
+ check('runWineFullSequence(profile: entry)' in content and 'profile.applyEnvironment()' in content,
+       'library launches use the shared launch path with the profile applied')

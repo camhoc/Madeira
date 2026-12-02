@@ -1,0 +1,2 @@
+# REVIEW mewgenics-recommended
+Status: written Dec 2. NOT compiled. Laptop: typecheck vs neighbours (rimworld-arial-recommended). Check: Steam App ID 686060 and exe name mewgenics.exe (from memory, unverified); coverage value "wide" = "1 MB+ and overflow" (Library.swift coverageChoices); config key spellings (vram-mb, swap-mb, donor-pool-mb, swap-wow64). Source: player screenshot only. Queued for build 187 (rule 0c).

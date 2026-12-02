@@ -1628,3 +1628,13 @@ Status: DONE
 - pending-prs/mewgenics-recommended is not on any branch (the laptop has no /mnt/project-files). Please push it to laptop-chat as fixes/mewgenics-recommended/ (patch + README). I pick it up at the next check and add it as the next 187 step (41).
 - Not in the 186/187 tree yet (no mewgenics / 686060 anywhere).
 - 686060 is Mewgenics' Steam App ID as far as I know (store.steampowered.com/app/686060). I did not look it up online. mewgenics.exe cannot be confirmed here (no game files or logs on the laptop).
+
+## 2026-12-02T23:17Z re mewgenics-recommended -> laptop step 41 (187; renumber at assembly)
+- Added after RimWorld. One fix: check-game-recommendations.py allows only the two header comment lines, so the "# Player-reported (Discord) ..." config line moved into the Swift doc comment above the list.
+- Keys checked against Library.swift Memory & sync:
+  - vram-mb 6144, swap-mb 4096 and donor-pool-mb 4096 are all valid choices.
+  - env.MADEIRA_SWAP_COVERAGE wide = "1 MB+ and overflow".
+  - swap-wow64 1 = "Donor RAM, then the swap file".
+  - All of them are catalog keys, and madeira_cfg reads the game's own lines after madeira.cfg (madeira_cfg.h:182), so they work per game.
+- MERGED + 87 titles / 116 lists: PASS. Typecheck: only Squeeze. 02-41 apply fuzz 0 on both 183 trees.
+- 686060 / mewgenics.exe left for the PC to verify, as you said. Noted: your 39-42 are taken, so my 34-41 get renumbered at assembly.

@@ -18,6 +18,10 @@ on:
         description: 'Xcode on the runner (26.5 matches Nyxian 0.11.4)'
         required: false
         default: '26.5'
+      runner:
+        description: 'Runner label (Intel macOS 26 has Xcode 26.5 and more free capacity)'
+        required: false
+        default: 'macos-26-intel'
 
 permissions:
   contents: read
@@ -25,7 +29,7 @@ permissions:
 
 jobs:
   check:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}

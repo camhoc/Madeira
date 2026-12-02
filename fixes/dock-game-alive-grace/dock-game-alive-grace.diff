@@ -1,0 +1,45 @@
+diff -u a/Madeira/ConfigCatalog.generated.swift b/Madeira/ConfigCatalog.generated.swift
+--- a/Madeira/ConfigCatalog.generated.swift	2026-12-02 18:41:15.161887890 +0000
++++ b/Madeira/ConfigCatalog.generated.swift	2026-12-02 18:41:15.183508058 +0000
+@@ -851,6 +851,7 @@
+         ConfigOption(key: "env.MADEIRA_DOCK_CONNECT_TIMEOUT", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "(tcp-connect-timeout) A Steam client start waited about 150 s on a connection to crash.steampowered.com that never answered (device log 0.2.33: [srv-conn-done] dport=443 err=60, the game started at t+154 s). Wine's opt-in MADEIRA_CONNECT...", choices: [], sources: ["app/Madeira/MadeiraDock.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOCK_GAME_SCM", title: "", kind: .text, defaultValue: "", category: "Steam & Dock", note: "1: Wine's service manager in every Dock game session, 0: never; unset: only when the prefix registers an automatic-start service outside Windows", choices: [], sources: ["app/Madeira/DockGameSession.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOCK_GAME_SCM_SERVER_SYNC", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "0: a session that starts the service manager keeps madsync", choices: [], sources: ["app/Madeira/DockGameSession.swift"]),
++        ConfigOption(key: "env.MADEIRA_DOCK_GAME_ALIVE_GRACE", title: "Keep a Dock session while the game still draws", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Default on. 0: a Dock session closes as soon as the host reports result 0, even if the game window still presents frames (a launcher game whose real exe registers with Steam late).", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOCK_HIDE_DESKTOP", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "0: a Dock start's starting screen ends on the desktop's first frame, as before", choices: [], sources: ["app/Madeira/DockStartScreen.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOCK_IMAGE_MAP_GUARD", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "While the loader loads Valve's client and its many imports, the emulator's image-map handler can commit a page of its own heap under its interval lock; the commit's notification then waits for that same lock and the host parks for good (...", choices: [], sources: ["app/Madeira/MadeiraDock.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOCK_IMAGE_RETIRE", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Valve's client unloads DLLs while it starts and the loader can map a different DLL of the same size at the same address. The engine's opt-in image-retire switch (MADEIRA_JIT_IMAGE_RETIRE, off for every other session) gives that DLL fresh...", choices: [], sources: ["app/Madeira/MadeiraDock.swift"]),
+diff -u a/Madeira/Library.swift b/Madeira/Library.swift
+--- a/Madeira/Library.swift	2026-12-02 18:41:15.158207747 +0000
++++ b/Madeira/Library.swift	2026-12-02 18:41:15.181850865 +0000
+@@ -1229,6 +1229,10 @@
+     /// Close Madeira is offered if the session is still up `forceCloseAfter` seconds later.
+     @Published var dockGameEnded = false
+     private var dockGameEndedAt: Date?
++    /// [dock-game-alive-grace] The game window's present count and when it last moved.
++    private var dockShownFrames: UInt64 = 0
++    private var dockShownMovedAt = Date()
++    private var dockGraceLogged = false
+     private var quitRequestedAt: Date?
+     @Published var launching = false
+     @Published var overlayFields = ["FPS", "Frame time", "RAM", "Battery"]
+@@ -2098,7 +2102,18 @@
+             sessionMessage = L("The game did not close. Open the menu to force-close Madeira.")
+             fputs("[frontend] still running \(Int(Self.forceCloseAfter)) s after the close request; force close offered\n", stderr)
+         }
+-        if current != nil, dockGameEndedAt == nil, !launching, DockStartScreen.shared.active,
++        // [dock-game-alive-grace] A launcher game (Cyberpunk 2077's redprelauncher.exe) can leave Steam's game list
++        // before its real exe registers; the host then reports result 0 while the game still runs and draws.
++        // Keep the session while the game window presented a frame in the last 10 s. Off: env.MADEIRA_DOCK_GAME_ALIVE_GRACE = 0.
++        let shown = madeira_shown_frame_count()
++        if shown != dockShownFrames { dockShownFrames = shown; dockShownMovedAt = Date() }
++        let gameStillDrawing = MadeiraConfig.flag("MADEIRA_DOCK_GAME_ALIVE_GRACE") && Date().timeIntervalSince(dockShownMovedAt) < 10
++        if gameStillDrawing, current != nil, dockGameEndedAt == nil, !launching, DockStartScreen.shared.active,
++           MainActor.assumeIsolated({ MadeiraDock.pollReport().result }) == 0, !dockGraceLogged {
++            dockGraceLogged = true
++            fputs("[dock-game-alive-grace] the host reported result 0 but the game window still presents frames; keeping the session (off: env.MADEIRA_DOCK_GAME_ALIVE_GRACE = 0)\n", stderr)
++        }
++        if !gameStillDrawing, current != nil, dockGameEndedAt == nil, !launching, DockStartScreen.shared.active,
+            MainActor.assumeIsolated({ MadeiraDock.pollReport().result }) == 0 {
+             dockGameEndedAt = Date()
+             sessionMessage = L("The game has closed. Returning to the library…")

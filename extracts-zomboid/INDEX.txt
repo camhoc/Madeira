@@ -1,0 +1,14 @@
+extracts-zomboid (laptop, 2026-12-02T19:12Z)
+Tree: 186 delta work tree (0.2.183 + delta steps 02-35), commit 3d2ff952 186: pool-b-hold rev 3 on top of step 06, default ON (step 35) on the laptop's work tree (t184ppb; not on GitHub).
+Steps 22 (bo3-int2d-log) and 24 (cs2-volatile-metadata) change this file, so it is the 185/186 version.
+Only file holding both strings across wine/ and build/: wine/dlls/ntdll/signal_arm64ec.c (copied in full as signal_arm64ec.c).
+
+grep -n call_seh_handlers_impl / ml742:
+6478:static NTSTATUS call_seh_handlers_impl( EXCEPTION_RECORD *rec, CONTEXT *orig_context );
+6482:    NTSTATUS status = call_seh_handlers_impl( rec, orig_context );
+6488:static NTSTATUS call_seh_handlers_impl( EXCEPTION_RECORD *rec, CONTEXT *orig_context )
+6520:     * ml742: this call used to sit INSIDE the access-violation-only diagnostic
+6868:            /* ml742: print the bounds the decision was ACTUALLY made against.
+6875:                static LONG ml742_n;
+6876:                if (InterlockedIncrement( &ml742_n ) <= 24)
+6877:                    ERR( "[ec-frame] ml742 REJECT frame=%p code=%08x | ec_win lo=%p hi=%p "

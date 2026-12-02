@@ -419,6 +419,11 @@ jobs:
           plutil -convert json -o - dist/Madeira-Nyxian/Config/Project.plist | python3 -c 'import json,sys; d=json.load(sys.stdin); d.pop("NXBundleInfo", None); print(json.dumps(d, indent=1))'
           (cd dist && /usr/bin/ditto -c -k --keepParent Madeira-Nyxian Madeira-Nyxian.zip)
           ls -la dist
+      - name: Test Nyxian kit with Xcode's compilers
+        if: inputs.nyxian_kit == true
+        continue-on-error: true
+        timeout-minutes: 45
+        run: python3 tools/nyxian/test-kit.py dist/Madeira-Nyxian
       # archive: false uploads the zip as-is, so the download is Madeira-Nyxian.zip itself
       # (not a zip inside GitHub's zip), ready for Nyxian's Import.
       - name: Upload Nyxian kit

@@ -278,14 +278,49 @@ CLANG_DROP_VALUE = {"-target", "-isysroot", "-o", "-x", "-MF", "-MT", "-MQ", "-a
                     "-fmodules-cache-path", "-index-unit-output-path", "-Xclang"}
 
 
+INCLUDE_RE = re.compile(r'^\s*#\s*(?:include|import)\s*"([^"]+)"', re.M)
+
+
+def copy_quoted_includes(mapper, out):
+    """Copy files that kit sources include by a path relative to themselves
+    (e.g. "../../build/madeira_cfg.h") but that live outside the copied dirs."""
+    pending = sorted(mapper.copied_files)
+    seen = set()
+    while pending:
+        rel = pending.pop()
+        if rel in seen or not rel.startswith(("src" + os.sep, "derived" + os.sep)):
+            continue
+        seen.add(rel)
+        base = mapper.root if rel.startswith("src" + os.sep) else mapper.derived
+        orig = os.path.join(base, rel.split(os.sep, 1)[1])
+        try:
+            with open(os.path.join(out, rel), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        for inc in INCLUDE_RE.findall(text):
+            cand = os.path.normpath(os.path.join(os.path.dirname(orig), inc))
+            if not os.path.isfile(cand):
+                continue
+            new_rel = mapper.kit_rel(cand)
+            if new_rel is None or new_rel in mapper.copied_files:
+                continue
+            mapper.copy_file(cand)
+            note(f"include: copied {new_rel} (included as \"{inc}\" from {rel})")
+            pending.append(new_rel)
+
+
 def parse_clang(cmd, mapper):
     args = expand_args(shlex.split(cmd))
-    lang, src = None, None
+    lang, src, obj = None, None, None
     flags = []
     i = 1
     while i < len(args):
         a = args[i]
-        if a == "-x":
+        if a == "-o":
+            obj = args[i + 1]
+            i += 2
+        elif a == "-x":
             lang = args[i + 1]
             i += 2
         elif a == "-c":
@@ -325,7 +360,7 @@ def parse_clang(cmd, mapper):
             i += 1
         else:
             i += 1
-    return lang, src, flags
+    return lang, src, flags, obj
 
 
 # ---------- link ----------
@@ -510,6 +545,7 @@ def main():
     clang_flags_by_lang = {}
     clang_sources = []
     per_file_flags = {}
+    objects = {}
     link_cmd = None
     debug_dylib_link = False
     for title, cmd in read_log_blocks(opt.log):
@@ -519,9 +555,10 @@ def main():
         if step == "SwiftDriver" and "swiftc" in cmd and not swift_flags:
             swift_flags, swift_sources = parse_swift(cmd, mapper)
         elif step == "CompileC":
-            lang, src, flags = parse_clang(cmd, mapper)
+            lang, src, flags, obj = parse_clang(cmd, mapper)
             if src:
                 clang_sources.append(src)
+                objects[src] = (lang, obj)
                 clang_flags_by_lang.setdefault(lang, []).append(flags)
                 per_file_flags[src] = flags
         elif step == "Ld" and " -o " in cmd:
@@ -537,6 +574,32 @@ def main():
     if not swift_sources and not clang_sources:
         sys.exit("make-kit: found no compile steps for target %r in %s" % (opt.target, opt.log))
 
+    # Nyxian passes one flag list to a single clang run over every C-family file, so a
+    # C++ language standard (-std=gnu++20) cannot be set without breaking the C files.
+    # C++/ObjC++ files that need one are linked from Xcode's object file instead.
+    prebuilt_objs = []
+    for s in list(clang_sources):
+        lang, obj = objects.get(s, (None, None))
+        if lang in ("c++", "objective-c++") and any(f.startswith("-std=") for f in per_file_flags[s]):
+            if not obj or not os.path.isfile(obj) or mapper.kit_rel(s) is None:
+                note(f"clang: {s} needs {[f for f in per_file_flags[s] if f.startswith('-std=')]} "
+                     f"but its object file was not found; it stays a source")
+                continue
+            rel = mapper.kit_rel(s)
+            mapper.copy_file(s, os.path.join("Config", "PrebuiltSources", rel))
+            os.makedirs(os.path.join(out, "Libraries", "Prebuilt"), exist_ok=True)
+            oname = os.path.basename(s) + ".o"
+            shutil.copy2(obj, os.path.join(out, "Libraries", "Prebuilt", oname))
+            prebuilt_objs.append("$(SRCROOT)/Libraries/Prebuilt/" + oname)
+            clang_sources.remove(s)
+            del per_file_flags[s]
+            note(f"clang: {rel} needs a C++ standard Nyxian cannot set per file; linked from "
+                 f"Xcode's object (Libraries/Prebuilt/{oname}). Its source is in "
+                 f"Config/PrebuiltSources/ and edits to it need a new kit.")
+    clang_flags_by_lang = {}
+    for s in clang_sources:
+        clang_flags_by_lang.setdefault(objects[s][0], []).append(per_file_flags[s])
+
     # Sources
     for s in swift_sources + clang_sources:
         if mapper.kit_rel(s) is None:
@@ -544,6 +607,10 @@ def main():
             continue
         mapper.copy_file(s)
         mapper.copy_headers(os.path.dirname(s))
+    for s in objects:
+        if s not in clang_sources and mapper.kit_rel(s) is not None:
+            mapper.copy_headers(os.path.dirname(s))
+    copy_quoted_includes(mapper, out)
 
     # Clang flags: Nyxian has one flag list for every C/ObjC/C++ file.
     all_lists = [f for lists in clang_flags_by_lang.values() for f in lists]
@@ -607,6 +674,10 @@ def main():
 
     # Link
     linker_flags = parse_link(link_cmd, mapper, out) if link_cmd else []
+    if prebuilt_objs:
+        linker_flags = prebuilt_objs + linker_flags
+        if "-lc++" not in linker_flags:
+            linker_flags.append("-lc++")
     if not link_cmd:
         note("link: no Ld step found for the app; linker flags are empty")
     if os.path.isdir(os.path.join(out, "Libraries", "Frameworks")):

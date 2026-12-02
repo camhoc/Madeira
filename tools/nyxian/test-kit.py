@@ -85,11 +85,19 @@ def run(title, cmd, cwd=None, max_lines=80):
     errors = [l for l in text if "error:" in l]
     for l in (errors or text)[:max_lines]:
         print(l)
+    if p.returncode != 0 and errors:
+        # the linker's own messages (undefined symbols etc.) have no "error:" in them
+        print("--- last lines of output ---")
+        for l in text[-max_lines:]:
+            print(l)
     print("::endgroup::")
     status = "OK" if p.returncode == 0 else f"FAILED (exit {p.returncode}, {len(errors)} error lines)"
     print(f"[nyxian-kit-test] {title}: {status}")
     if errors:
         print(f"[nyxian-kit-test] first error: {errors[0]}")
+    if p.returncode != 0:
+        for l in [l for l in text if l.startswith(("Undefined symbols", "ld: ", "  \"_"))][:15]:
+            print(f"[nyxian-kit-test] {l.strip()}")
     return p.returncode == 0
 
 

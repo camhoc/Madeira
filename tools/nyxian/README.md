@@ -28,7 +28,9 @@ The run uploads `Madeira-Nyxian` (the zip) and `Madeira-Nyxian-report`.
 
 - Changes to the native layer, the `.metal` shaders, `Assets.xcassets`, `Localizable.xcstrings`,
   the app extensions or `Info.plist` still need a new kit, because their outputs are prebuilt.
-- Nyxian uses one set of C flags for every C/ObjC/C++ file. Files that Xcode built
-  differently are listed in the report.
+- Nyxian uses one set of C flags for every C/ObjC/C++ file, so it cannot give C++ files
+  their own `-std=gnu++20`. Those files (today only `FEXBridge.mm`) are linked from Xcode's
+  object file in `Libraries/Prebuilt/`, and their source sits in `Config/PrebuiltSources/`.
+  Editing them needs a new kit. Other files that Xcode built differently are listed in the report.
 - Nyxian's Export does not carry Apple entitlements (JIT, increased memory limit).
   `Config/AppleEntitlements.plist` has them, for a signer that accepts an entitlements file.

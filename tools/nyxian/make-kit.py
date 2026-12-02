@@ -126,9 +126,10 @@ def read_log_blocks(log_path):
             cmd = None
             while j < len(lines) and lines[j].startswith("    "):
                 text = lines[j].strip()
-                if text.startswith("builtin-SwiftDriver"):
-                    cmd = text
-                elif not text.startswith(("cd ", "export ", "builtin-", "/usr/bin/touch", "write-file")):
+                # The tool command is the first real command line; indented lines after it
+                # can be linker/compiler warnings (e.g. "    /path/lib.a[31](x.o)").
+                if cmd is None and (text.startswith("builtin-SwiftDriver")
+                                    or re.match(r"^/\S*/(clang|clang\+\+|swiftc|ld|libtool)\s", text)):
                     cmd = text
                 j += 1
             if cmd:
@@ -267,7 +268,8 @@ def parse_swift(cmd, mapper):
 # ---------- clang compile ----------
 
 CLANG_VALUE_FLAGS_KEEP = {"-include"}
-CLANG_SINGLE_KEEP_PREFIX = ("-fobjc-arc", "-fobjc-weak", "-fblocks", "-fmodules", "-fno-objc-arc",
+CLANG_EXACT_KEEP = {"-fmodules", "-fcxx-modules"}
+CLANG_SINGLE_KEEP_PREFIX = ("-fobjc-arc", "-fobjc-weak", "-fblocks", "-fno-objc-arc",
                             "-fno-exceptions", "-fexceptions", "-fno-rtti", "-fcxx-exceptions",
                             "-funsigned-char", "-fno-strict-aliasing", "-fvisibility=",
                             "-fno-common", "-fwrapv", "-ffp-contract=", "-fno-math-errno")
@@ -276,14 +278,53 @@ CLANG_DROP_VALUE = {"-target", "-isysroot", "-o", "-x", "-MF", "-MT", "-MQ", "-a
                     "-fmodules-cache-path", "-index-unit-output-path", "-Xclang"}
 
 
+# libSystem functions the native libraries use that the iOS 26.5 SDK does not export
+# (found by tools/nyxian/test-kit.py with Xcode 26.5). They exist on iOS 27.
+NEWER_SDK_SYMBOLS = ["_pipe2"]
+
+INCLUDE_RE = re.compile(r'^\s*#\s*(?:include|import)\s*"([^"]+)"', re.M)
+
+
+def copy_quoted_includes(mapper, out):
+    """Copy files that kit sources include by a path relative to themselves
+    (e.g. "../../build/madeira_cfg.h") but that live outside the copied dirs."""
+    pending = sorted(mapper.copied_files)
+    seen = set()
+    while pending:
+        rel = pending.pop()
+        if rel in seen or not rel.startswith(("src" + os.sep, "derived" + os.sep)):
+            continue
+        seen.add(rel)
+        base = mapper.root if rel.startswith("src" + os.sep) else mapper.derived
+        orig = os.path.join(base, rel.split(os.sep, 1)[1])
+        try:
+            with open(os.path.join(out, rel), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        for inc in INCLUDE_RE.findall(text):
+            cand = os.path.normpath(os.path.join(os.path.dirname(orig), inc))
+            if not os.path.isfile(cand):
+                continue
+            new_rel = mapper.kit_rel(cand)
+            if new_rel is None or new_rel in mapper.copied_files:
+                continue
+            mapper.copy_file(cand)
+            note(f"include: copied {new_rel} (included as \"{inc}\" from {rel})")
+            pending.append(new_rel)
+
+
 def parse_clang(cmd, mapper):
     args = expand_args(shlex.split(cmd))
-    lang, src = None, None
+    lang, src, obj = None, None, None
     flags = []
     i = 1
     while i < len(args):
         a = args[i]
-        if a == "-x":
+        if a == "-o":
+            obj = args[i + 1]
+            i += 2
+        elif a == "-x":
             lang = args[i + 1]
             i += 2
         elif a == "-c":
@@ -318,12 +359,12 @@ def parse_clang(cmd, mapper):
         elif a.startswith("-std="):
             flags.append(a)
             i += 1
-        elif a.startswith(CLANG_SINGLE_KEEP_PREFIX):
+        elif a in CLANG_EXACT_KEEP or a.startswith(CLANG_SINGLE_KEEP_PREFIX):
             flags.append(a)
             i += 1
         else:
             i += 1
-    return lang, src, flags
+    return lang, src, flags, obj
 
 
 # ---------- link ----------
@@ -331,7 +372,7 @@ def parse_clang(cmd, mapper):
 LD_DROP_WITH_VALUE = {"-dependency_info", "-object_path_lto", "-add_ast_path", "-final_output",
                       "-debug_variant", "-filelist", "-o", "-arch", "-target", "-isysroot",
                       "-platform_version", "-syslibroot", "-index-store-path", "-objc_abi_version"}
-LD_DROP_SINGLE = {"-no_adhoc_codesign", "-no_deduplicate", "-reproducible", "-fobjc-link-runtime", "-fobjc-arc",
+LD_DROP_SINGLE = {"-no_adhoc_codesign", "-no_deduplicate", "-reproducible", "-no_warn_duplicate_libraries", "-fobjc-link-runtime", "-fobjc-arc",
                   "-fprofile-instr-generate", "-nostdlib", "-dynamic", "-g", "-Onone"}
 
 
@@ -387,6 +428,9 @@ def parse_link(cmd, mapper, out):
         if a in LD_DROP_SINGLE or a.startswith(("-mios", "-miphoneos", "-O", "-std=", "-stdlib=")):
             i += 1
             continue
+        if a in ("-install_name", "-e") and kind == "drv":
+            i += 2
+            continue
         if a in ("-L", "-F"):
             i += 2
             continue
@@ -426,6 +470,10 @@ def parse_link(cmd, mapper, out):
             ld += [a, nxt]
             i += 2
             continue
+        if not a.startswith("-") and a.endswith(".debug.dylib"):
+            note(f"link: dropped Xcode debug dylib input {a}")
+            i += 1
+            continue
         if not a.startswith("-") and os.path.splitext(a)[1] in (".a", ".o", ".tbd", ".dylib"):
             if os.path.isfile(a) and mapper.kit_rel(a) is not None:
                 if a.endswith(".o"):
@@ -442,6 +490,11 @@ def parse_link(cmd, mapper, out):
             # value-carrying linker options; -sectcreate takes 3 values, -segprot 3, -alias 2, -sectalign 3
             n = {"-sectcreate": 3, "-segprot": 3, "-alias": 2, "-sectalign": 3}.get(a, 1)
             vals = [flat[i + k][1] for k in range(1, n + 1) if i + k < len(flat)]
+            if (a == "-alias" and "___debug_main_executable_dylib_entry_point" in vals) or \
+               (a == "-sectcreate" and len(vals) > 1 and vals[1].startswith("__debug_")):
+                note(f"link: dropped Xcode debug-dylib option {a} {' '.join(vals)}")
+                i += 1 + n
+                continue
             mapped = []
             for v in vals:
                 if os.path.isabs(v) and os.path.exists(v):
@@ -496,7 +549,9 @@ def main():
     clang_flags_by_lang = {}
     clang_sources = []
     per_file_flags = {}
+    objects = {}
     link_cmd = None
+    debug_dylib_link = False
     for title, cmd in read_log_blocks(opt.log):
         if target_of(title) != opt.target:
             continue
@@ -504,16 +559,50 @@ def main():
         if step == "SwiftDriver" and "swiftc" in cmd and not swift_flags:
             swift_flags, swift_sources = parse_swift(cmd, mapper)
         elif step == "CompileC":
-            lang, src, flags = parse_clang(cmd, mapper)
+            lang, src, flags, obj = parse_clang(cmd, mapper)
             if src:
                 clang_sources.append(src)
+                objects[src] = (lang, obj)
                 clang_flags_by_lang.setdefault(lang, []).append(flags)
                 per_file_flags[src] = flags
-        elif step == "Ld" and " -o " in cmd and "/Madeira.app/" in cmd:
-            link_cmd = cmd
+        elif step == "Ld" and " -o " in cmd:
+            # Debug builds since Xcode 15 link the real code into Madeira.debug.dylib and
+            # make Madeira a tiny stub that loads it; the dylib step has the real libraries.
+            out_path = title.split(" ", 2)[1]
+            if out_path.endswith("/Madeira.app/" + opt.target + ".debug.dylib"):
+                link_cmd = cmd
+                debug_dylib_link = True
+            elif out_path.endswith("/Madeira.app/" + opt.target) and not debug_dylib_link:
+                link_cmd = cmd
 
     if not swift_sources and not clang_sources:
         sys.exit("make-kit: found no compile steps for target %r in %s" % (opt.target, opt.log))
+
+    # Nyxian passes one flag list to a single clang run over every C-family file, so a
+    # C++ language standard (-std=gnu++20) cannot be set without breaking the C files.
+    # C++/ObjC++ files that need one are linked from Xcode's object file instead.
+    prebuilt_objs = []
+    for s in list(clang_sources):
+        lang, obj = objects.get(s, (None, None))
+        if lang in ("c++", "objective-c++") and any(f.startswith("-std=") for f in per_file_flags[s]):
+            if not obj or not os.path.isfile(obj) or mapper.kit_rel(s) is None:
+                note(f"clang: {s} needs {[f for f in per_file_flags[s] if f.startswith('-std=')]} "
+                     f"but its object file was not found; it stays a source")
+                continue
+            rel = mapper.kit_rel(s)
+            mapper.copy_file(s, os.path.join("Config", "PrebuiltSources", rel))
+            os.makedirs(os.path.join(out, "Libraries", "Prebuilt"), exist_ok=True)
+            oname = os.path.basename(s) + ".o"
+            shutil.copy2(obj, os.path.join(out, "Libraries", "Prebuilt", oname))
+            prebuilt_objs.append("$(SRCROOT)/Libraries/Prebuilt/" + oname)
+            clang_sources.remove(s)
+            del per_file_flags[s]
+            note(f"clang: {rel} needs a C++ standard Nyxian cannot set per file; linked from "
+                 f"Xcode's object (Libraries/Prebuilt/{oname}). Its source is in "
+                 f"Config/PrebuiltSources/ and edits to it need a new kit.")
+    clang_flags_by_lang = {}
+    for s in clang_sources:
+        clang_flags_by_lang.setdefault(objects[s][0], []).append(per_file_flags[s])
 
     # Sources
     for s in swift_sources + clang_sources:
@@ -522,6 +611,10 @@ def main():
             continue
         mapper.copy_file(s)
         mapper.copy_headers(os.path.dirname(s))
+    for s in objects:
+        if s not in clang_sources and mapper.kit_rel(s) is not None:
+            mapper.copy_headers(os.path.dirname(s))
+    copy_quoted_includes(mapper, out)
 
     # Clang flags: Nyxian has one flag list for every C/ObjC/C++ file.
     all_lists = [f for lists in clang_flags_by_lang.values() for f in lists]
@@ -585,6 +678,15 @@ def main():
 
     # Link
     linker_flags = parse_link(link_cmd, mapper, out) if link_cmd else []
+    # Nyxian 0.11.4 links against the iOS 26.5 SDK. Symbols the prebuilt native
+    # libraries take from newer iOS releases are looked up when the app starts.
+    for sym in NEWER_SDK_SYMBOLS:
+        linker_flags += ["-U", sym]
+    note("link: looked up at launch (not in Nyxian's iOS 26.5 SDK): " + " ".join(NEWER_SDK_SYMBOLS))
+    if prebuilt_objs:
+        linker_flags = prebuilt_objs + linker_flags
+        if "-lc++" not in linker_flags:
+            linker_flags.append("-lc++")
     if not link_cmd:
         note("link: no Ld step found for the app; linker flags are empty")
     if os.path.isdir(os.path.join(out, "Libraries", "Frameworks")):
@@ -633,7 +735,11 @@ def main():
     project["NXSwiftFlags"] = ["-target", "arm64-apple-ios$(NXDeploymentTarget)", "-Xllvm", "-aarch64-use-tbi",
                                "-Xfrontend", "-enable-objc-interop", "-sdk", "$(SDKROOT)",
                                "-resource-dir", "$(BSROOT)/swift", "-module-cache-path", "$(BSROOT)/ModuleCache",
-                               "-parse-as-library"] + swift_flags
+                               "-parse-as-library",
+                               # Nyxian takes the legacy driver's job list without running the
+                               # driver, so the temporary file lists it uses above 128 inputs
+                               # are never written ("cannot open file .../sources-xxxx").
+                               "-driver-filelist-threshold", "100000"] + swift_flags
     with open(os.path.join(out, "Config", "Entitlements.plist"), "wb") as f:
         plistlib.dump({}, f)  # Nyxian-internal (NXT2) entitlements: none needed for Export
     with open(os.path.join(out, "Config", "Project.plist"), "wb") as f:

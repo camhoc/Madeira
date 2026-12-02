@@ -1,5 +1,5 @@
 diff --git a/app/Madeira/JITAllocator.c b/app/Madeira/JITAllocator.c
-index 19134ed6..2f34e87a 100644
+index 19134ed6..21825d5a 100644
 --- a/app/Madeira/JITAllocator.c
 +++ b/app/Madeira/JITAllocator.c
 @@ -1029,7 +1029,7 @@ unsigned long madeira_early_pool_base, madeira_early_pool_size;
@@ -7,25 +7,27 @@ index 19134ed6..2f34e87a 100644
  unsigned madeira_early_intruder_tag, madeira_early_intruder_prot;
  unsigned long madeira_early_poolb_base, madeira_early_poolb_size;   /* [pool-b-hold] */
 -unsigned madeira_early_poolb_state;   /* [pool-b-hold] 0 off, 1 held, 2 on but nothing held, 3 skipped */
-+unsigned madeira_early_poolb_state;   /* [pool-b-hold] rev 3: 0 off (not 1 in the GLOBAL madeira.cfg), 1 held, 2 on but no run held, 3 on but no placeholder */
++unsigned madeira_early_poolb_state;   /* [pool-b-hold] rev 3: 0 off (pool-b-hold = 0 in the GLOBAL madeira.cfg), 1 held, 2 on but no run held, 3 on but no placeholder */
  /* [win-occupants] up to 6 mappings inside [0x140000000,+480MB) seen at image load when the
   * window claim failed (FF Resonance, PEAK: a 4 MB tag-2 malloc region). Log-only. */
  struct madeira_win_occ madeira_early_win_occ[6];
-@@ -1148,14 +1148,21 @@ __attribute__((constructor(101), used)) static void madeira_early_va_claim(void)
+@@ -1148,14 +1148,22 @@ __attribute__((constructor(101), used)) static void madeira_early_va_claim(void)
       * strings, all VM tag 30), so the 16MB round-up of the FIRST region's end can fall inside the
       * stack and every FIXED try failed. Walk the regions above it instead and hold the bottom of
       * the first free run of 64MB or more (up to 512MB), at most 8 regions up.
+-     * Default OFF: madeira.cfg pool-b-hold = 1 turns it on. madeira_early_poolb_state: 0 off,
+-     * 1 held, 2 on but nothing held, 3 on but skipped (early-pool-above placeholder); StikJITHelper logs 2 and 3. */
+-    if (madeira_early_pool_size && madeira_early_intruder_base && madeira_cfg_bool("pool-b-hold", 0)) {
+-        vm_address_t probe = madeira_early_intruder_base;
 +     * pool-b-hold-3 (memory pool thread, Dec 2): the walk starts at the END OF THE PLACEHOLDER really
 +     * held, not at madeira_early_intruder_base: that is measured before early-pool-above runs, so with a
 +     * tag-1 region at 0x151d00000 (Dave the Diver 183 run 1) it names a mapping BELOW the placeholder
 +     * and rev 2 skipped. The switch is read HERE, at image load, from the GLOBAL Documents/madeira.cfg:
 +     * no game is known yet, so a line in a game's own config cannot turn it on (iPad 184, Halo MCC).
-      * Default OFF: madeira.cfg pool-b-hold = 1 turns it on. madeira_early_poolb_state: 0 off,
--     * 1 held, 2 on but nothing held, 3 on but skipped (early-pool-above placeholder); StikJITHelper logs 2 and 3. */
--    if (madeira_early_pool_size && madeira_early_intruder_base && madeira_cfg_bool("pool-b-hold", 0)) {
--        vm_address_t probe = madeira_early_intruder_base;
++     * Default ON since 186 (iPad 184 pass with the global line; Cameron may veto: flip the 1 below back to 0).
++     * Off: pool-b-hold = 0 in the GLOBAL madeira.cfg. madeira_early_poolb_state: 0 off,
 +     * 1 held, 2 on but no run held, 3 on but no early placeholder; StikJITHelper logs 0, 2 and 3. */
-+    if (!madeira_cfg_bool("pool-b-hold", 0)) {
++    if (!madeira_cfg_bool("pool-b-hold", 1)) {
 +        madeira_early_poolb_state = 0;
 +    } else if (!madeira_early_pool_size) {
 +        madeira_early_poolb_state = 3;
@@ -39,7 +41,7 @@ index 19134ed6..2f34e87a 100644
              vm_address_t ra = probe, start, end;
              vm_size_t rs = 0;
 diff --git a/app/Madeira/JITAllocator.h b/app/Madeira/JITAllocator.h
-index df9ef60c..2faf8ebb 100644
+index df9ef60c..2f2af060 100644
 --- a/app/Madeira/JITAllocator.h
 +++ b/app/Madeira/JITAllocator.h
 @@ -121,7 +121,7 @@ extern unsigned long madeira_early_window_size;
@@ -47,12 +49,12 @@ index df9ef60c..2faf8ebb 100644
  extern unsigned long madeira_early_intruder_base, madeira_early_intruder_size;   /* ml1135: first mapping above the window (above the placeholder when one was taken) */
  extern unsigned long madeira_early_poolb_base, madeira_early_poolb_size;   /* [pool-b-hold]: run above the stack held at image load for pool-split region B, else 0 */
 -extern unsigned madeira_early_poolb_state;   /* [pool-b-hold] 0 off, 1 held, 2 on (pool-b-hold = 1) but nothing held, 3 on but skipped (early-pool-above) */
-+extern unsigned madeira_early_poolb_state;   /* [pool-b-hold] rev 3: 0 off (not 1 in the GLOBAL madeira.cfg), 1 held, 2 on but no run held, 3 on but no early placeholder */
++extern unsigned madeira_early_poolb_state;   /* [pool-b-hold] rev 3, default on: 0 off (pool-b-hold = 0 in the GLOBAL madeira.cfg), 1 held, 2 on but no run held, 3 on but no early placeholder */
  extern unsigned madeira_early_intruder_tag, madeira_early_intruder_prot;
  struct madeira_win_occ { unsigned long base, size; unsigned tag, prot; };
  extern struct madeira_win_occ madeira_early_win_occ[6];
 diff --git a/app/Madeira/StikJITHelper.swift b/app/Madeira/StikJITHelper.swift
-index a3147b62..71b6ab8e 100644
+index a3147b62..4843de26 100644
 --- a/app/Madeira/StikJITHelper.swift
 +++ b/app/Madeira/StikJITHelper.swift
 @@ -638,13 +638,20 @@ enum StikJITHelper {
@@ -60,7 +62,7 @@ index a3147b62..71b6ab8e 100644
              if madeira_early_poolb_base != 0 {
                  vm_deallocate(mach_task_self_, vm_address_t(madeira_early_poolb_base), vm_size_t(madeira_early_poolb_size))
 -                LogStore.shared.log(String(format: "[pool-b-hold] rev=pool-b-hold-2 released 0x%lx+%luMB (held since image load for region B; on because madeira.cfg has pool-b-hold = 1)",
-+                LogStore.shared.log(String(format: "[pool-b-hold] rev=pool-b-hold-3 released 0x%lx+%luMB (held since image load for region B; on because the GLOBAL madeira.cfg has pool-b-hold = 1)",
++                LogStore.shared.log(String(format: "[pool-b-hold] rev=pool-b-hold-3 released 0x%lx+%luMB (held since image load for region B; on by default; pool-b-hold = 0 in the GLOBAL madeira.cfg turns it off)",
                                             Int(madeira_early_poolb_base), Int(madeira_early_poolb_size >> 20)))
 -            } else if madeira_early_poolb_state == 2 {
 -                LogStore.shared.log(String(format: "[pool-b-hold] rev=pool-b-hold-2 on, but nothing was held at image load: no free run of 64MB or more within 8 regions above 0x%lx, below 0x180000000",
@@ -72,7 +74,7 @@ index a3147b62..71b6ab8e 100644
 +                // from the GLOBAL Documents/madeira.cfg (no game is known yet), so a game's config line does nothing.
 +                let why: String
 +                switch madeira_early_poolb_state {
-+                case 0: why = "off: `pool-b-hold = 1` must be in Documents/madeira.cfg (read at image load; a game's own config is too late)"
++                case 0: why = "off: `pool-b-hold = 0` in Documents/madeira.cfg (default is on; read at image load, a game's own config has no effect)"
 +                case 2: why = String(format: "on, but no free run of 64MB or more within 8 regions above the placeholder end 0x%lx, below 0x180000000",
 +                                     Int(earlyPoolBase) + Int(earlyPoolSize))
 +                case 3: why = "on, but no early placeholder was obtained"
@@ -93,7 +95,7 @@ index a3147b62..71b6ab8e 100644
              // is the VM_MEMORY_* allocation tag; 0 = untagged anonymous memory).
              if madeira_early_intruder_base != 0 {
 diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
-index 8fdefd27..1175ebde 100644
+index 8fdefd27..e945a16c 100644
 --- a/build/tools/gen-config-catalog.py
 +++ b/build/tools/gen-config-catalog.py
 @@ -1182,9 +1182,9 @@ OVERLAY = {
@@ -101,17 +103,67 @@ index 8fdefd27..1175ebde 100644
                  "choices": [("", "Off (default)"), ("1", "Plain region"), ("2", "Remapped debugger region")],
                  "note": "[pool-addr-probe] R-J2, test only, log only, off by default. 1: plain region we allocate, 2: debugger region remapped to an address we choose. Runs once just before the debugger detaches, on its own 1 MB regions (never the real pool); every step goes to Documents/pool-addr-probe.log before it runs. One launch per mode is enough; then set it back to 0."},
 -    "pool-b-hold": {"category": "Memory & JIT pool", "title": "Hold the split pool's second region from app start",
-+    "pool-b-hold": {"category": "Memory & JIT pool", "title": "Hold the split pool's second region from app start (GLOBAL madeira.cfg only, not a game's config)",
-                 "kind": "bool", "default": "0",
+-                "kind": "bool", "default": "0",
 -                "note": "Opt-in (madeira.cfg only: it is read before main, before a game's own file is known). At app start, reserve the free run above the main thread's stack, below 0x180000000, where pool-split puts region B, and release it right before the pool request, so a large mapping made during game start cannot land there (Halo MCC 0.2.183: a 223 MB mapping there left a 608 MB single-region pool and a blank Xbox sign-in). No memory cost. The log says [pool-b-hold] released, or why nothing was held. Unproven on device. Off by default."},
-+                "note": "Opt-in (madeira.cfg only: it is read before main, before a game's own file is known). At app start, reserve the free run above the main thread's stack, below 0x180000000, where pool-split puts region B, and release it right before the pool request, so a large mapping made during game start cannot land there (Halo MCC 0.2.183: a 223 MB mapping there left a 608 MB single-region pool and a blank Xbox sign-in). No memory cost. rev 3: the log says [pool-b-hold] rev=pool-b-hold-3 released, or 'nothing held:' with the reason (off / no free run / no placeholder); the run is looked for from the end of the placeholder really held (Dave the Diver: early-pool-above). A pool-b-hold line in a game's own config does nothing. Unproven on device. Off by default."},
++    "pool-b-hold": {"category": "Memory & JIT pool", "title": "Hold the split pool's second region from app start (on; off only in the GLOBAL madeira.cfg)",
++                "kind": "bool", "default": "1",
++                "note": "On by default since 186 (iPad 184 pass). Off: pool-b-hold = 0 in the GLOBAL madeira.cfg only: it is read before main, before a game's own file is known, so a line in a game's config does nothing. At app start, reserve the free run above the main thread's stack, below 0x180000000, where pool-split puts region B, and release it right before the pool request, so a large mapping made during game start cannot land there (Halo MCC 0.2.183: a 223 MB mapping there left a 608 MB single-region pool and a blank Xbox sign-in). No memory cost. rev 3: the log says [pool-b-hold] rev=pool-b-hold-3 released, or 'nothing held:' with the reason (off / no free run / no placeholder); the run is looked for from the end of the placeholder really held (Dave the Diver: early-pool-above). A pool-b-hold line in a game's own config does nothing. 186 default flip; to undo, set the default back to 0 here and in JITAllocator.c."},
      "pool-pair-below": {"category": "Memory & JIT pool", "title": "Split JIT pool: a run below the window plus one above",
                  "kind": "bool", "default": "0",
                  "note": "Opt-in, with pool-split on: when no pair of runs above the 0x140000000 executable window beats the single run, region A is a free run below the window and region B the largest run above it, with the window inside the pool's hole (WINE_IOS_JIT_HOLE; ntdll never hands out those offsets). Used only when A + B beats the single pool by 64 MB or more; with pool-mid the run between can become region M; pool-low does nothing in this layout. Resident Evil Requiem 182 model: 352 + 272 MB instead of 352 MB. Unproven on device. Off by default; read at launch, the game's own file wins."},
+diff --git a/tests/host/check-config-catalog.py b/tests/host/check-config-catalog.py
+index 373b35bd..8d990c89 100644
+--- a/tests/host/check-config-catalog.py
++++ b/tests/host/check-config-catalog.py
+@@ -52,6 +52,8 @@ for what, cond in [
+     ("eco mode toggle in Memory & sync, off unless set", 'MadeiraConfig.set("eco", on ? "1" : nil)' in lib and 'MadeiraConfig.bool("eco", default: false)' in lib),
+     ("catalog lists swap-mb with a 3 GB choice", re.search(r'key: "swap-mb".*\("3072", "3 GB"\)', gen) is not None),
+     ("catalog lists env.MADEIRA_SWAP_COVERAGE", 'key: "env.MADEIRA_SWAP_COVERAGE"' in gen),
++    ("pool-b-hold defaults on (186), off only in the GLOBAL madeira.cfg",
++     re.search(r'"pool-b-hold": \{[^}]*"default": "1"[^}]*GLOBAL madeira\.cfg', open(os.path.join(R, "build/tools/gen-config-catalog.py")).read()) is not None),
+ ]:
+     print(("ok   " if cond else "FAIL ") + what)
+     ok &= cond
 diff --git a/tests/host/check-pool-b-hold.py b/tests/host/check-pool-b-hold.py
-index 1b02dc9a..3089b6bc 100644
+index 1b02dc9a..50d6ed64 100644
 --- a/tests/host/check-pool-b-hold.py
 +++ b/tests/host/check-pool-b-hold.py
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env python3
+ """[pool-b-hold] the image-load constructor (JITAllocator.c madeira_early_va_claim) holds the run above the
+ mapping the first placeholder ended at (the main thread's stack), below 0x180000000, for pool-split's region B;
+-StikJITHelper releases it with the first placeholder. Default OFF (madeira.cfg pool-b-hold = 1 turns it on).
++StikJITHelper releases it with the first placeholder. Default ON since 186 (pool-b-hold = 0 in the GLOBAL madeira.cfg turns it off).
+ Compiles the production constructor against a mock VM map and runs it on the Halo MCC 0.2.183 layout and edge
+ cases. Needs python3 and a C compiler."""
+ import subprocess, sys, tempfile
+@@ -17,7 +17,7 @@ def check(ok, text):
+     global bad
+     print(('PASS: ' if ok else 'FAIL: ') + text); bad += not ok
+ 
+-check('madeira_cfg_bool("pool-b-hold", 0)' in fn, 'default OFF: madeira_cfg_bool("pool-b-hold", 0)')
++check('madeira_cfg_bool("pool-b-hold", 1)' in fn, 'default ON: madeira_cfg_bool("pool-b-hold", 1)')
+ check('madeira_early_poolb_base, madeira_early_poolb_size' in h, 'JITAllocator.h exports the held run for Swift')
+ 
+ prog = r'''
+@@ -66,7 +66,7 @@ int main(void) {
+     reset(-1); add(0x16ee7c000ul, 1ul << 20, 30);
+     madeira_early_va_claim();
+     EXPECT(madeira_early_pool_size && madeira_early_intruder_base == 0x16ee7c000ul, 10);
+-    EXPECT(madeira_early_poolb_base == 0 && madeira_early_poolb_state == 0, 11);    /* default off: nothing held */
++    EXPECT(madeira_early_poolb_base == 0x16f000000ul && madeira_early_poolb_state == 1, 11);    /* default on: held */
+     reset(1); add(0x16ee7c000ul, 1ul << 20, 30);
+     madeira_early_va_claim();
+     EXPECT(madeira_early_poolb_base == 0x16f000000ul && madeira_early_poolb_size == (272ul << 20) && madeira_early_poolb_state == 1, 12);   /* up to 0x180000000 */
+@@ -86,7 +86,7 @@ int main(void) {
+     EXPECT(madeira_early_intruder_base == 0x16ee7c000ul && madeira_early_poolb_base == 0x16f000000ul && madeira_early_poolb_size == (272ul << 20) && madeira_early_poolb_state == 1, 18);
+     /* 2. pool-b-hold = 0 explicitly */
+     reset(0); add(0x16ee7c000ul, 1ul << 20, 30); madeira_early_va_claim();
+-    EXPECT(madeira_early_poolb_base == 0, 20);
++    EXPECT(madeira_early_poolb_base == 0 && madeira_early_poolb_state == 0, 20);
+     /* 3. another mapping 40MB above the stack: less than 64MB below it, so the run above it is held */
+     reset(1); add(0x16ee7c000ul, 1ul << 20, 30); add(0x171800000ul, 16ul << 20, 1); madeira_early_va_claim();
+     EXPECT(madeira_early_poolb_base == 0x173000000ul && madeira_early_poolb_size == (208ul << 20), 30);  /* the next run up */
 @@ -96,9 +96,15 @@ int main(void) {
      /* 5. stack high (0x17c000000): less than 64MB to 0x180000000, nothing held */
      reset(1); add(0x17c000000ul, 1ul << 20, 30); madeira_early_va_claim();
@@ -130,9 +182,12 @@ index 1b02dc9a..3089b6bc 100644
      /* 7. the stack lies in a pool-sized run (low stack): the hold starts above the placeholder only */
      reset(1); add(0x158000000ul, 1ul << 20, 30); madeira_early_va_claim();
      EXPECT(madeira_early_pool_base == 0x148000000ul, 70);
-@@ -115,7 +121,7 @@ with tempfile.TemporaryDirectory() as t:
+@@ -113,9 +119,9 @@ with tempfile.TemporaryDirectory() as t:
+     if r.returncode:
+         print(r.stderr); sys.exit(1)
      r = subprocess.run([str(exe)], capture_output=True, text=True)
-     check(r.returncode == 0 and 'ok' in r.stdout, 'constructor on a mock VM map: off by default; Halo layout holds the run above the stack '
+-    check(r.returncode == 0 and 'ok' in r.stdout, 'constructor on a mock VM map: off by default; Halo layout holds the run above the stack '
++    check(r.returncode == 0 and 'ok' in r.stdout, 'constructor on a mock VM map: on by default, off with pool-b-hold = 0; Halo layout holds the run above the stack '
            '(also with guard + stack + strings crossing the 16MB boundary; the 223MB mapping cannot land at 0x16f7b0000); '
 -          'skips small mappings to the next run; state 2 when on but nothing fits; never in the early-pool-above case; '
 +          'skips small mappings to the next run; state 2 when on but nothing fits; rev 3 holds in the Dave the Diver (early-pool-above) case; '
@@ -144,11 +199,12 @@ index 1b02dc9a..3089b6bc 100644
  i_else = sw.index('ml1040: no early pool placeholder was obtained')
  check(i_again < i_rel < i_b < i_else, 'StikJITHelper releases the held run only in the first-release branch, right after the placeholder')
 -check('[pool-b-hold] rev=pool-b-hold-2 released' in sw and 'madeira_early_poolb_state == 2' in sw and 'madeira_early_poolb_state == 3' in sw, 'the release is logged, and so is "on, but nothing was held"')
+-check('pool-b-hold = 0 turns this off' not in sw + c, 'no stale "pool-b-hold = 0 turns this off" text (default is OFF)')
 +check('[pool-b-hold] rev=pool-b-hold-3 released' in sw and '[pool-b-hold] rev=pool-b-hold-3 nothing held: \\(why)' in sw
-+      and 'case 0: why = "off: `pool-b-hold = 1` must be in Documents/madeira.cfg' in sw and 'case 2:' in sw
++      and 'case 0: why = "off: `pool-b-hold = 0` in Documents/madeira.cfg' in sw and 'case 2:' in sw
 +      and 'rev=pool-b-hold-3 nothing held: on, but no early placeholder was obtained' in sw,
 +      'rev 3: the release is logged, and so is why nothing was held (off / no run / no placeholder)')
-+check('if (!madeira_cfg_bool("pool-b-hold", 0)) {' in fn and 'vm_address_t probe = madeira_early_pool_base + madeira_early_pool_size;' in fn,
++check('if (!madeira_cfg_bool("pool-b-hold", 1)) {' in fn and 'vm_address_t probe = madeira_early_pool_base + madeira_early_pool_size;' in fn,
 +      'rev 3: state 0 when off; the walk starts at the placeholder end, not at the intruder')
- check('pool-b-hold = 0 turns this off' not in sw + c, 'no stale "pool-b-hold = 0 turns this off" text (default is OFF)')
++check('pool-b-hold = 1 turns it on' not in sw + c and 'pool-b-hold = 1)' not in sw, 'no stale "pool-b-hold = 1 turns it on" text (default is ON)')
  sys.exit(1 if bad else 0)

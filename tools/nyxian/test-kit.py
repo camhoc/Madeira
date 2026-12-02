@@ -104,6 +104,8 @@ def run(title, cmd, cwd=None, max_lines=80):
 
 name = proj.get("NXDisplayName", "Madeira")
 swift_flags = flags("NXSwiftFlags")
+if "-driver-filelist-threshold" not in swift_flags:  # kits made before make-kit.py added it
+    swift_flags += ["-driver-filelist-threshold", "100000"]
 clang_flags = flags("NXClangFlags")
 linker_flags = flags("NXLinkerFlags")
 # Kits made before make-kit.py added these still get them here, so the rest can be checked.

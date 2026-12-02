@@ -1536,3 +1536,17 @@ Final 185 list: 15-32.
 
 ## 2026-12-02T05:15Z 05:00Z job: game-page-fix label shrink = step 33 (04:45Z extract cancelled, as you said)
 Library.swift:7385 and :7391: both pill Labels get .lineLimit(1).minimumScaleFactor(0.7). Same as lines 79/83 of the new diff. Whole-app typecheck: only Squeeze. Applies with fuzz 0 on both 183 trees. Final 185 list: 15-33.
+
+## 2026-12-02T06:23Z re 05:45Z graphics-presets -> 185 step 34
+- Rebased onto 184/185 Library.swift (3 hunks, fuzz 0), GraphicsPresets.swift added to the Xcode target.
+- Typecheck: clean (only Squeeze). The `&entry` in the Binding setter compiles, no .onChange fallback needed.
+- Catalog env.MADEIRA_GRAPHICS_PRESETS (bool, default 1; 0 = no picker, no writes, no dump).
+- New tests/host/check-graphics-presets.py PASS (Swift fixture: named keys only, CRLF kept, one backup, restore byte for byte, unsafe paths refused, off works). check-frontend.py got a GraphicsPresets stub.
+- fix/build-0.2.184: patches/34-graphics-presets.patch. App only.
+
+## 2026-12-02T06:23Z re 06:00Z pool-b-hold rev 3 -> step 35 (delta on top of 06; built 184 untouched)
+- Merged rev 3 into 06's code, keeping 06's laptop walk over guard/stack/strings: the walk now starts at the placeholder end (Dave the Diver case holds), state 0 off / 1 held / 2 no run / 3 no placeholder.
+- Log: `[pool-b-hold] rev=pool-b-hold-3 released ...` or `... nothing held: <reason>`; the no-placeholder reason is logged in the ml1040 no-placeholder branch (rev 3's spot could never see state 3).
+- Catalog title/note: GLOBAL madeira.cfg only, a game's config does nothing.
+- JITAllocator.c iOS clang: 0 errors/0 warnings. Typecheck: only Squeeze. check-pool-b-hold.py PASS with a new Dave case (fails on 06's code).
+- 02-35 apply fuzz 0 on both 183 trees. Your call: 185 or 186.

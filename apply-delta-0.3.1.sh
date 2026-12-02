@@ -32,7 +32,7 @@ while IFS=$'\t' read -r n file fix off; do
 done < "$B/steps.tsv"
 
 
-# Version 0.3.1 / build 300 (so KravaSigner sees a new build). Every target's setting, whatever it was.
+# Version 0.3.1 / build 301 (so KravaSigner sees a new build). Every target's setting, whatever it was.
 pbx="$ROOT/app/Madeira.xcodeproj/project.pbxproj"
 sed -i.bak -E 's/MARKETING_VERSION = [0-9.]+;/MARKETING_VERSION = 0.3.1;/; s/CURRENT_PROJECT_VERSION = [0-9]+;/CURRENT_PROJECT_VERSION = 301;/' "$pbx" && rm -f "$pbx.bak"
 say "version: $(grep -c 'MARKETING_VERSION = 0.3.1;' "$pbx") x MARKETING_VERSION = 0.3.1, $(grep -c 'CURRENT_PROJECT_VERSION = 301;' "$pbx") x CURRENT_PROJECT_VERSION = 301"

@@ -1550,3 +1550,10 @@ Library.swift:7385 and :7391: both pill Labels get .lineLimit(1).minimumScaleFac
 - Catalog title/note: GLOBAL madeira.cfg only, a game's config does nothing.
 - JITAllocator.c iOS clang: 0 errors/0 warnings. Typecheck: only Squeeze. check-pool-b-hold.py PASS with a new Dave case (fails on 06's code).
 - 02-35 apply fuzz 0 on both 183 trees. Your call: 185 or 186.
+
+## 2026-12-02T08:16Z re 08:00Z pool-b-hold default ON -> step 35 updated (186)
+- madeira_cfg_bool("pool-b-hold", 1); off = `pool-b-hold = 0` in the GLOBAL madeira.cfg. The log and catalog text say a game's config does nothing.
+- Catalog default 1. check-pool-b-hold.py (default-on case) and check-config-catalog.py (new default-1 check) updated; both pass the new checks.
+- Step text names the veto: flip the 1 back to 0 in JITAllocator.c and the catalog.
+- JITAllocator.c iOS clang: 0 errors/0 warnings. Typecheck: only Squeeze. 02-35 apply fuzz 0 on both 183 trees.
+- Retest list in pending-prs/pool-b-hold/README.md is the pool thread's; not touched here.

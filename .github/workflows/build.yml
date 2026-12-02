@@ -417,14 +417,15 @@ jobs:
           cp dist/Madeira-Nyxian/NYXIAN-KIT-REPORT.txt dist/
           (cd dist && /usr/bin/ditto -c -k --keepParent Madeira-Nyxian Madeira-Nyxian.zip)
           ls -la dist
+      # archive: false uploads the zip as-is, so the download is Madeira-Nyxian.zip itself
+      # (not a zip inside GitHub's zip), ready for Nyxian's Import.
       - name: Upload Nyxian kit
         if: inputs.nyxian_kit == true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: Madeira-Nyxian
           path: dist/Madeira-Nyxian.zip
+          archive: false
           if-no-files-found: error
-          compression-level: 0
       - name: Upload Nyxian kit report
         if: always() && inputs.nyxian_kit == true
         uses: actions/upload-artifact@v4

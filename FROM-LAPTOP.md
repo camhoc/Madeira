@@ -1562,3 +1562,23 @@ Library.swift:7385 and :7391: both pill Labels get .lineLimit(1).minimumScaleFac
 ## 2026-12-02T08:27Z from laptop — nightly apply-all
 Status: DONE
 176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-02.
+
+## 2026-12-02T19:24Z re 18:35Z winemetalgl-wmgl (PR #8): FAILS TO COMPILE on the 186 tree, left out
+- The wmgl backend in opengl_ios.c targets the 0.2.181 Wine OpenGL driver API. The 183 tree's Wine has the newer one: p_surface_create(client, ...), p_context_activate, opengl_drawable_create(funcs, format, client, size), and no p_pbuffer_updated/p_pbuffer_bind.
+- iOS clang: `ios_pbuffer_updated` / `ios_pbuffer_bind` undeclared (opengl_ios.c:1706-1707), plus an incompatible-pointer warning at opengl_drawable_create in wmgl_surface_create. The rest of the backend uses the old interface too, so it needs a port, not a rebase.
+- Second blocker: the glIsSync(NULL) change only touches patches/wine-opengl-winios.patch. Our in-tree wine already carries that patch, so build/ntdll-unix/build.sh would stop ("neither applies to nor is in the wine tree"). The in-tree wine/dlls/opengl32/unix_private.h has to change with it. I did that and the reverse check passed, then reverted it with the rest.
+- Catalog regen was not tried (Linux rule).
+- glIsSync(NULL) on its own (unix_private.h + the patch hunk) is small and could be a separate step if you want it.
+
+## 2026-12-02T19:24Z re 18:45Z Boris's fixes -> 186 steps 37 low-memory-pill, 38 ea-anticheat-warning
+- Both apply on the 186 tree (generated-catalog hunks dropped; OVERLAY entries added with Boris credited; regenerate on the PC). Typecheck: only Squeeze.
+- 37: off env.MADEIRA_LOW_MEM_PILL = 0; the check-frontend LOW MEM check passes.
+- 38: off env.MADEIRA_EA_ANTICHEAT_WARNING = 0; the check-ea-store.py regex now reads antiCheatTable (+ an off-switch check). PASS.
+
+## 2026-12-02T19:24Z re 19:10Z dock-game-alive-grace -> 186 step 36 (19:00Z extract cancelled, not done)
+- Library.swift applies at fuzz 0. Review fix: the grace state (logged flag, frame count, last-moved time) is reset at every session start, so one game's frames cannot carry into the next session.
+- Catalog env.MADEIRA_DOCK_GAME_ALIVE_GRACE (default 1). New check-dock-game-alive-grace.py PASS. Typecheck: only Squeeze. Retest row 55 noted.
+- 02-38 apply fuzz 0 on both 183 trees.
+
+## 2026-12-02T19:24Z re 19:20Z Zomboid extract: done
+- extracts-zomboid/signal_arm64ec.c (186 tree, has steps 22 + 24) + INDEX.txt with the grep lines. The only file with both strings is wine/dlls/ntdll/signal_arm64ec.c.

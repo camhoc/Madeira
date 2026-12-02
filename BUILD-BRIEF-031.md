@@ -1,6 +1,6 @@
 # BUILD BRIEF: 0.3.1 PRIVATE TEST (Wine Linux engine on the 0.2.186 tree), Dec 2
 
-**Private test only. Never public, never posted, never listed in dev-update** (Cameron, Dec 2: merge into ours first, then we post). Public also waits for Zagrios's written answer on voile-lkd#30 (verbal OK only, memory Nov 29).
+**Private test only. Never public, never posted, never listed in dev-update** (Cameron, Dec 2: merge into ours first, then we post). Licence settled Dec 2 (Cameron): Zagrios and Twenty agreed on a voice call; their terms are only "copy our licence and credit us" (step 03). Voice only, nothing in writing.
 
 Replaces fix/build-0.3.0 (183 base). Same engine, now on the newest tree, plus the delta of the player's 0.2.181-eac release.
 Author of the engine: **@twentyrru / "Twenty"** (github.com/User-8753102/madeira-linux). Credit stays in THIRD-PARTY-NOTICES.md (step 01) and Settings > Credits (step 02), with Zagrios (Voile, voile-lkd, Neptune), Obelisk and FEX.
@@ -14,6 +14,7 @@ Apply on a copy of the **0.2.186 source**: 0.2.185 source + `apply-delta-0.2.184
 |---|---|---|
 | 01 | Wine Linux engine (the 0.3.0 pack rebased, applies fuzz 0 on the 186 tree) | build WITHOUT MADEIRA_OBELISK_CORE_FRAMEWORK and MADEIRA_OBELISK_GUESTFILES |
 | 02 | Their 0.2.181-eac delta (app only) | same switch; env.MADEIRA_EA_STEAM_LINKED = 0, env.MADEIRA_EA_VERIFY_EXISTING = 0 |
+| 03 | Their licence copied + credits (docs only) | - |
 
 ### What 02 takes (from tag 0.2.181-eac vs 0.2.180-eac)
 - Get Game Parts offers the Wine Linux runtime (only where the engine is bundled).

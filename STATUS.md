@@ -1,10 +1,9 @@
-# Laptop status, 2026-12-02T06:23Z (UTC)
+# Laptop status, 2026-12-02T08:16Z (UTC)
 
 Now: idle, waiting for jobs
 
 Finished since last update:
-- 185 step 34 graphics-presets
-- 185 step 35 pool-b-hold rev 3
+- step 35 pool-b-hold default ON (186)
 
 Left in the queue (1):
 - full pending-prs audit (waiting on pending-prs-text.tar.gz)

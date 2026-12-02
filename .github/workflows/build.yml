@@ -415,6 +415,8 @@ jobs:
             --entitlements app/Madeira/Madeira.entitlements \
             --deployment-target 18.0
           cp dist/Madeira-Nyxian/NYXIAN-KIT-REPORT.txt dist/
+          echo "::group::NYXIAN-KIT-REPORT.txt"; cat dist/NYXIAN-KIT-REPORT.txt; echo "::endgroup::"
+          plutil -convert json -o - dist/Madeira-Nyxian/Config/Project.plist | python3 -c 'import json,sys; d=json.load(sys.stdin); d.pop("NXBundleInfo", None); print(json.dumps(d, indent=1))'
           (cd dist && /usr/bin/ditto -c -k --keepParent Madeira-Nyxian Madeira-Nyxian.zip)
           ls -la dist
       # archive: false uploads the zip as-is, so the download is Madeira-Nyxian.zip itself

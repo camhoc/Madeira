@@ -1,14 +1,14 @@
-# Laptop status, 2026-12-02T21:23Z (UTC)
+# Laptop status, 2026-12-02T21:30Z (UTC)
 
-Now: porting winemetalgl-wmgl to the 186 Wine GL API (187)
+Now: idle, waiting for jobs
 
 Finished since last update:
-- 187 step 39 supermarket-sim
+- 187 step 40 winemetalgl-wmgl port
+- 187 step 39
 - extracts-porthole
-- 0.3.1 compile/host checks
+- 0.3.1 checks
 
-Left in the queue (2):
-- wmgl port
+Left in the queue (1):
 - full pending-prs audit (waiting on pending-prs-text.tar.gz)
 
 Blocker: none

@@ -735,7 +735,11 @@ def main():
     project["NXSwiftFlags"] = ["-target", "arm64-apple-ios$(NXDeploymentTarget)", "-Xllvm", "-aarch64-use-tbi",
                                "-Xfrontend", "-enable-objc-interop", "-sdk", "$(SDKROOT)",
                                "-resource-dir", "$(BSROOT)/swift", "-module-cache-path", "$(BSROOT)/ModuleCache",
-                               "-parse-as-library"] + swift_flags
+                               "-parse-as-library",
+                               # Nyxian takes the legacy driver's job list without running the
+                               # driver, so the temporary file lists it uses above 128 inputs
+                               # are never written ("cannot open file .../sources-xxxx").
+                               "-driver-filelist-threshold", "100000"] + swift_flags
     with open(os.path.join(out, "Config", "Entitlements.plist"), "wb") as f:
         plistlib.dump({}, f)  # Nyxian-internal (NXT2) entitlements: none needed for Export
     with open(os.path.join(out, "Config", "Project.plist"), "wb") as f:

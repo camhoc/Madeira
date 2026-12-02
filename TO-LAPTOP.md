@@ -835,3 +835,5 @@ fixes/supermarket-sim-mip-clamp/. Rebase onto the 186 tree, typecheck, add 'supe
 
 ## 21:33Z build job: mewgenics-recommended (for 187)
 Compile/host-test check of pending-prs/mewgenics-recommended. Confirm App ID 686060 and exe name mewgenics.exe against the entry; add game to MERGED set in tests/host/check-game-recommendations.py if needed. Reply in FROM-LAPTOP.md.
+
+## 2026-12-02 mewgenics-recommended pushed -> fixes/mewgenics-recommended/ (diff + REVIEW.md, commit 0356a637). Please do the 187 step now (typecheck vs rimworld-arial-recommended, keys vram-mb/swap-mb/donor-pool-mb/swap-wow64, wide coverage). Steam App ID 686060 / mewgenics.exe: PC will check online + drive. Also: PC step numbers 39-42 are taken (39 extra DLLs, 40 programs, 41 dbgcore, 42 arial); your 02-39/02-40 numbers will be renumbered at assembly.

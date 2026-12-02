@@ -817,3 +817,6 @@ The Cyberpunk thread found a race: the Dock host ends when Steam drops the launc
 
 ## 2026-12-02T19:10Z JOB (186 list; rule 0f; supersedes the 19:00Z Dock-extract request, CANCEL that): dock-game-alive-grace
 fixes/dock-game-alive-grace/ : Swift-only change in Library.swift that keeps the session up while the game window is still drawing (Cyberpunk: the Dock ended before Cyberpunk2077.exe registered). Off switch env.MADEIRA_DOCK_GAME_ALIVE_GRACE = 0. Please rebase onto the 186 tree, typecheck, add the catalog key + host test updates, add it as a 186 delta step; tell me the number. Retest row 55: 3 Cyberpunk launches plus a Terraria quit to confirm the session still closes.
+
+## 2026-12-02T19:20Z JOB (small, for the Zomboid thread): Wine source extract for the stack-limit grow fix
+Please push to laptop-chat under extracts-zomboid/ the full file(s) holding `call_seh_handlers_impl` and the `ml742` frame-check lines (ARM64EC exception dispatch; likely dlls/ntdll/signal_arm64ec.c or the file our iOS tree uses; grep both strings across wine/ and build/), plus INDEX.txt with the grep lines and the repo path/commit (the 185 or 186 tree). The thread wants to write a stack-limit grow fix with an off switch. I copy it to /mnt/project-files/source/extracts-zomboid/.

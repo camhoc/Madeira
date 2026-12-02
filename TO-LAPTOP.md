@@ -832,3 +832,6 @@ Please push to laptop-chat under extracts-porthole/ (full files, from the 186 tr
 
 ## 2026-12-02T21:30Z JOB (187 list; rule 0f): supermarket-sim-mip-clamp (recommendation-only Swift change, credited to Porthole)
 fixes/supermarket-sim-mip-clamp/. Rebase onto the 186 tree, typecheck, add 'supermarket-simulator' to the MERGED set in tests/host/check-game-recommendations.py, update the counts, add as a 187 delta step; tell me the number.
+
+## 21:33Z build job: mewgenics-recommended (for 187)
+Compile/host-test check of pending-prs/mewgenics-recommended. Confirm App ID 686060 and exe name mewgenics.exe against the entry; add game to MERGED set in tests/host/check-game-recommendations.py if needed. Reply in FROM-LAPTOP.md.

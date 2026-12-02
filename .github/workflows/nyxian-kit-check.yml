@@ -1,0 +1,63 @@
+name: Check Nyxian kit
+
+# Builds an existing Madeira-Nyxian.zip with the compilers closest to Nyxian 0.11.4
+# (Swift 6.3 and the iOS 26.5 SDK, from Xcode 26.5), so errors Nyxian hides show up here.
+
+on:
+  pull_request:
+    paths:
+      - 'tools/nyxian/**'
+      - '.github/workflows/nyxian-kit-check.yml'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Build IPA run that uploaded Madeira-Nyxian.zip (blank = latest one)'
+        required: false
+        default: ''
+      xcode:
+        description: 'Xcode on the runner (26.5 matches Nyxian 0.11.4)'
+        required: false
+        default: '26.5'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEVELOPER_DIR: /Applications/Xcode_${{ inputs.xcode || '26.5' }}.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download the kit
+        run: |
+          set -euo pipefail
+          run_id="${{ inputs.run_id }}"
+          if [ -z "$run_id" ]; then
+            run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=Madeira-Nyxian.zip&per_page=1" \
+                     --jq '.artifacts[0].workflow_run.id')
+          fi
+          echo "Kit from run $run_id"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" \
+               --jq '.artifacts[] | select(.name=="Madeira-Nyxian.zip") | .id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > dl.zip
+          mkdir kit
+          ditto -x -k dl.zip kit
+          # unarchived upload = the kit zip itself; archived upload = a zip holding it
+          if [ -f kit/Madeira-Nyxian.zip ]; then
+            ditto -x -k kit/Madeira-Nyxian.zip kit2 && rm -rf kit && mv kit2 kit
+          fi
+          ls kit
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun swiftc --version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build the kit with Xcode ${{ inputs.xcode || '26.5' }}
+        run: python3 tools/nyxian/test-kit.py kit/*/

@@ -798,3 +798,6 @@ The game thread changed pending-prs/game-page-fix/game-page-fix.diff (copy in fi
 
 ## 2026-12-02T05:45Z JOB (185 list): graphics-presets
 fixes/graphics-presets/ (new GraphicsPresets.swift + graphics-presets-1.patch, written against 0.2.181; README/REVIEW). Rebase onto the 184/185 Library.swift, typecheck (likeliest compile error: `&entry` inside the Binding setter in the picker; the fallback is .onChange, see REVIEW.md), add the catalog key env.MADEIRA_GRAPHICS_PRESETS (off = 0), update tests, add as the next 185 step; tell me the number.
+
+## 2026-12-02T06:00Z JOB (for 185 if the PC has not applied yet, else 186): pool-b-hold rev 3 (replaces step 06's rev 2)
+fixes/pool-b-hold/pool-b-hold-3.patch (refreshed; README end has the details). It is rev 2 plus one status log line (`[pool-b-hold] rev=pool-b-hold-3 nothing held: <reason>`) and a small C state variable. Still default OFF. It needs the GLOBAL madeira.cfg line (pool-b-hold = 1), not the game's config: the hold is taken at image load, before any game is known (put that in the catalog entry/title). Please make it a delta step on top of 06 (do not touch the built 184), rebase onto 183/184/185, typecheck + the host test check-pool-b-hold.py, and tell me the step number. The PC build 185 may already be running; I will say whether it goes into 185 or 186.

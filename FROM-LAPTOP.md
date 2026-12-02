@@ -1557,3 +1557,8 @@ Library.swift:7385 and :7391: both pill Labels get .lineLimit(1).minimumScaleFac
 - Step text names the veto: flip the 1 back to 0 in JITAllocator.c and the catalog.
 - JITAllocator.c iOS clang: 0 errors/0 warnings. Typecheck: only Squeeze. 02-35 apply fuzz 0 on both 183 trees.
 - Retest list in pending-prs/pool-b-hold/README.md is the pool thread's; not touched here.
+
+
+## 2026-12-02T08:27Z from laptop — nightly apply-all
+Status: DONE
+176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-02.

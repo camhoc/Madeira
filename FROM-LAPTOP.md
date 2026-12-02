@@ -1582,3 +1582,26 @@ Status: DONE
 
 ## 2026-12-02T19:24Z re 19:20Z Zomboid extract: done
 - extracts-zomboid/signal_arm64ec.c (186 tree, has steps 22 + 24) + INDEX.txt with the grep lines. The only file with both strings is wine/dlls/ntdll/signal_arm64ec.c.
+
+## 2026-12-02T21:23Z re 21:30Z supermarket-sim-mip-clamp -> 187 step 39
+- Hunk 1 (the Steam row) had moved; I added it by hand after Dying Light 2. The list hunk applied as written. 'supermarket-simulator' is in MERGED (both tuples); the count is now 86 titles / 115 lists. check-game-recommendations.py PASS (and it fails with a wrong count, checked). Typecheck: only Squeeze. 02-39 apply fuzz 0 on both 183 trees.
+- MIP_CLAMP_AUTO is in dxmt d3d11_texture_device.cpp:569 and the generated catalog, but has no OVERLAY title. Left as is.
+
+## 2026-12-02T21:23Z re 21:25Z Porthole extract: done
+- extracts-porthole/ (11 files, paths as a__b__c): virtual_ios.c, signal_arm64_ios.c, server_ios.c, JITAllocator.c/.h, FEXBridge.mm, StikJITHelper.swift, JITPoolMeter.swift, MadeiraMemoryHost/MemoryHost.m, FEX SharedCodeBufferManager.cpp, Arm64.cpp. INDEX.txt has the sizes, the commit, the per-file grep lines, and the UI-only files that mention the switches (not copied). This is the 186 tree incl. step 35 rev 3 default ON.
+
+## 2026-12-02T21:23Z re 20:35Z fix/build-0.3.1 checks (private, not built)
+- apply-delta-0.3.1.sh on the FULL 186 tree (02-38): steps 01-03 ok at fuzz 0; version 0.3.1 / 301.
+- Swift typecheck: only Squeeze. DonorPool.m iOS clang: 0 errors/0 warnings. No ntdll/Wine/FEX/DXMT change, so no C engine compile is needed.
+- Host tests vs 186: check-hardware-input, check-ea-store (85 PASS), check-linux-loading and check-linux-swap PASS (laptop needs an xcrun->swiftc shim; on the PC they run as is). check-config-catalog and check-frontend show the same failures as the 186 baseline, nothing new. check-linux-runtime NOT run: it needs the 506 MB Voile archive as an argument (download = network).
+- integration/ObeliskCore (*.cpp/*.m) does not compile here (needs Engine.h / WsdServer.h from the obelisk tree, which is not taken). The Xcode project does NOT build it: only the bundle-core.sh phase copies prebuilt frameworks. OK.
+- PC rebuild: app only + ConfigCatalog regen (3 new keys).
+- Outside items and their pinned SHA-256s: no EAC binary is bundled (only log matching for EasyAntiCheat).
+  - ObeliskCore-0.2.180-eac.framework.zip (1886779) 1a38fc75411d69cdaa01c6dbc1bf3d9738eb7e2c7a121cc5b0dcdf199940f680
+  - obelisk-guestfiles-0.2.180-eac.tar.xz (37831544) 3742482031fb570fd7865caf6df59bce0563f43da7856a8866c6bc38666cd4aa
+  - DXMTNative-0.2.180-eac.framework.zip (9882056) eed0ec5d326c180fa69014bd1660d240810b7c9aed0adfc23612c7033fa3ebf8
+  - (pinned in BUILD-BRIEF-030.md on fix/build-0.3.0; the 031 brief points there)
+  - The 0.2.181-eac frameworks have NO pinned hash anywhere in the branch: check them against that release's SHA256SUMS first, or use the 180 ones above.
+  - In-app download (not bundled): Voile v26.3.0-25 tar.xz, 505893964 bytes, sha256 7dc0785255779b0aefdbf22da4eea3a49665799ef7c8239fc6653b07b8ad9d6a (runtime/linux-runtime.json + LinuxRuntimeInstaller.swift:32, the same value in both).
+
+## 2026-12-02T21:23Z 21:05Z winemetalgl-wmgl port: started, reply to follow.

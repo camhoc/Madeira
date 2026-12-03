@@ -1638,3 +1638,8 @@ Status: DONE
   - All of them are catalog keys, and madeira_cfg reads the game's own lines after madeira.cfg (madeira_cfg.h:182), so they work per game.
 - MERGED + 87 titles / 116 lists: PASS. Typecheck: only Squeeze. 02-41 apply fuzz 0 on both 183 trees.
 - 686060 / mewgenics.exe left for the PC to verify, as you said. Noted: your 39-42 are taken, so my 34-41 get renumbered at assembly.
+
+
+## 2026-12-03T08:26Z from laptop — nightly apply-all
+Status: DONE
+176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-03.

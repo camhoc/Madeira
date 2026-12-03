@@ -3136,7 +3136,7 @@ enum LibraryGrouping {
             for game in games {
                 let index: Int
                 if let played = game.lastPlayed {
-                    index = played >= today ? 0 : played >= week ? 1 : played >= month ? 2 : 3
+                    index = !(played < today) ? 0 : !(played < week) ? 1 : !(played < month) ? 2 : 3
                 } else {
                     index = 4
                 }
@@ -3534,7 +3534,7 @@ struct LibraryView: View {
                 Section("Pointer") { LibraryPointerSettings() }
             }
             if GraphicsSettings.shown, settingsShow("graphics", "Direct3D", "D3D9", "D3D10", "D3D11", "D3D12", "DXMT", "wined3d",
-                                                    "vkd3d", "DXVK", "Vulkan", "MoltenVK", "KosmicKrisp") {
+                                                    "vkd3d", "DXVK", "Vulkan", "MoltenVK", "KosmicKrisp", "OpenGL", "Zink", "WineMetalGL") {
                 GraphicsSettings(refresh: settingsRefresh)
             }
             if MadeiraConfig.flag("MADEIRA_RUNTIME_SETTINGS") {
@@ -5270,7 +5270,7 @@ struct LibraryPointerSettings: View {
 }
 
 /// Settings › Graphics: the Direct3D 9, 11 and 12 routes and the Vulkan driver as plain
-/// controls for madeira.cfg d3d9, d3d11, d3d12 and vulkan (read at each session start by
+/// controls for madeira.cfg d3d9, d3d11, d3d12, vulkan and gl-backend (read at each session start by
 /// ContentView.swift and WineProcessBridge.m; docs/BUILDING.md 6b, 6c and 6d). Default
 /// removes the key. The rows show the global file only: a game's own config lines
 /// still win for that game. While the section is shown All settings leaves these
@@ -5281,7 +5281,7 @@ struct GraphicsSettings: View {
     static let keys: Set<String> = ["d3d9", "d3d11", "d3d12", "vulkan"]
     static let glBackendKey = "gl-backend"
     /// The keys All settings and the Settings search leave to this section.
-    static var featuredKeys: Set<String> { shown ? keys : [] }
+    static var featuredKeys: Set<String> { shown ? keys.union([glBackendKey]) : [] }
     /// Bumped when a Settings sheet closes, so the rows re-read madeira.cfg.
     var refresh = 0
 
@@ -5291,6 +5291,14 @@ struct GraphicsSettings: View {
     static let d3d11Choices: [(String, String)] = [("", L("DXMT (default)")), ("dxvk", L("DXVK on Vulkan (experimental)"))]
     static let d3d12Choices: [(String, String)] = [("", L("madeira-d3d12 (default)")), ("vkd3d", "vkd3d-proton on Vulkan")]
     static let vulkanChoices: [(String, String)] = [("", L("Automatic")), ("moltenvk", "MoltenVK"), ("kosmickrisp", "KosmicKrisp")]
+    /// gl-backend: only the backends this build has are offered, and OpenGL ES always.
+    static var glChoices: [(String, String)] {
+        var choices: [(String, String)] = [("", L("Automatic"))]
+        if hasZink { choices.append(("zink", L("Zink on MoltenVK"))) }
+        if hasWineMetalGL { choices.append(("wmgl", L("WineMetalGL on Metal (experimental)"))) }
+        choices.append(("gles", "OpenGL ES"))
+        return choices
+    }
 
     static func bundled(_ path: String) -> Bool {
         FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appendingPathComponent(path).path)
@@ -5303,6 +5311,8 @@ struct GraphicsSettings: View {
     static let hasDxvk = ["d3d11", "d3d10core", "dxgi"].allSatisfy { bundled("vulkan/arm64ec-windows/dxvk-\($0).dll") }
     /// The Zink OpenGL backend's library; without it the default backend is OpenGL ES, where wined3d finds no context.
     static let hasZink = bundled("gl/libOSMesa.dylib")
+    /// WineMetalGL's library, the other desktop OpenGL backend (gl-backend = wmgl, docs/WINEMETALGL.md).
+    static let hasWineMetalGL = bundled("gl/libwinemetalgl.dylib")
     /// KosmicKrisp takes the first Metal 4 device: iOS 26 with an A14 or newer.
     static let metal4: Bool = {
         #if targetEnvironment(simulator)
@@ -5318,17 +5328,19 @@ struct GraphicsSettings: View {
         let v = (MadeiraConfig.get(key) ?? "").trimmingCharacters(in: .whitespaces).lowercased()
         return key == "d3d9" && v == "emulated" ? "" : v
     }
-    static var anySet: Bool { keys.contains { MadeiraConfig.get($0) != nil } }
+    static var anySet: Bool { keys.union([glBackendKey]).contains { MadeiraConfig.get($0) != nil } }
 
     @State private var d3d9 = Self.current("d3d9")
     @State private var d3d11 = Self.current("d3d11")
     @State private var d3d12 = Self.current("d3d12")
     @State private var vulkan = Self.current("vulkan")
+    @State private var gl = Self.current(Self.glBackendKey)
     @State private var anySet = Self.anySet
 
     private func reload() {
         d3d9 = Self.current("d3d9"); d3d11 = Self.current("d3d11"); d3d12 = Self.current("d3d12")
         vulkan = Self.current("vulkan")
+        gl = Self.current(Self.glBackendKey)
         anySet = Self.anySet
     }
 
@@ -5387,15 +5399,28 @@ struct GraphicsSettings: View {
         }
     }
 
+    private var glNote: String {
+        switch gl {
+        case "": return Self.hasZink ? L("OpenGL games use Zink: desktop OpenGL from Mesa, on Vulkan through MoltenVK.")
+                                     : L("This build has no Zink OpenGL backend, so OpenGL games get OpenGL ES.")
+        case "zink": return L("OpenGL games use Zink: desktop OpenGL from Mesa, on Vulkan through MoltenVK.")
+        case "wmgl": return L("Experimental: OpenGL games use WineMetalGL, desktop OpenGL 4.6 on Metal with no Vulkan layer.")
+        case "gles": return L("OpenGL games get Apple's OpenGL ES 3.0; games that need desktop OpenGL do not start.")
+        default: return L("A value Madeira does not know; OpenGL games get OpenGL ES.")
+        }
+    }
+
     var body: some View {
         Section {
             choicePicker(L("Direct3D 9"), key: "d3d9", value: $d3d9, choices: Self.d3d9Choices)
             note(d3d9Note)
             if d3d9 == "wined3d" {
-                let backend = (MadeiraConfig.get(Self.glBackendKey) ?? "").lowercased()
-                if !Self.hasZink || (!backend.isEmpty && backend != "zink") {
-                    note(Self.hasZink ? "madeira.cfg sets gl-backend = \(backend); wined3d needs gl-backend = zink."
-                                      : L("This build has no Zink OpenGL backend (gl/ folder), so wined3d cannot start."), warning: true)
+                let backend = gl
+                let desktopGL = backend == "wmgl" ? Self.hasWineMetalGL : Self.hasZink && (backend.isEmpty || backend == "zink")
+                if !desktopGL {
+                    note(backend == "wmgl" ? "madeira.cfg sets gl-backend = wmgl, but this build has no gl/libwinemetalgl.dylib, so wined3d cannot start."
+                         : Self.hasZink ? "madeira.cfg sets gl-backend = \(backend); wined3d needs gl-backend = zink or wmgl."
+                                        : L("This build has no Zink OpenGL backend (gl/ folder), so wined3d cannot start."), warning: true)
                 }
             }
 
@@ -5422,9 +5447,17 @@ struct GraphicsSettings: View {
                 note(L("This device has no Metal 4 GPU, so KosmicKrisp cannot start on it."), warning: vulkan == "kosmickrisp")
             }
 
+            choicePicker("OpenGL", key: Self.glBackendKey, value: $gl, choices: Self.glChoices)
+            note(glNote)
+            if gl == "wmgl" && !Self.hasWineMetalGL {
+                note(L("WineMetalGL is not in this build (no gl/libwinemetalgl.dylib), so OpenGL games get OpenGL ES."), warning: true)
+            } else if gl == "zink" && !Self.hasZink {
+                note(L("Zink is not in this build (no gl/libOSMesa.dylib), so OpenGL games get OpenGL ES."), warning: true)
+            }
+
             Button("Reset to defaults") {
-                for key in Self.keys.sorted() { MadeiraConfig.set(key, nil) }
-                LogStore.shared.log("[graphics-settings] reset: d3d9, d3d11, d3d12 and vulkan removed")
+                for key in Self.keys.union([Self.glBackendKey]).sorted() { MadeiraConfig.set(key, nil) }
+                LogStore.shared.log("[graphics-settings] reset: d3d9, d3d11, d3d12, vulkan and gl-backend removed")
                 reload()
             }
             .disabled(!anySet)

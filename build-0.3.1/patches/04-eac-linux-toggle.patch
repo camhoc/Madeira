@@ -1,0 +1,104 @@
+diff --git a/app/Madeira/EAGames.swift b/app/Madeira/EAGames.swift
+index 8ca7b49..64e9408 100755
+--- a/app/Madeira/EAGames.swift
++++ b/app/Madeira/EAGames.swift
+@@ -537,7 +537,7 @@ struct EAEntrySection: View {
+                 if !record.contentID.isEmpty { LabeledContent("Content ID", value: record.contentID) }
+             }
+             LabeledContent("Offer ID", value: id)
+-            if ObeliskLinuxSession.bundled, record != nil {
++            if entry.showsEngineChoice, record != nil {
+                 // Local test build: an EA game under Wine Linux (ContentView.startWineLinuxEAEntry).
+                 Picker("Engine", selection: Binding(get: { entry.engine ?? "ios" },
+                                                     set: { entry.engine = $0 == "ios" ? nil : $0 })) {
+diff --git a/app/Madeira/EpicGames.swift b/app/Madeira/EpicGames.swift
+index 9bf28f7..0c5dba0 100755
+--- a/app/Madeira/EpicGames.swift
++++ b/app/Madeira/EpicGames.swift
+@@ -490,7 +490,7 @@ struct EpicEntrySection: View {
+                         .font(.caption).foregroundStyle(.secondary)
+                 }
+             }
+-            if ObeliskLinuxSession.bundled {
++            if entry.showsEngineChoice {
+                 // ADR-0036: the engine is chosen per game, as Obelisk does on macOS.
+                 Picker("Engine", selection: Binding(get: { entry.engine ?? "ios" },
+                                                     set: { entry.engine = $0 == "ios" ? nil : $0 })) {
+@@ -501,6 +501,10 @@ struct EpicEntrySection: View {
+                      ? "Wine Linux (experimental) runs the game in a Linux environment with Easy Anti-Cheat, from its own Linux prefix. Madeira has to restart before switching engines."
+                      : "Wine iOS is Madeira's own engine.")
+                     .font(.caption).foregroundStyle(.secondary)
++                if !entry.runsOnWineLinux, entry.hasEasyAntiCheatFiles {
++                    Text("Easy Anti-Cheat files were found in this game's folder. Wine Linux can run them; it is off until you pick it.")
++                        .font(.caption).foregroundStyle(.secondary)
++                }
+                 if entry.runsOnWineLinux { LinuxPrefixResetRow(key: app) }
+             }
+             if LibraryEntry.epicAntiCheatOffProgram[app] != nil, !entry.runsOnWineLinux {
+diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
+index 4b4386d..b9c7dfe 100755
+--- a/app/Madeira/Library.swift
++++ b/app/Madeira/Library.swift
+@@ -443,6 +443,39 @@ struct LibraryEntry: Codable, Identifiable {
+     /// Only in a build that bundles the engine: a game set to Wine Linux, opened in a build without it,
+     /// runs on Wine iOS (the Engine picker that could set it back is hidden there). The setting is kept.
+     var runsOnWineLinux: Bool { engine == "linux" && ObeliskLinuxSession.bundledInThisBuild }
++    /// (eac-linux-toggle) Easy Anti-Cheat files in the game's folder: the Engine choice is offered only
++    /// for such games (and for one already set to Wine Linux, or Rocket League), off by default.
++    /// Proton does the same: its EAC runtime is switched on only for games that ship EAC files.
++    /// env.MADEIRA_EAC_LINUX_SUGGEST = 0: the Engine choice is offered for every game, as before.
++    static let eacMarkers: Set<String> = ["easyanticheat", "easyanticheat_x64.dll", "easyanticheat_x86.dll", "easyanticheat_eos.dll",
++                                          "easyanticheat_launcher.exe", "easyanticheat_eos_setup.exe", "easyanticheat_setup.exe"]
++    private nonisolated(unsafe) static var eacScanCache: [String: Bool] = [:]
++    var hasEasyAntiCheatFiles: Bool {
++        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return false }
++        var folder = documents.appendingPathComponent("wine/drive_c").appendingPathComponent(relativePath)
++        var isDirectory: ObjCBool = false
++        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) else { return false }
++        if !isDirectory.boolValue { folder.deleteLastPathComponent() }
++        if let known = Self.eacScanCache[folder.path] { return known }
++        // The folder and the next one down (Unreal keeps EAC beside Binaries/Win64 or in the game root).
++        func scan(_ url: URL, depth: Int) -> Bool {
++            guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return false }
++            if names.contains(where: { Self.eacMarkers.contains($0.lowercased()) }) { return true }
++            guard depth > 0 else { return false }
++            return names.prefix(200).contains { scan(url.appendingPathComponent($0), depth: depth - 1) }
++        }
++        let found = scan(folder, depth: 2)
++        Self.eacScanCache[folder.path] = found
++        return found
++    }
++    /// Whether this game's page offers the Engine choice (a build that bundles Wine Linux only).
++    var showsEngineChoice: Bool {
++        guard ObeliskLinuxSession.bundled else { return false }
++        guard MadeiraConfig.flag("MADEIRA_EAC_LINUX_SUGGEST", fallback: true) else { return true }
++        if engine == "linux" { return true }
++        if let app = epicAppName, Self.wineLinuxEpicProgram[app] != nil { return true }
++        return hasEasyAntiCheatFiles
++    }
+     /// Wine Linux starts the game with its anti-cheat: the program that starts Easy Anti-Cheat
+     /// (validated on iPhone by ObeliskHello, 16 Nov 2026), never epicAntiCheatOffProgram.
+     /// Other Epic games start the program Epic names.
+@@ -3592,7 +3625,7 @@ struct LibraryDetail: View {
+ 
+     @ViewBuilder private var launchPage: some View {
+         // Local test build: a game added by hand may run under Wine Linux too.
+-        if ObeliskLinuxSession.bundled, entry.isAddedByHand {
++        if entry.showsEngineChoice, entry.isAddedByHand {
+             Section {
+                 Picker("Engine", selection: Binding(get: { entry.engine ?? "ios" }, set: {
+                     entry.engine = $0 == "ios" ? nil : $0; model.save(entry)
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index 497b4d3..35df17e 100755
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -82,6 +82,9 @@ OVERLAY = {
+                 "note": "Default on. A first EA install also checks files already in the folder (for example a copy brought by cable) and keeps the ones whose CRC matches. 0: every file is downloaded, as before."},
+     "env.MADEIRA_EA_STEAM_SOURCE": {"category": "Steam & Dock", "title": "EA launch: name Steam as the entitlement source for Steam-linked games", "kind": "bool", "default": "0",
+                 "note": "Default off (tried on NFS Heat, 29 Nov: no change). 1: a game bought on Steam is launched with EAEntitlementSource and EAExternalSource set to STEAM instead of EA."},
++    # (eac-linux-toggle) app/Madeira/Library.swift.
++    "env.MADEIRA_EAC_LINUX_SUGGEST": {"category": "App & front end", "title": "Wine Linux: offer the Engine choice only for games with Easy Anti-Cheat files", "kind": "bool", "default": "1",
++                "note": "Default on, only in a build that bundles Wine Linux. The Engine picker (Wine iOS / Wine Linux, off = Wine iOS) appears on a game's page only when its folder holds Easy Anti-Cheat files (EasyAntiCheat folder, EasyAntiCheat_x64.dll and the like), or the game is already set to Wine Linux, or is Rocket League. 0: the picker is offered for every Epic, EA and hand-added game."},
+     # (graphics-presets) app/Madeira/GraphicsPresets.swift.
+     "env.MADEIRA_GRAPHICS_PRESETS": {"category": "App & front end", "title": "Game details > Display > Graphics: Game's own / Recommended / Faster", "kind": "bool", "default": "1",
+                 "note": "[preset] / [preset-dump] Default on, only for games with a preset (Elden Ring first). The picker starts at Game's own, which changes nothing. A tier sets MetalFX and frame generation and only the listed keys in the game's own settings file (one .madeira-orig backup; Game's own puts it back). At launch the game's settings files are listed in the log. 0: no picker, no file writes, no dump."},

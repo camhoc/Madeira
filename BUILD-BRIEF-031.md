@@ -15,6 +15,7 @@ Apply on a copy of the **0.2.186 source**: 0.2.185 source + `apply-delta-0.2.184
 | 01 | Wine Linux engine (the 0.3.0 pack rebased, applies fuzz 0 on the 186 tree) | build WITHOUT MADEIRA_OBELISK_CORE_FRAMEWORK and MADEIRA_OBELISK_GUESTFILES |
 | 02 | Their 0.2.181-eac delta (app only) | same switch; env.MADEIRA_EA_STEAM_LINKED = 0, env.MADEIRA_EA_VERIFY_EXISTING = 0 |
 | 03 | Their licence copied + credits (docs only) | - |
+| 04 | eac-linux-toggle: Engine choice only for games with EAC files, off by default | env.MADEIRA_EAC_LINUX_SUGGEST = 0 |
 
 ### What 02 takes (from tag 0.2.181-eac vs 0.2.180-eac)
 - Get Game Parts offers the Wine Linux runtime (only where the engine is bundled).

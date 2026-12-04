@@ -1,0 +1,70 @@
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index 1c975807..47ecc8e9 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -1041,6 +1041,12 @@ OVERLAY = {
+                "note": "On (default): a 32-bit program's glGetQueryObject*v result pointer is an offset into the bound "
+                        "GL_QUERY_BUFFER (wined3d reads occlusion results that way; converting it as a pointer left "
+                        "the game spinning at 1 fps, ml1340). 0: the old pointer conversion."},
++    # opengl32 (wgl.c, PE side in this Wine; gl-trap-missing): trap for refused wglGetProcAddress lookups.
++    "env.MADEIRA_GL_TRAP_MISSING": {"category": "Graphics", "title": "Log refused OpenGL function lookups",
++               "kind": "bool", "default": "0",
++               "note": "Diagnostic, off by default. 1: every wglGetProcAddress lookup that opengl32 refuses is logged by "
++                       "name with the reason (\"[winios-gl] trap: ...\"), so a game that then calls a NULL function "
++                       "can be matched to the missing function (DOOM 2016 on gl-backend = wmgl). Changes nothing else."},
+     # build/win32u-unix/opengl_ios.c (ml1344): ZINK_VULKAN_LIBRARY for the desktop OpenGL backend.
+     "gl-vulkan": {"category": "Graphics", "title": "Vulkan driver for OpenGL (Zink)", "kind": "choice",
+                "note": "The Vulkan driver Zink runs desktop OpenGL (and d3d9 = wined3d) on: MoltenVK (default) or "
+diff --git a/wine/dlls/opengl32/wgl.c b/wine/dlls/opengl32/wgl.c
+index 53fc5565..e385cc20 100644
+--- a/wine/dlls/opengl32/wgl.c
++++ b/wine/dlls/opengl32/wgl.c
+@@ -2329,6 +2329,22 @@ int WINAPI wglGetLayerPaletteEntries( HDC hdc, int plane, int start, int count,
+     return 0;
+ }
+ 
++/* Madeira (gl-trap-missing): env.MADEIRA_GL_TRAP_MISSING = 1 (off by default) names every
++ * wglGetProcAddress lookup that is refused, so a game that calls a NULL function pointer
++ * afterwards can be matched to its function. Ported to wgl.c (the lookup moved to the PE
++ * side in this Wine) by the laptop. */
++static void trap_refused_proc( const char *name, const char *why )
++{
++    static LONG enabled = -1;
++    if (enabled < 0)
++    {
++        char env[8];
++        DWORD len = GetEnvironmentVariableA( "MADEIRA_GL_TRAP_MISSING", env, sizeof(env) );
++        enabled = len && len < sizeof(env) && env[0] != '0';
++    }
++    if (enabled) ERR( "[winios-gl] trap: wglGetProcAddress(%s) refused: %s\n", debugstr_a(name), why );
++}
++
+ /***********************************************************************
+  *		wglGetProcAddress (OPENGL32.@)
+  */
+@@ -2338,11 +2354,16 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
+     const enum opengl_extension *ext;
+     struct context *ctx;
+ 
+-    if (!(ctx = get_current_context())) return NULL;
++    if (!(ctx = get_current_context()))
++    {
++        trap_refused_proc( name, "no active context" );
++        return NULL;
++    }
+ 
+     if (!(func = get_function_entry( name )))
+     {
+         WARN( "Function %s unknown\n", name );
++        trap_refused_proc( name, "not in the extension registry" );
+         return NULL;
+     }
+ 
+@@ -2366,6 +2387,7 @@ PROC WINAPI wglGetProcAddress( LPCSTR name )
+         if (ctx->base.extensions[*ext]) return func->func;
+ 
+     WARN( "Extensions required for %s not supported\n", name );
++    trap_refused_proc( name, "required version/extension not supported by the context" );
+     return NULL;
+ }
+ 

@@ -1,0 +1,533 @@
+diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
+index d6c6c599..68274b3a 100644
+--- a/app/Madeira/ContentView.swift
++++ b/app/Madeira/ContentView.swift
+@@ -3056,6 +3056,8 @@ struct ContentView: View {
+     /// guest, its own Linux prefix is used, and it starts with its anti-cheat
+     /// (LibraryEntry.wineLinuxEpicProgram). Only Epic games for now.
+     private func startWineLinuxEntry(_ entry: LibraryEntry) {
++        if entry.isAddedByHand { startWineLinuxCustomEntry(entry); return }
++        if entry.eaOfferID != nil { startWineLinuxEAEntry(entry); return }
+         guard let app = entry.epicAppName, let record = EpicLibrary.shared.installed[app] else {
+             library.error = "Wine Linux starts Epic games only for now."; return
+         }
+@@ -3083,6 +3085,82 @@ struct ContentView: View {
+         }
+     }
+ 
++    /// Local test build: a game added by hand under Wine Linux. Its top folder under drive_c is
++    /// mounted read-only at /opt/game, it gets its own Linux prefix (made by Wine on the first
++    /// start) and its Launch arguments, split on spaces with "double quotes" kept together.
++    private func startWineLinuxCustomEntry(_ entry: LibraryEntry) {
++        guard let split = entry.wineLinuxCustomFolderAndProgram else {
++            library.error = "Wine Linux needs the program inside a folder of C:\\ (not at its root)."; return
++        }
++        let size = entry.resolution.split(separator: "x").compactMap { Int($0) }
++        let game = ObeliskLinuxGame(
++            key: entry.wineLinuxCustomKey, title: entry.title,
++            folder: LibraryModel.drive.appendingPathComponent(split.folder, isDirectory: true),
++            program: split.program,
++            arguments: Self.splitLinuxArguments(entry.arguments),
++            width: size.count == 2 ? size[0] : 1280, height: size.count == 2 ? size[1] : 720,
++            arenaMB: 768)
++        if let problem = ObeliskLinuxSession.missing(for: game) { library.error = problem; return }
++        logStore.log("[obelisk-linux] play custom \(entry.title) folder=\(split.folder) program=\(split.program) args=\(game.arguments.count)")
++        ObeliskLinuxSession.shared.startGame(game, entry: entry)
++        if !ObeliskLinuxSession.shared.running { library.error = ObeliskLinuxSession.shared.status }
++    }
++
++    /// Local test build: an EA game under Wine Linux. EALibrary.prepareLaunch does what it does for
++    /// Wine iOS (licence for this machine, sign-in, the EA app's environment, the local service on
++    /// 127.0.0.1, which the guest's loopback reaches); the guest then gets that environment, the
++    /// licences, the EA registry keys and its install folder linked at its drive_c path.
++    /// Unverified: the licence is bound to the hardware Madeira's Wine iOS reports.
++    private func startWineLinuxEAEntry(_ entry: LibraryEntry) {
++        guard let id = entry.eaOfferID, let record = EALibrary.shared.installed[id] else {
++            library.error = "This EA game is not installed."; return
++        }
++        Task { @MainActor in
++            do { try await EALibrary.shared.prepareLaunch(entry) } catch {
++                library.error = "This EA game could not be prepared: \(error.localizedDescription)"; return
++            }
++            var environment: [String: String] = [:]
++            for name in EALibrary.environmentNames { if let value = getenv(name) { environment[name] = String(cString: value) } }
++            let installPath = record.windowsInstallPath.replacingOccurrences(of: "\\", with: "\\\\") + "\\\\"
++            var registry = "REGEDIT4\r\n\r\n"
++            registry += "[HKEY_LOCAL_MACHINE\\Software\\Electronic Arts\\EA Desktop]\r\n\"InstallSuccessful\"=\"true\"\r\n\r\n"
++            registry += "[HKEY_LOCAL_MACHINE\\Software\\Electronic Arts\\Origin]\r\n\"InstallSuccessful\"=\"true\"\r\n"
++            registry += "\"ClientPath\"=\"C:\\\\Windows\\\\System32\\\\conhost.exe\"\r\n\r\n"
++            if let key = record.registryKey, let name = record.registryValue, !key.isEmpty {
++                registry += "[HKEY_LOCAL_MACHINE\\\(key)]\r\n\"\(name)\"=\"\(installPath)\"\r\n\r\n"
++                registry += "[HKEY_LOCAL_MACHINE\\Software\\WOW6432Node\\\(key.lowercased().hasPrefix("software\\") ? String(key.dropFirst(9)) : key)]\r\n\"\(name)\"=\"\(installPath)\"\r\n\r\n"
++            }
++            let size = entry.resolution.split(separator: "x").compactMap { Int($0) }
++            var game = ObeliskLinuxGame(
++                key: "ea-" + EALibrary.safeName(id), title: entry.title,
++                folder: LibraryModel.drive.appendingPathComponent(record.folder, isDirectory: true),
++                program: record.launchExe,
++                arguments: Self.splitLinuxArguments(record.arguments + " " + entry.arguments),
++                width: size.count == 2 ? size[0] : 1280, height: size.count == 2 ? size[1] : 720,
++                arenaMB: 768)
++            game.environment = environment
++            game.registry = registry
++            game.licenseFolder = LibraryModel.drive.appendingPathComponent(EALicense.relativeFolder, isDirectory: true)
++            game.driveCLink = record.folder
++            if let problem = ObeliskLinuxSession.missing(for: game) { library.error = problem; return }
++            logStore.log("[obelisk-linux] play EA \(id) folder=\(record.folder) program=\(record.launchExe) env=\(environment.count)")
++            ObeliskLinuxSession.shared.startGame(game, entry: entry)
++            game.environment = [:]
++            if !ObeliskLinuxSession.shared.running { library.error = ObeliskLinuxSession.shared.status }
++        }
++    }
++
++    private static func splitLinuxArguments(_ line: String) -> [String] {
++        var out: [String] = [], current = "", quoted = false, started = false
++        for c in line {
++            if c == "\"" { quoted.toggle(); started = true }
++            else if c.isWhitespace && !quoted { if started { out.append(current); current = ""; started = false } }
++            else { current.append(c); started = true }
++        }
++        if started { out.append(current) }
++        return out
++    }
++
+     /// The rest of Play, with JIT on: checks the entry's launch profile and starts it.
+     /// An Epic game first gets Epic's sign-in arguments with a fresh one-use code
+     /// (EpicLibrary.launchArguments), for this launch only. An EA game first gets its
+diff --git a/app/Madeira/EAGames.swift b/app/Madeira/EAGames.swift
+index a9493953..8ca7b492 100644
+--- a/app/Madeira/EAGames.swift
++++ b/app/Madeira/EAGames.swift
+@@ -537,6 +537,19 @@ struct EAEntrySection: View {
+                 if !record.contentID.isEmpty { LabeledContent("Content ID", value: record.contentID) }
+             }
+             LabeledContent("Offer ID", value: id)
++            if ObeliskLinuxSession.bundled, record != nil {
++                // Local test build: an EA game under Wine Linux (ContentView.startWineLinuxEAEntry).
++                Picker("Engine", selection: Binding(get: { entry.engine ?? "ios" },
++                                                    set: { entry.engine = $0 == "ios" ? nil : $0 })) {
++                    Text("Wine iOS").tag("ios")
++                    Text("Wine Linux").tag("linux")
++                }
++                Text(entry.runsOnWineLinux
++                     ? "Wine Linux (test): the game runs in a Linux environment from its own Linux prefix, with its EA licence, registry keys and Madeira's EA service. Madeira has to restart before switching engines."
++                     : "Wine iOS is Madeira's own engine.")
++                    .font(.caption).foregroundStyle(.secondary)
++                if entry.runsOnWineLinux { LinuxPrefixResetRow(key: "ea-" + EALibrary.safeName(id)) }
++            }
+             if record != nil, download == nil {
+                 Button("Uninstall", role: .destructive) { confirmUninstall = true }
+                     .padRow("ea-uninstall") { confirmUninstall = true }
+diff --git a/app/Madeira/EALibrary.swift b/app/Madeira/EALibrary.swift
+index 3120edd0..3e48b087 100644
+--- a/app/Madeira/EALibrary.swift
++++ b/app/Madeira/EALibrary.swift
+@@ -126,7 +126,8 @@ struct EAInstalledGame: Codable, Sendable {
+         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+             MainActor.assumeIsolated { self?.endGrace(); self?.resumeFromBackground() }
+         }
+-        if signedIn, owned.isEmpty { Task { await refreshLibrary(interactive: false) } }
++        // Local test build: also refreshes a cache from before the Steam flag (EAOwnedGame.steam).
++        if signedIn, owned.isEmpty || (MadeiraConfig.flag("MADEIRA_EA_STEAM_LINKED", fallback: true) && !owned.contains(where: { $0.steam == true })) { Task { await refreshLibrary(interactive: false) } }
+     }
+ 
+     private func loadCache(account: String) {
+@@ -499,8 +500,13 @@ struct EAInstalledGame: Codable, Sendable {
+             handle(error, context: "launch token id=\(id)", report: false)
+         }
+         let launchID = UUID().uuidString.lowercased()
++        // Local test build: a game bought on Steam names Steam as its source (the EA app's
++        // values for it are not verified; EASteamProxyIpcPort stays 0, there is no Steam proxy).
++        // Tried on NFS Heat (29 Nov): no change, so EA stays the default; MADEIRA_EA_STEAM_SOURCE=1 turns it on.
++        let source = game(id)?.steam == true && MadeiraConfig.flag("MADEIRA_EA_STEAM_SOURCE", fallback: false) ? "STEAM" : "EA"
++        EALog.event("[ea-launch] id=\(id) entitlement-source=\(source)")
+         let environment: [String: String] = [
+-            "EAAuthCode": "unavailable", "EAEgsProxyIpcPort": "0", "EAEntitlementSource": "EA", "EAExternalSource": "EA", "EAFreeTrialGame": "false",
++            "EAAuthCode": "unavailable", "EAEgsProxyIpcPort": "0", "EAEntitlementSource": source, "EAExternalSource": source, "EAFreeTrialGame": "false",
+             "EAGameLocale": "en_US", "EAGenericAuthToken": session.accessToken, "EALaunchCode": "unavailable", "EALaunchOwner": "EA",
+             "EALaunchEAID": session.displayName, "EALaunchEnv": "production", "EALaunchOfflineMode": "false", "EALsxPort": String(EAService.port),
+             "EARtPLaunchCode": String(EALSXCrypto.launchCode()), "EASecureLaunchTokenTemp": session.userID, "EASteamProxyIpcPort": "0",
+diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
+index ac640982..c866c14c 100644
+--- a/app/Madeira/Library.swift
++++ b/app/Madeira/Library.swift
+@@ -447,6 +447,23 @@ struct LibraryEntry: Codable, Identifiable {
+     /// (validated on iPhone by ObeliskHello, 16 Nov 2026), never epicAntiCheatOffProgram.
+     /// Other Epic games start the program Epic names.
+     static let wineLinuxEpicProgram: [String: String] = ["Sugar": "Binaries/Win64/RocketLeague_EAC.exe"]
++    /// A game added by hand (no store): it may run under Wine Linux too (local test build).
++    var isAddedByHand: Bool {
++        desktop != true && steamAppID == nil && epicAppName == nil && gogProductID == nil
++            && itchGameID == nil && eaOfferID == nil && !isBatch
++    }
++    /// The Linux prefix key of a game added by hand (ObeliskLinuxSession.gameHome).
++    var wineLinuxCustomKey: String { "custom-" + id.uuidString }
++    /// A game added by hand, split for Wine Linux: the game's top folder under drive_c
++    /// (mounted read-only at /opt/game) and the program inside it. The top folder is the
++    /// first folder under C:\, or the second one under Program Files, Games or users.
++    var wineLinuxCustomFolderAndProgram: (folder: String, program: String)? {
++        let parts = relativePath.split(separator: "/").map(String.init)
++        guard parts.count >= 2 else { return nil }
++        let nested = ["program files", "program files (x86)", "games", "users"].contains(parts[0].lowercased())
++        let depth = nested && parts.count >= 3 ? 2 : 1
++        return (parts[..<depth].joined(separator: "/"), parts[depth...].joined(separator: "/"))
++    }
+     /// Fastsync's per-game switches, used only while Settings › Sync engine is
+     /// Fastsync: "Fast synchronization" (nil = on; off gives this game Wine's
+     /// standard sync) and "Fast semaphore waits" (nil = off). Optional, so older
+@@ -3574,6 +3591,22 @@ struct LibraryDetail: View {
+     }
+ 
+     @ViewBuilder private var launchPage: some View {
++        // Local test build: a game added by hand may run under Wine Linux too.
++        if ObeliskLinuxSession.bundled, entry.isAddedByHand {
++            Section {
++                Picker("Engine", selection: Binding(get: { entry.engine ?? "ios" }, set: {
++                    entry.engine = $0 == "ios" ? nil : $0; model.save(entry)
++                })) {
++                    Text("Wine iOS").tag("ios")
++                    Text("Wine Linux").tag("linux")
++                }
++                if entry.runsOnWineLinux { LinuxPrefixResetRow(key: entry.wineLinuxCustomKey) }
++            } header: { Text("Engine") } footer: {
++                Text(entry.runsOnWineLinux
++                     ? "Wine Linux (test): the game's folder under C:\\ is mounted read-only in a Linux environment with its own new Linux prefix. Start options below are not used. Madeira has to restart before switching engines."
++                     : "Wine iOS is Madeira's own engine.")
++            }
++        }
+         // ml1163: how the program starts. Not for the Desktop entry, nor for a Steam
+         // game started through Madeira Dock, whose desktop and command are Dock's:
+         // there these choices would do nothing.
+diff --git a/app/Madeira/ObeliskLinux.swift b/app/Madeira/ObeliskLinux.swift
+index a54251b6..15bdb42c 100644
+--- a/app/Madeira/ObeliskLinux.swift
++++ b/app/Madeira/ObeliskLinux.swift
+@@ -513,6 +513,13 @@ struct ObeliskLinuxGame {
+     let height: Int
+     /// JIT arena size in MiB.
+     let arenaMB: Int
++    /// Local test build (EA games): the EA app's environment for the guest, a .reg file for the
++    /// Linux prefix, a host folder of licences copied into it and a link from the prefix's drive_c
++    /// path of the install (relative, forward slashes) to /opt/game. Holds tokens: never logged.
++    var environment: [String: String] = [:]
++    var registry: String? = nil
++    var licenseFolder: URL? = nil
++    var driveCLink: String? = nil
+ }
+ 
+ extension ObeliskLinuxSession {
+@@ -566,8 +573,10 @@ extension ObeliskLinuxSession {
+         # First start of this game under Wine Linux: Wine makes its prefix, then Neptune's guest
+         # DLLs from the runtime (copied to the home by the app) replace Wine's own d3d11/dxgi/d3d12.
+         echo "[linux-game] stage=prefix-create" >&2
+-        /opt/wine/bin/wineboot -i || { echo "[linux-game] wineboot failed" >&2; exit 3; }
++        /opt/wine/bin/wine wineboot -i || { echo "[linux-game] wineboot failed" >&2; exit 3; }
+         /opt/wine/bin/wineserver -w
++        # The registry files can land after wineserver -w returns (seen on iPhone, 29 Nov 2026).
++        n=0; while [ ! -f "$WINEPREFIX/system.reg" ] && [ $n -lt 60 ]; do sleep 1; n=$((n+1)); done
+         mkdir -p "$WINEPREFIX/drive_c/windows/system32"
+         for dll in /home/user/.obelisk-neptune/*.dll; do
+             [ -f "$dll" ] && cp -f "$dll" "$WINEPREFIX/drive_c/windows/system32/"
+@@ -576,6 +585,27 @@ extension ObeliskLinuxSession {
+         echo "complète créée par Wine $(date -u +%Y-%m-%dT%H:%M:%SZ)" > /home/user/prefix.etat
+         echo "[linux-game] prefix created" >&2
+     fi
++    # Local test build: what an EA game needs (written by the app, read once, deleted).
++    if [ -f /home/user/.obelisk-env ]; then
++        . /home/user/.obelisk-env; rm -f /home/user/.obelisk-env
++        echo "[linux-game] EA environment read and deleted" >&2
++    fi
++    if [ -f /home/user/.obelisk-ea.reg ]; then
++        /opt/wine/bin/wine regedit /S 'Z:/home/user/.obelisk-ea.reg' && echo "[linux-game] EA registry imported" >&2
++        rm -f /home/user/.obelisk-ea.reg
++    fi
++    if [ -d /home/user/.obelisk-ea-license ]; then
++        lic="$WINEPREFIX/drive_c/ProgramData/Electronic Arts/EA Services/License"
++        mkdir -p "$lic" && cp -f /home/user/.obelisk-ea-license/* "$lic/" 2>/dev/null
++        rm -rf /home/user/.obelisk-ea-license
++        echo "[linux-game] EA licences copied" >&2
++    fi
++    if [ -f /home/user/.obelisk-drivec-link ]; then
++        link="$WINEPREFIX/drive_c/$(cat /home/user/.obelisk-drivec-link)"
++        mkdir -p "$(dirname "$link")"; rm -rf "$link"; ln -s /opt/game "$link"
++        rm -f /home/user/.obelisk-drivec-link
++        echo "[linux-game] install folder linked into drive_c" >&2
++    fi
+     cd "$(dirname "$exe")"
+     /opt/wine/bin/wineserver -p0
+     /opt/wine/bin/wine "$exe" "$@" &
+@@ -689,6 +719,29 @@ extension ObeliskLinuxSession {
+     }
+ 
+     /// Writes the guest arguments to a 0600 file created exclusively; the guest script deletes it.
++    /// Local test build: the EA files the launch script picks up (see launchScript).
++    private static func writeGuestExtras(_ game: ObeliskLinuxGame, home: URL) throws {
++        let fm = FileManager.default
++        for name in [".obelisk-env", ".obelisk-ea.reg", ".obelisk-ea-license", ".obelisk-drivec-link"] {
++            try? fm.removeItem(at: home.appendingPathComponent(name))
++        }
++        if !game.environment.isEmpty {
++            let lines = game.environment.sorted { $0.key < $1.key }.map { name, value in
++                "export \(name)='" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
++            }
++            try writeArguments(lines, to: home.appendingPathComponent(".obelisk-env"))
++        }
++        if let registry = game.registry {
++            try registry.write(to: home.appendingPathComponent(".obelisk-ea.reg"), atomically: true, encoding: .utf8)
++        }
++        if let licenses = game.licenseFolder, fm.fileExists(atPath: licenses.path) {
++            try fm.copyItem(at: licenses, to: home.appendingPathComponent(".obelisk-ea-license"))
++        }
++        if let link = game.driveCLink {
++            try link.write(to: home.appendingPathComponent(".obelisk-drivec-link"), atomically: true, encoding: .utf8)
++        }
++    }
++
+     private static func writeArguments(_ arguments: [String], to url: URL) throws {
+         try? FileManager.default.removeItem(at: url)
+         var data = Data(arguments.map { $0.replacingOccurrences(of: "\n", with: " ") + "\n" }.joined().utf8)
+@@ -792,6 +845,7 @@ extension ObeliskLinuxSession {
+                 chmod(script.path, 0o755)
+                 try? fm.removeItem(at: home.appendingPathComponent(".obelisk-stop"))
+                 try Self.writeArguments(arguments, to: home.appendingPathComponent(".obelisk-args"))
++                try Self.writeGuestExtras(game, home: home)
+                 let logs = LibraryModel.documents.appendingPathComponent("logs", isDirectory: true)
+                 try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+                 let log = logs.appendingPathComponent("obelisk-linux-game-\(UUID().uuidString).log")
+diff --git a/app/Madeira/Onboarding.swift b/app/Madeira/Onboarding.swift
+index 6cce5ba4..ddfd654b 100644
+--- a/app/Madeira/Onboarding.swift
++++ b/app/Madeira/Onboarding.swift
+@@ -86,6 +86,15 @@ enum OnboardingRules {
+         return out
+     }
+ 
++    /// Wine Linux (builds with the Obelisk engine): the Linux runtime is offered on Get Game Parts.
++    /// When no Microsoft part brought that page, it is added just before the done page.
++    static func addingLinuxRuntime(_ steps: [Step], offer: Bool) -> [Step] {
++        guard offer, !steps.contains(.gameParts), let done = steps.firstIndex(of: .done) else { return steps }
++        var out = steps
++        out.insert(.gameParts, at: done)
++        return out
++    }
++
+     /// Whether there is anything to set up between the welcome and done pages.
+     static func hasSetup(_ steps: [Step]) -> Bool {
+         steps.contains(.jit) || steps.contains(.signIn) || steps.contains(.dockClient) || steps.contains(.wineMono)
+@@ -134,14 +143,20 @@ enum OnboardingRules {
+     /// The same for the Visual C++ runtime (VCRedist.swift): offered, when its switch is on,
+     /// while the device does not hold the pinned runtime.
+     private var offerVCRedist = false
++    /// Wine Linux: offered on Get Game Parts while this build has the engine and the runtime is not installed.
++    private var offerLinuxRuntime = false
++    private static func linuxRuntimeOffered() -> Bool {
++        ObeliskLinuxSession.bundled && !ObeliskLinuxSession.complete(ObeliskLinuxSession.runtimeState)
++    }
+     /// The revision this device had seen when setup opened by itself after an update (only
+     /// the pages added since are shown); 0 for a new install and for Run setup again.
+     @Published private(set) var since = 0
+     var steps: [Step] { steps(since: since) }
+     private func steps(since: Int) -> [Step] {
+-        OnboardingRules.steps(signIn: SteamSignIn.isEnabled, dock: MadeiraDock.enabled, localDevVPN: offerLocalDevVPN,
++        let list = OnboardingRules.steps(signIn: SteamSignIn.isEnabled, dock: MadeiraDock.enabled, localDevVPN: offerLocalDevVPN,
+                               wineMono: offerWineMono, vcRedist: offerVCRedist, since: since,
+                               merged: MadeiraConfig.flag("MADEIRA_GET_GAME_PARTS"))
++        return OnboardingRules.addingLinuxRuntime(list, offer: offerLinuxRuntime)
+     }
+     private static func vcRedistOffered() -> Bool {
+         guard VCRedistModel.enabled else { return false }
+@@ -160,6 +175,7 @@ enum OnboardingRules {
+         considered = true
+         offerWineMono = !WineMonoModel.available
+         offerVCRedist = Self.vcRedistOffered()
++        offerLinuxRuntime = Self.linuxRuntimeOffered()
+         guard OnboardingRules.shouldShow(seen: Self.seen, enabled: Self.enabled, steps: steps(since: Self.seen)) else { return }
+         open(reason: "revision \(Self.seen)->\(OnboardingRules.revision)", since: Self.seen)
+     }
+@@ -173,6 +189,7 @@ enum OnboardingRules {
+         offerLocalDevVPN = !LocalDevVPN.isInstalled
+         offerWineMono = !WineMonoModel.available
+         offerVCRedist = Self.vcRedistOffered()
++        offerLinuxRuntime = Self.linuxRuntimeOffered()
+         self.since = since
+         LogStore.shared.log("[onboarding] shown reason=\(reason) steps=\(steps.map(\.rawValue).joined(separator: ","))")
+         go(.welcome)
+@@ -219,7 +236,10 @@ struct OnboardingView: View {
+     @ObservedObject private var shortcut = JITNetworkShortcut.shared
+     @ObservedObject private var mono = WineMonoModel.shared
+     @ObservedObject private var redist = VCRedistModel.shared
++    @ObservedObject private var linux = LinuxRuntimeModel.shared
+     @State private var showSignIn = false
++    /// Get Game Parts: the Wine Linux runtime (about 506 MB), only on builds with the Obelisk engine.
++    @State private var wantLinux = true
+     /// Get Game Parts: which parts the Download button fetches, and the Details text.
+     @State private var wantVC = true
+     @State private var wantNet = true
+@@ -745,8 +765,11 @@ struct OnboardingView: View {
+         let vcNeeded = vcShown && !redist.complete
+         let netNeeded = !mono.installed
+         let monoBusy = mono.phase != .idle
+-        let busy = redist.busy || monoBusy
+-        let wanted = (wantVC && vcNeeded) || (wantNet && netNeeded)
++        let linuxShown = ObeliskLinuxSession.bundled
++        let _ = linux.generation
++        let linuxNeeded = linuxShown && !ObeliskLinuxSession.complete(ObeliskLinuxSession.runtimeState)
++        let busy = redist.busy || monoBusy || linux.busy
++        let wanted = (wantVC && vcNeeded) || (wantNet && netNeeded) || (wantLinux && linuxNeeded)
+         return VStack(alignment: .leading, spacing: 18) {
+             header("Get Game Parts", symbol: "shippingbox")
+             Text("Most Windows games need a few Microsoft parts to start. Madeira downloads them for you.")
+@@ -756,8 +779,17 @@ struct OnboardingView: View {
+                 }
+                 if vcShown { Divider() }
+                 partRow(".NET (some games)", done: !netNeeded, on: wantNet) { wantNet.toggle() }
++                if linuxShown {
++                    Divider()
++                    partRow("Wine Linux (Easy Anti-Cheat games)", done: !linuxNeeded, on: wantLinux) { wantLinux.toggle() }
++                }
+             }
+             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
++            if case .downloading(let f) = linux.phase { gamePartProgress(f, linux.status ?? "") }
++            if case .installing(let f) = linux.phase { gamePartProgress(f, linux.status ?? "") }
++            if let error = linux.error {
++                Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
++            }
+             if case .downloading(let f) = redist.phase { gamePartProgress(f, redist.status) }
+             if case .installing(let f) = redist.phase { gamePartProgress(f, redist.status) }
+             if case .downloading(let f) = mono.phase { gamePartProgress(f, mono.status) }
+@@ -770,10 +802,11 @@ struct OnboardingView: View {
+             }
+             if !busy {
+                 if wanted {
+-                    primary(redist.error == nil && mono.error == nil ? "Download" : "Try Again", symbol: "arrow.down.circle.fill") {
+-                        LogStore.shared.log("[onboarding] Get Game Parts download vc=\(wantVC && vcNeeded) net=\(wantNet && netNeeded)")
++                    primary(redist.error == nil && mono.error == nil && linux.error == nil ? "Download" : "Try Again", symbol: "arrow.down.circle.fill") {
++                        LogStore.shared.log("[onboarding] Get Game Parts download vc=\(wantVC && vcNeeded) net=\(wantNet && netNeeded) linux=\(wantLinux && linuxNeeded)")
+                         if wantVC && vcNeeded { redist.install() }
+                         if wantNet && netNeeded { mono.install() }
++                        if wantLinux && linuxNeeded { linux.download() }
+                     }
+                 } else {
+                     primary("Continue", symbol: "arrow.right") { model.next() }
+@@ -787,6 +820,9 @@ struct OnboardingView: View {
+                 VStack(alignment: .leading, spacing: 10) {
+                     Text("Visual C++: many Windows games are built with Microsoft Visual C++ and need its 2015-2022 runtime. Madeira downloads Microsoft's own installers (about \(VCRedistPin.totalMegabytes) MB), checks them against pinned SHA-256 sums and takes the runtime out of them on this device. No Windows session runs for this.")
+                     Text(".NET: some games are built on Microsoft's .NET Framework. Madeira runs them on Wine Mono, the Wine project's open-source .NET runtime, downloaded from WineHQ: about 42 MB, about 130 MB once installed.")
++                    if linuxShown {
++                        Text("Wine Linux: the Linux runtime (Voile by Zagrios) for games set to the Wine Linux engine, such as Rocket League with Easy Anti-Cheat. Downloaded from its GitHub release and checked against its SHA-256: about 506 MB, about 1.4 GB once installed. Settings › Runtimes › Wine Linux installs or removes it later.")
++                    }
+                     Text("Both can also be added or removed later in Settings.")
+                 }
+                 .font(.footnote).foregroundStyle(.secondary)
+diff --git a/app/Madeira/SettingsPages.swift b/app/Madeira/SettingsPages.swift
+index 28404562..52d1df13 100644
+--- a/app/Madeira/SettingsPages.swift
++++ b/app/Madeira/SettingsPages.swift
+@@ -369,6 +369,8 @@ struct SettingsCreditsSection: View {
+             MadeiraCredit(name: "spitefulowl", handle: "spitefulowl", role: "Wine and FEX runtime fixes, DXMT texture and memory fixes, audio, the swap tier, and library launch options")
+             MadeiraCredit(name: "meshoklv", handle: "meshoklv", role: "Controller fixes for games that ship their own XInput or need focus, touch taps that stay off the mouse, and a crash-guard fix")
+             MadeiraCredit(name: "TheHadesc", handle: "TheHadesc", role: "Madeira Dock starts for games whose Steam launch entries do not start at zero, and a touch gamepad that survives the in-game keyboard")
++            MadeiraCredit(name: "Twenty", handle: "User-8753102", role: "Wine Linux: the Obelisk Linux engine (LKD, FEX and Linux Wine) in Madeira, so games such as Rocket League run with Easy Anti-Cheat in its Linux mode")
++            MadeiraCredit(name: "Zagrios", handle: "Zagrios", role: "Voile and voile-lkd, the Linux runtime that Wine Linux downloads and runs on")
+             MadeiraCredit(name: "camhawk", handle: "insertfloppy", role: "Get Help, an in-app helper that suggests fixes for a player's game problems, Battle.net and mod support, the nightly test builds, and fixes that got many games running")
+         } header: { Text("Credits") } footer: {
+             Text("Madeira is built on Wine, FEX-Emu, DXMT by Feifan He (3Shain) with the Direct3D 9 frontend by David Acevedo (dacevedo12), rpmalloc by Mattias Jansson, StikDebug, StikJIT and idevice. Thank you to everyone who contributes to these projects.")
+diff --git a/app/Madeira/SwiftEA/EAAPI.swift b/app/Madeira/SwiftEA/EAAPI.swift
+index dd727d8a..8ca60ae7 100644
+--- a/app/Madeira/SwiftEA/EAAPI.swift
++++ b/app/Madeira/SwiftEA/EAAPI.swift
+@@ -75,6 +75,8 @@ struct EAOwnedGame: Codable, Identifiable, Hashable, Sendable {
+     /// The program the catalog names when the manifest has none.
+     var executePath: String?
+     var multiplayerID: String?
++    /// Local test build: bought on Steam and linked to the EA account (nil = EA store).
++    var steam: Bool?
+     var cover: URL?
+     var wide: URL?
+ }
+@@ -462,10 +464,31 @@ final class EAAPI: @unchecked Sendable {
+     /// The account's PC games (base games only, every page), with what the catalog says
+     /// about installing and starting each.
+     func ownedGames() async throws -> [EAOwnedGame] {
++        // Local test build: also the games bought on Steam and linked to the EA account (the EA
++        // app lists them). STEAM as a storefront value is not verified against EA's schema:
++        // a refused query falls back to the EA store only, as before.
++        // env.MADEIRA_EA_STEAM_LINKED = 0: the EA store only, as before.
++        guard MadeiraConfig.flag("MADEIRA_EA_STEAM_LINKED", fallback: true) else { return try await ownedGames(storefronts: "[EA]") }
++        do {
++            var games = try await ownedGames(storefronts: "[EA, STEAM]")
++            // Which of them came from Steam: the launch names Steam as their entitlement source.
++            if let steamOnly = try? await ownedGames(storefronts: "[STEAM]") {
++                let ids = Set(steamOnly.map(\.id)), slugs = Set(steamOnly.map(\.slug).filter { !$0.isEmpty })
++                for i in games.indices where ids.contains(games[i].id) || slugs.contains(games[i].slug) { games[i].steam = true }
++            }
++            LogStore.shared.log("[ea-library] owned games with the Steam storefront: \(games.count), from Steam: \(games.filter { $0.steam == true }.map(\.id))")
++            return games
++        } catch {
++            LogStore.shared.log("[ea-library] Steam storefront refused (\(error.localizedDescription)); EA store only", level: .error)
++            return try await ownedGames(storefronts: "[EA]")
++        }
++    }
++
++    private func ownedGames(storefronts: String) async throws -> [EAOwnedGame] {
+         let query = """
+         query MadeiraOwnedGames($next: String, $limit: Int) {
+           me {
+-            ownedGameProducts(storefronts: [EA], locale: "en", paging: {limit: $limit, next: $next}, productFound: true,
++            ownedGameProducts(storefronts: \(storefronts), locale: "en", paging: {limit: $limit, next: $next}, productFound: true,
+                               orderBy: {field: NAME, direction: ASC}, type: [DIGITAL_FULL_GAME, PACKAGED_FULL_GAME],
+                               downloadableOnly: false, entitlementEnabled: true, platforms: [PC]) {
+               next
+@@ -475,7 +498,7 @@ final class EAAPI: @unchecked Sendable {
+                   id name downloadable gameSlug
+                   trialDetails { trialType }
+                   baseItem(availabilities: [VISIBLE]) { title id baseGameSlug gameType }
+-                  gameProductUser(storefronts: [EA]) { status gameProductUserTrial { trialTimeRemainingSeconds } }
++                  gameProductUser(storefronts: \(storefronts)) { status gameProductUserTrial { trialTimeRemainingSeconds } }
+                 }
+               }
+             }
+diff --git a/app/Madeira/SwiftEA/EADownloader.swift b/app/Madeira/SwiftEA/EADownloader.swift
+index 3d0c219e..59049acc 100644
+--- a/app/Madeira/SwiftEA/EADownloader.swift
++++ b/app/Madeira/SwiftEA/EADownloader.swift
+@@ -190,7 +190,9 @@ final class EAMeter: @unchecked Sendable {
+     }
+ 
+     func set(_ change: (inout EADownloadProgress) -> Void) {
+-        lock.lock(); change(&progress); let copy = progress; lock.unlock()
++        // A new phase resets doneBytes: the speed samples of the old one (a verification
++        // up to tens of GB) made `doneBytes - first.1` underflow and trap in add (29 Nov 2026).
++        lock.lock(); change(&progress); samples.removeAll(); let copy = progress; lock.unlock()
+         publish(copy)
+     }
+ 
+@@ -293,7 +295,9 @@ final class EADownloader: @unchecked Sendable {
+             if !verifyAll, journal.contains(entry), size == entry.uncompressedSize { kept += 1; continue }
+             if !verifyAll, let old = previousByName[entry.name], old.crc32 == entry.crc32, old.uncompressedSize == entry.uncompressedSize,
+                size == entry.uncompressedSize { kept += 1; continue }
+-            if verifyAll, size == entry.uncompressedSize { toVerify.append(entry); verifyBytes += entry.uncompressedSize; continue }
++            // Local test build: a first install (no previous list) also checks files already in
++            // the folder (a copy brought by cable) and keeps the ones whose CRC matches.
++            if verifyAll || (previous == nil && MadeiraConfig.flag("MADEIRA_EA_VERIFY_EXISTING", fallback: true)), size == entry.uncompressedSize { toVerify.append(entry); verifyBytes += entry.uncompressedSize; continue }
+             toFetch.append(entry)
+         }
+         if !toVerify.isEmpty {
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index 0e24e2a0..355d5341 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -75,6 +75,13 @@ OVERLAY = {
+     # (ea-anticheat-warning, Boris / brogamery2-byte) app/Madeira/EAGames.swift.
+     "env.MADEIRA_EA_ANTICHEAT_WARNING": {"category": "App & front end", "title": "EA games: warning sign on games with EA's anti-cheat", "kind": "bool", "default": "1",
+                 "note": "Default on (idea and code: Boris, brogamery2-byte). A yellow triangle by Battlefield 2042, Battlefield 6, EA SPORTS FC and skate. in the EA list, and a note in the game sheet (EAGamesRules.antiCheatTable). 0: no sign, no note."},
++    # (wine-linux-ea, @twentyrru / Twenty, madeira-linux 0.2.181-eac) app/Madeira/SwiftEA, EALibrary.swift.
++    "env.MADEIRA_EA_STEAM_LINKED": {"category": "Steam & Dock", "title": "EA library: also list games bought on Steam and linked to the EA account", "kind": "bool", "default": "1",
++                "note": "Default on. The EA library also asks EA for games bought on Steam and linked to the EA account (storefront STEAM, not verified against EA's schema: a refused query falls back to the EA store only). 0: the EA store only, as before."},
++    "env.MADEIRA_EA_VERIFY_EXISTING": {"category": "Steam & Dock", "title": "EA install: keep matching files already in the folder", "kind": "bool", "default": "1",
++                "note": "Default on. A first EA install also checks files already in the folder (for example a copy brought by cable) and keeps the ones whose CRC matches. 0: every file is downloaded, as before."},
++    "env.MADEIRA_EA_STEAM_SOURCE": {"category": "Steam & Dock", "title": "EA launch: name Steam as the entitlement source for Steam-linked games", "kind": "bool", "default": "0",
++                "note": "Default off (tried on NFS Heat, 29 Nov: no change). 1: a game bought on Steam is launched with EAEntitlementSource and EAExternalSource set to STEAM instead of EA."},
+     # (graphics-presets) app/Madeira/GraphicsPresets.swift.
+     "env.MADEIRA_GRAPHICS_PRESETS": {"category": "App & front end", "title": "Game details > Display > Graphics: Game's own / Recommended / Faster", "kind": "bool", "default": "1",
+                 "note": "[preset] / [preset-dump] Default on, only for games with a preset (Elden Ring first). The picker starts at Game's own, which changes nothing. A tier sets MetalFX and frame generation and only the listed keys in the game's own settings file (one .madeira-orig backup; Game's own puts it back). At launch the game's settings files are listed in the log. 0: no picker, no file writes, no dump."},

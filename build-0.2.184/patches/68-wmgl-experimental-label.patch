@@ -1,0 +1,32 @@
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index 111ae5b6..8daa6b93 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -1803,12 +1803,12 @@ OVERLAY = {
+              "note": "Exported as DXMT_CONFIG with the options joined by ';', a library game's own dxmt options after these: "
+                      "e.g. d3d11.mipClampBC=1;d3d11.preferredMaxFrameRate=30. DXMT reads at most 259 characters of it, "
+                      "and nothing at all from a longer value (ml1255)."},
+-    "gl-backend": {"title": "OpenGL backend (desktop OpenGL for wined3d and OpenGL games)", "kind": "choice",
++    "gl-backend": {"title": "OpenGL backend (desktop OpenGL for wined3d and OpenGL games; WineMetalGL is experimental)", "kind": "choice",
+              "note": "Unset: zink when the bundle has gl/libOSMesa.dylib, else gles. zink: desktop OpenGL 3.3-4.x on Mesa Zink + MoltenVK. "
+                      "wmgl: desktop OpenGL through WineMetalGL (OpenGL on Metal, no Vulkan layer; gl/libwinemetalgl.dylib, iOS 26; "
+                      "experimental, opt-in; WineMetalGL is LGPL-3.0-or-later, backend by BOR1NG / aaf2tbz, PR #8). gles: Apple's OpenGL ES 3.0. "
+                      "The driver falls back to gles by itself if zink or wmgl cannot start. MADEIRA_GL_BACKEND in the environment wins.",
+-             "choices": [("", "Default"), ("zink", "Zink (Mesa)"), ("wmgl", "WineMetalGL"), ("gles", "OpenGL ES")]},
++             "choices": [("", "Default"), ("zink", "Zink (Mesa)"), ("wmgl", "WineMetalGL (experimental)"), ("gles", "OpenGL ES")]},
+     "metalfx-upscale": {"title": "MetalFX upscaling factor", "kind": "choice",
+              "note": "Scales the presented picture with Apple's MetalFX spatial scaler (Direct3D 11 and 12). Usually set per game in Game details > Display.",
+              "choices": [("", "Off"), ("1.5", "1.5x"), ("2", "2x")]},
+diff --git a/tests/host/check-winemetalgl.py b/tests/host/check-winemetalgl.py
+index 6289808d..c6451a08 100644
+--- a/tests/host/check-winemetalgl.py
++++ b/tests/host/check-winemetalgl.py
+@@ -37,7 +37,7 @@ check('return sync ? (GLsync)(UINT_PTR)sync->unix_handle : NULL;' in up, 'glIsSy
+ r = subprocess.run(['git', 'apply', '--reverse', '--check', str(root / 'patches/wine-opengl-winios.patch')],
+                    cwd=root / 'wine', capture_output=True, text=True)
+ check(r.returncode == 0, 'build/ntdll-unix/build.sh check: patches/wine-opengl-winios.patch still reverse-applies to the wine tree')
+-check('"gl-backend"' in cat and '("wmgl", "WineMetalGL")' in cat, 'catalog: gl-backend offers wmgl')
++check('"gl-backend"' in cat and '("wmgl", "WineMetalGL (experimental)")' in cat and 'WineMetalGL is experimental' in cat, 'catalog: gl-backend offers wmgl, labelled Experimental; unset = zink/gles (wmgl off by default)')
+ check('**WineMetalGL** 4.4.0 | **LGPL-3.0-or-later**' in notices, 'THIRD-PARTY-NOTICES: WineMetalGL, LGPL-3.0-or-later')
+ check(re.search(r'^SHA=[0-9a-f]{64}$', fetch, re.M) is not None and 'shasum -a 256 -c' in fetch, 'fetch.sh: release pinned by SHA-256 and checked')
+ sys.exit(1 if bad else 0)

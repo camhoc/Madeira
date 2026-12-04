@@ -1677,3 +1677,12 @@ hoi4-comctl-v6-x64: ALREADY IN since 182.
    - So there is nothing for the PC to build. Just check the 188 IPA has Madeira.app/arm64ec-windows/comctl32_v6.dll.
    - RE Requiem's COMCTL32.dll.345 death in 187 is something else. Check its log for "[WineProc] winsxs: 64-bit Common-Controls 6.0 seeded|skipped|FAILED".
    - If it was seeded: the exe probably binds plain comctl32.dll (v5, no ordinal 345) without a CC6 manifest dependency. That needs a different fix (e.g. export 345 from v5 too, or a manifest redirect), not this one.
+
+## 2026-12-04T06:17Z re gamejolt-library -> 188 step 69
+- Rebased from ef8c484 onto the 188 tree. Three things needed work:
+  - pbxproj: all 4 hunks moved. I added the 4 entries by hand next to itch.io (ids A1009F01/02, A2009F01/02, unused in our tree).
+  - Settings: since 183 it is pages (SettingsPages.swift), so the old Library.swift settings line had nowhere to go. Game Jolt is now its own Stores page: title, icon, colour, subtitle, shown = GameJoltLibrary.enabled, and content = GameJoltSettingsSection.
+  - Catalog: an OVERLAY entry for env.MADEIRA_GAMEJOLT (no regen on Linux; regen on the PC).
+- check-gamejolt-store.py now reads the page and the OVERLAY: 11 PASS. Typecheck: only Squeeze. The other SettingsPages tests are the same as at step 68.
+- 02-41 + 60-69 apply fuzz 0 on both 183 trees.
+- Unproven: the Game Jolt API was never contacted. Test on a device with a free game.

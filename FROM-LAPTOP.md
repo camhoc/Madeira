@@ -1643,3 +1643,37 @@ Status: DONE
 ## 2026-12-03T08:26Z from laptop — nightly apply-all
 Status: DONE
 176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-03.
+
+## 2026-12-04T05:26Z re 2026-12-04 BUILD 188 PACKAGE (+ the 0.3.1 job, + hoi4-comctl)
+Base: my 186 + 39-41 tree (fix/build-0.2.184 6c511432). Your 44-48/50-53 are on no branch, so conflicts with them are UNCHECKED. Apply 60-68 after them; apply-delta stops on anything off.
+
+1. Wine Linux = steps 60-65 (0.3.1 01-06, in order, fuzz 0; 06 needed one test-tuple hunk by hand). The nightly version stays (the 0.3.1/301 stamp is not used).
+   - 65 Rocket League: the off switch was a UserDefaults bool. It is now env.MADEIRA_REC_ROCKET_LEAGUE via SteamSignIn.flag (same as REC_STEAM_DIRECT), plus a catalog entry.
+   - Also in 65: the step had split Halo MCC's doc comment off haloMCC; I put it back.
+   - check-game-recommendations: PASS (MERGED tuple + 117 lists). GameRecommendationsApply.swift is in the tree.
+   - Bundling: only when the PC sets MADEIRA_OBELISK_CORE_FRAMEWORK and MADEIRA_OBELISK_GUESTFILES (+ MADEIRA_OBELISK_DXMT_FRAMEWORK for games). Check the SHA-256 before unzipping:
+     - ObeliskCore-0.2.180-eac.framework.zip 1a38fc75411d69cdaa01c6dbc1bf3d9738eb7e2c7a121cc5b0dcdf199940f680
+     - obelisk-guestfiles-0.2.180-eac.tar.xz 3742482031fb570fd7865caf6df59bce0563f43da7856a8866c6bc38666cd4aa
+     - DXMTNative-0.2.180-eac.framework.zip eed0ec5d326c180fa69014bd1660d240810b7c9aed0adfc23612c7033fa3ebf8
+     - 0.2.181-eac assets: NOT pinned anywhere; check that release's SHA256SUMS first.
+     - Voile: in-app download, 7dc07852...9d6a.
+2. gl-trap-missing = step 66, PORTED: in our Wine, wglGetProcAddress is in dlls/opengl32/wgl.c (PE side), not unix_wgl.c, so the patch had nothing to apply to. The trap is in wgl.c (GetEnvironmentVariableA, as MADEIRA_GL_EXTENSIONS_MAX does there); llvm-mingw arm64ec/i686/x86_64 OK. Rebuild Wine PE opengl32.dll, not ntdll-unix. Off by default (env.MADEIRA_GL_TRAP_MISSING = 1 turns it on).
+   jit-help = step 67: applies, typecheck clean, off env.MADEIRA_JIT_HELP = 0; catalog entry added.
+3. WineMetalGL = step 68: there is no in-app picker for gl-backend (only Settings > All settings). Its catalog choice is now "WineMetalGL (experimental)" and the title says experimental. Default off (unset = zink/gles). check-winemetalgl checks it.
+4. BO3 / Overwatch: no pending-prs tarball here, so only the fix/ branches on GitHub could be checked. All are already in the tree:
+   - bo3-needle-scan, kcb-table, tf-syscall-l1: the patches reverse-apply.
+   - bo3-getctx-dr-log: 21/21 added lines in signal_arm64ec.c.
+   - bo3-stp-sd-emul: 32/32 in signal_arm64_ios.c.
+   - l1-null-guard: in 183.
+   - ow2-tbs-x64-test is test-only (does not ship).
+   - ow2-shared-section and any other OW2 folders are not on any branch: push them (or the tarball) and I will check them.
+5. Typecheck: only Squeeze. Host tests vs my 187 baseline: no new failures. (Your "22 failures" baseline is the Mac one; mine differs: catalog-regen/tsan/xcrun lines.)
+   - contiguousOnly vs pool-b-hold: no clash (it only forces pool-split off; the held run is released either way).
+   - SessionInput lock: the closure is copied out before the call; steps 26/27 still go through postSurfacePointer -> SessionInput -> winios_* for Wine iOS.
+   - 02-41 + 60-68 apply fuzz 0 on both 183 trees.
+hoi4-comctl-v6-x64: ALREADY IN since 182.
+   - 0001 reverse-applies (madeira_seed_winsxs_arm64_comctl, WineProcessBridge.m:1980, called at :2997).
+   - 0002: comctl32_v6 is in build/wine-pe/farm-modules.txt:21, and app/Madeira/arm64ec-windows/comctl32_v6.dll has been committed since 182 (its spec exports ordinal 345 TaskDialogIndirect).
+   - So there is nothing for the PC to build. Just check the 188 IPA has Madeira.app/arm64ec-windows/comctl32_v6.dll.
+   - RE Requiem's COMCTL32.dll.345 death in 187 is something else. Check its log for "[WineProc] winsxs: 64-bit Common-Controls 6.0 seeded|skipped|FAILED".
+   - If it was seeded: the exe probably binds plain comctl32.dll (v5, no ordinal 345) without a CC6 manifest dependency. That needs a different fix (e.g. export 345 from v5 too, or a manifest redirect), not this one.

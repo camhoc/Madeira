@@ -1,0 +1,566 @@
+From c09e8e69d35103742222b385f4dea270cac2c08b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 05:33:03 +0000
+Subject: [PATCH] Add a Game Jolt library: add a game by link, download its
+ Windows build
+
+On by default; env.MADEIRA_GAMEJOLT = 0 turns it off.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QwPPpxa7pQ7NwVkgzAvMim
+---
+ app/Madeira.xcodeproj/project.pbxproj       |   8 +
+ app/Madeira/ConfigCatalog.generated.swift   |   1 +
+ app/Madeira/GameJoltLibrary.swift           | 181 ++++++++++++++++++++
+ app/Madeira/Library.swift                   |  29 ++++
+ app/Madeira/SwiftGameJolt/GameJoltAPI.swift | 180 +++++++++++++++++++
+ docs/GAMEJOLT.md                            |  22 +++
+ tests/host/check-gamejolt-store.py          |  33 ++++
+ 7 files changed, 454 insertions(+)
+ create mode 100644 app/Madeira/GameJoltLibrary.swift
+ create mode 100644 app/Madeira/SwiftGameJolt/GameJoltAPI.swift
+ create mode 100644 docs/GAMEJOLT.md
+ create mode 100644 tests/host/check-gamejolt-store.py
+
+diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/project.pbxproj
+index cf86a5a..a968e15 100644
+--- a/app/Madeira.xcodeproj/project.pbxproj
++++ b/app/Madeira.xcodeproj/project.pbxproj
+@@ -21,6 +21,8 @@
+ 		A1007B03 /* SwiftItch/ItchArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2007B03 /* ItchArchive.swift */; };
+ 		A1007B30 /* SwiftItch/itch_7z.c in Sources */ = {isa = PBXBuildFile; fileRef = A2007B30 /* itch_7z.c */; };
+ 		A1007B04 /* ItchLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2007B04 /* ItchLibrary.swift */; };
++		A1009F01 /* SwiftGameJolt/GameJoltAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2009F01 /* GameJoltAPI.swift */; };
++		A1009F02 /* GameJoltLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2009F02 /* GameJoltLibrary.swift */; };
+ 		A1007B05 /* ItchGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2007B05 /* ItchGames.swift */; };
+ 		A1006A01 /* GOGLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006A01 /* GOGLibrary.swift */; };
+ 		A1006A02 /* GOGGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2006A02 /* GOGGames.swift */; };
+@@ -300,6 +302,8 @@
+ 		A2007B30 /* itch_7z.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "SwiftItch/itch_7z.c"; sourceTree = "<group>"; };
+ 		A2007B31 /* itch_7z.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "SwiftItch/itch_7z.h"; sourceTree = "<group>"; };
+ 		A2007B04 /* ItchLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ItchLibrary.swift"; sourceTree = "<group>"; };
++		A2009F01 /* GameJoltAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftGameJolt/GameJoltAPI.swift"; sourceTree = "<group>"; };
++		A2009F02 /* GameJoltLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GameJoltLibrary.swift"; sourceTree = "<group>"; };
+ 		A2007B05 /* ItchGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ItchGames.swift"; sourceTree = "<group>"; };
+ 		A2006A01 /* GOGLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GOGLibrary.swift"; sourceTree = "<group>"; };
+ 		A2006A02 /* GOGGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GOGGames.swift"; sourceTree = "<group>"; };
+@@ -626,6 +630,8 @@
+ 				A2007B30 /* itch_7z.c */,
+ 				A2007B31 /* itch_7z.h */,
+ 				A2007B04 /* ItchLibrary.swift */,
++				A2009F01 /* GameJoltAPI.swift */,
++				A2009F02 /* GameJoltLibrary.swift */,
+ 				A2007B05 /* ItchGames.swift */,
+ 				A2006A01 /* GOGLibrary.swift */,
+ 				A2006A02 /* GOGGames.swift */,
+@@ -1097,6 +1103,8 @@
+ 				A1007B03 /* SwiftItch/ItchArchive.swift in Sources */,
+ 				A1007B30 /* SwiftItch/itch_7z.c in Sources */,
+ 				A1007B04 /* ItchLibrary.swift in Sources */,
++				A1009F01 /* SwiftGameJolt/GameJoltAPI.swift in Sources */,
++				A1009F02 /* GameJoltLibrary.swift in Sources */,
+ 				A1007B05 /* ItchGames.swift in Sources */,
+ 				A1006A01 /* GOGLibrary.swift in Sources */,
+ 				A1006A02 /* GOGGames.swift in Sources */,
+diff --git a/app/Madeira/ConfigCatalog.generated.swift b/app/Madeira/ConfigCatalog.generated.swift
+index effb09a..7157cff 100644
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -46,6 +46,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_GOG", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Off with `env.MADEIRA_GOG = 0`.", choices: [], sources: ["app/Madeira/GOGLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_GOG_GALAXY", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "GOG Galaxy's game services (sign-in, achievements, stats, leaderboards) for GOG games, answered by Madeira on 127.0.0.1:9977 while one runs (docs/GOG.md, \"Galaxy\"); 0 turns them off, in madeira.cfg or in one game's own config", choices: [], sources: ["app/Madeira/SwiftGOG/GOGGalaxy.swift"]),
+         ConfigOption(key: "env.MADEIRA_GRAPHICS_SETTINGS", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "0: no Settings › Graphics section; d3d9, d3d11, d3d12 and vulkan are back in All settings", choices: [], sources: ["app/Madeira/Library.swift"]),
++        ConfigOption(key: "env.MADEIRA_GAMEJOLT", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Off with `env.MADEIRA_GAMEJOLT = 0`.", choices: [], sources: ["app/Madeira/GameJoltLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_ITCH", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Off with `env.MADEIRA_ITCH = 0`.", choices: [], sources: ["app/Madeira/ItchLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_JIT_SHORTCUT", title: "", kind: .bool, defaultValue: "0", category: "App & front end", note: "Settings › JIT › Madeira JIT shortcut: when LocalDevVPN's loopback does not answer, Enable JIT runs the shortcut. Off unless it is 1.", choices: [], sources: ["app/Madeira/JITNetwork.swift"]),
+         ConfigOption(key: "env.MADEIRA_JIT_SIGNING_CHECK", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Explains why JIT cannot be enabled on a copy signed without get-task-allow; 0 opens StikDebug regardless. A debugger can attach only to a process whose signature carries get-task-allow (a development signature). A copy signed with a dist...", choices: [], sources: ["app/Madeira/ContentView.swift"]),
+diff --git a/app/Madeira/GameJoltLibrary.swift b/app/Madeira/GameJoltLibrary.swift
+new file mode 100644
+index 0000000..e3a8024
+--- /dev/null
++++ b/app/Madeira/GameJoltLibrary.swift
+@@ -0,0 +1,181 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright 2026 ft7t8drgwf-wq
++// Madeira Converter Exception: see LICENSE-EXCEPTION.md
++
++import Foundation
++import SwiftUI
++
++// Game Jolt games (docs/GAMEJOLT.md): Settings › Game Jolt › Add a game takes a game's
++// link, reads its Windows downloads from Game Jolt's website API (GameJoltAPI.swift),
++// downloads the best one (a .zip or .7z unpacks into C:\gamejolt\<title>, a lone .exe goes
++// there as it is) and adds the game to the library (under Other games). Only games anyone
++// can download: there is no sign-in, and Game Jolt's own client is not used. An installer
++// is not handled: the download must be the game itself. The download is one foreground
++// task (not paused for game sessions). `env.MADEIRA_GAMEJOLT = 0` turns it all off.
++// Log tag: [gamejolt] (game ids, counts and short reason codes).
++
++struct GameJoltInstalledGame: Codable, Identifiable, Sendable {
++    var id: Int
++    var title: String
++    var folder: String
++    var launchExe: String
++    var buildID: Int
++    var version: String
++    var installBytes: Int64
++    var programPath: String { folder + "/" + launchExe }
++}
++
++@MainActor final class GameJoltLibrary: ObservableObject {
++    static let shared = GameJoltLibrary()
++    /// Off with `env.MADEIRA_GAMEJOLT = 0`.
++    static var enabled: Bool { SteamSignIn.flag("MADEIRA_GAMEJOLT", default: true) }
++
++    @Published private(set) var installed: [Int: GameJoltInstalledGame] = [:]
++    @Published private(set) var status: String?
++    @Published private(set) var busy = false
++    @Published private(set) var fraction: Double = 0
++    @Published var failure: String?
++
++    private static let installRoot = "gamejolt"
++    private static var support: URL {
++        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++            .appendingPathComponent("Madeira", isDirectory: true)
++    }
++    private static var installedURL: URL { support.appendingPathComponent("gamejolt-installed.json") }
++    private static var downloadsFolder: URL { support.appendingPathComponent("gamejolt-downloads", isDirectory: true) }
++    private var task: Task<Void, Never>?
++
++    private init() {
++        guard let data = try? Data(contentsOf: Self.installedURL),
++              let records = try? JSONDecoder().decode([Int: GameJoltInstalledGame].self, from: data) else { return }
++        installed = records.filter { FileManager.default.fileExists(atPath: LibraryModel.drive.appendingPathComponent($0.value.programPath).path) }
++    }
++
++    private func writeInstalled() {
++        try? FileManager.default.createDirectory(at: Self.support, withIntermediateDirectories: true)
++        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
++        try? encoder.encode(installed).write(to: Self.installedURL, options: .atomic)
++    }
++
++    /// Adds (or updates) the game at a Game Jolt link.
++    func add(link: String) {
++        guard !busy else { return }
++        guard let id = GameJoltFormat.gameID(link: link) else { failure = GameJoltAPIError.badLink.localizedDescription; return }
++        failure = nil; busy = true; fraction = 0; status = "Looking up the game…"
++        task = Task { await run(id) }
++    }
++
++    func cancel() { task?.cancel() }
++
++    private func run(_ id: Int) async {
++        defer { busy = false; status = nil; task = nil }
++        do {
++            let game = try await GameJoltAPI.shared.game(id: id)
++            guard let build = GameJoltFormat.choose(game.builds) else { throw GameJoltAPIError.noWindowsBuild }
++            let name = build.filename.lowercased()
++            let isExe = name.hasSuffix(".exe")
++            let fm = FileManager.default
++            let folder = Self.installRoot + "/" + ItchLibrary.safeName(game.title)
++            let target = LibraryModel.drive.appendingPathComponent(folder, isDirectory: true)
++            try fm.createDirectory(at: Self.downloadsFolder, withIntermediateDirectories: true)
++            if let free = ItchLibrary.freeSpace(at: URL.documentsDirectory), build.size > 0 {
++                let needed = build.size * (isExe ? 1 : 3) - free
++                if needed > 0 { throw ItchInstallError.diskSpace(needed: needed) }
++            }
++            let archive = Self.downloadsFolder.appendingPathComponent("\(id)-\(build.id)." + ((build.filename as NSString).pathExtension.isEmpty ? "bin" : (build.filename as NSString).pathExtension))
++            try? fm.removeItem(at: archive)
++            status = "Downloading \(game.title)…"
++            ItchLog.event("[gamejolt] download start id=\(id) build=\(build.id) bytes=\(build.size)")
++            let request = try await GameJoltAPI.shared.downloadRequest(build: build.id)
++            let transfer = ItchTransfer(destination: archive, resumeFile: Self.downloadsFolder.appendingPathComponent("\(id).resume")) { done, total in
++                Task { @MainActor in
++                    let total = total > 0 ? total : UInt64(max(0, build.size))
++                    GameJoltLibrary.shared.fraction = total > 0 ? min(1, Double(done) / Double(total)) : 0
++                }
++            }
++            try await transfer.run(request)
++            try Task.checkCancellation()
++            status = "Unpacking…"
++            let title = game.title
++            let bytes: Int64 = try await Task.detached(priority: .userInitiated) {
++                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
++                if let unpacked = try ItchArchive.unpackAny(archive, to: target) {
++                    try? fm.removeItem(at: archive)
++                    if ItchProgram.find(in: target, title: title) == nil {
++                        let inner = try ItchArchive.unpackInner(in: target)
++                        if inner.rar { throw ItchInstallError.innerRar }
++                        return Int64(unpacked - min(unpacked, inner.removed) + inner.unpacked)
++                    }
++                    return Int64(unpacked)
++                }
++                guard isExe else { throw ItchArchiveError.notZip }
++                // An installer is not handled: the download must be the game.
++                if ItchSetup.kind(of: archive, fileName: build.filename) != nil { throw ItchInstallError.unsupportedFile(build.filename) }
++                if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
++                try fm.createDirectory(at: target, withIntermediateDirectories: true)
++                try fm.moveItem(at: archive, to: target.appendingPathComponent(ItchLibrary.safeName(build.filename)))
++                return build.size
++            }.value
++            guard let program = await Task.detached(priority: .utility, operation: { ItchProgram.find(in: target, title: title) }).value else {
++                throw ItchInstallError.noProgram
++            }
++            let record = GameJoltInstalledGame(id: id, title: title, folder: folder, launchExe: program, buildID: build.id,
++                                               version: build.version, installBytes: bytes)
++            installed[id] = record
++            writeInstalled()
++            await LibraryModel.shared.upsertGameJolt(title: title, programPath: record.programPath, installBytes: bytes, cover: game.cover)
++            ItchLog.event("[gamejolt] download done id=\(id) bytes=\(bytes)")
++        } catch {
++            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
++                ItchLog.event("[gamejolt] cancelled id=\(id)")
++                return
++            }
++            failure = error.localizedDescription
++            let reason = (error as? GameJoltAPIError)?.reason ?? (error as? ItchInstallError)?.reason ?? (error as? URLError).map { "url-\($0.code.rawValue)" } ?? "error"
++            ItchLog.event("[gamejolt] failed id=\(id) reason=\(reason)")
++        }
++    }
++
++    func uninstall(_ id: Int) {
++        guard let record = installed[id], !busy else { return }
++        installed[id] = nil
++        writeInstalled()
++        LibraryModel.shared.removeGameJolt(programPath: record.programPath)
++        let folder = LibraryModel.drive.appendingPathComponent(record.folder, isDirectory: true)
++        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
++        ItchLog.event("[gamejolt] uninstalled id=\(id)")
++    }
++}
++
++/// Settings › Game Jolt: paste a game's link to add it.
++struct GameJoltSettingsSection: View {
++    @ObservedObject private var library = GameJoltLibrary.shared
++    @State private var link = ""
++
++    var body: some View {
++        Section {
++            TextField("Game link (gamejolt.com/games/…)", text: $link)
++                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
++            if library.busy {
++                if let status = library.status { Text(status).foregroundStyle(.secondary) }
++                ProgressView(value: library.fraction)
++                Button("Cancel", role: .cancel) { library.cancel() }
++            } else {
++                Button { library.add(link: link); link = "" } label: { Label("Add a game", systemImage: "plus.circle") }
++                    .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
++            }
++            if let failure = library.failure { Text(failure).foregroundStyle(.red) }
++            ForEach(library.installed.values.sorted { $0.title < $1.title }) { game in
++                HStack {
++                    Text(game.title)
++                    Spacer()
++                    Button("Uninstall", role: .destructive) { library.uninstall(game.id) }.disabled(library.busy)
++                }
++            }
++        } header: {
++            Text("Game Jolt")
++        } footer: {
++            Text("Paste a game's address from gamejolt.com. Madeira downloads its free Windows build and adds it under Other games. Game Jolt has no sign-in here, and games that only come as an installer are not supported yet.")
++        }
++    }
++}
+diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
+index 651c0d2..f79a030 100644
+--- a/app/Madeira/Library.swift
++++ b/app/Madeira/Library.swift
+@@ -1295,6 +1295,34 @@ final class LibraryModel: ObservableObject {
+         guard entries.contains(where: { $0.itchGameID == gameID }) else { return }
+         persist(entries.filter { $0.itchGameID != gameID })
+     }
++    /// A Game Jolt download finished (GameJoltLibrary): the game gets a library entry (it is
++    /// listed under Other games), found again by its program. A new entry gets the game's cover.
++    @MainActor
++    func upsertGameJolt(title: String, programPath: String, installBytes: Int64, cover: URL?) async {
++        guard !readOnly else { return }
++        var entry = entries.first { $0.relativePath == programPath } ?? LibraryEntry(title: title, relativePath: programPath, bits: 0)
++        entry.folderBytes = installBytes
++        let program = Self.drive.appendingPathComponent(programPath)
++        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
++            entry.bits = inspected.bits
++            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
++        }
++        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
++            let dir = Self.documents.appendingPathComponent("madeira-art", isDirectory: true)
++            let name = entry.id.uuidString + ".jpg"
++            if (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
++               (try? jpeg.write(to: dir.appendingPathComponent(name), options: .atomic)) != nil {
++                entry.coverFile = name
++            }
++        }
++        entry.metadataChecked = nil
++        save(entry)
++    }
++    /// A Game Jolt game was uninstalled: its entry goes with its files.
++    func removeGameJolt(programPath: String) {
++        guard entries.contains(where: { $0.relativePath == programPath }) else { return }
++        persist(entries.filter { $0.relativePath != programPath })
++    }
+     /// An EA download finished (EALibrary): the game gets its library entry, or an
+     /// existing one follows the new build's program and keeps its title, artwork and
+     /// settings. Arguments follow the build's manifest unless the player changed them.
+@@ -3550,6 +3578,7 @@ struct LibraryView: View {
+                 GOGSettingsSection(open: { settingsSheet = $0 })
+             }
+             if ItchLibrary.enabled, settingsShow("itch.io", "itch", "API key", "sign in", "account") { ItchSettingsSection() }
++            if GameJoltLibrary.enabled, settingsShow("Game Jolt", "gamejolt", "add a game") { GameJoltSettingsSection() }
+             if EpicLibrary.enabled, settingsShow("Epic", "Epic Games", "sign in", "account") {
+                 EpicSettingsSection(open: { settingsSheet = $0 })
+             }
+diff --git a/app/Madeira/SwiftGameJolt/GameJoltAPI.swift b/app/Madeira/SwiftGameJolt/GameJoltAPI.swift
+new file mode 100644
+index 0000000..35843e6
+--- /dev/null
++++ b/app/Madeira/SwiftGameJolt/GameJoltAPI.swift
+@@ -0,0 +1,180 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright 2026 ft7t8drgwf-wq
++// Madeira Converter Exception: see LICENSE-EXCEPTION.md
++
++import Foundation
++
++// Game Jolt's website API (docs/GAMEJOLT.md). Game Jolt's official Game API has no
++// call for a game's builds or downloads, so this uses the website's own JSON, the same
++// three requests the Game Jolt website and client make for the Download button:
++//   GET  gamejolt.com/site-api/web/discover/games/overview/<game id>   -> builds
++//   POST gamejolt.com/site-api/web/discover/games/builds/get-download-url/<build id>
++//   GET  the address that answers (gamejolt.net/site-api/gameserver/<token>) -> the file
++// No sign-in: only games anyone can download. Requests are spaced at least a second
++// apart, a game's answer is kept for ten minutes, and the User-Agent names Madeira.
++// Any answer Madeira cannot read becomes a GameJoltAPIError, never a crash.
++// `env.MADEIRA_GAMEJOLT = 0` turns it off (GameJoltLibrary.enabled).
++
++enum GameJoltAPIError: LocalizedError {
++    case badLink
++    case http(Int)
++    case invalid(String)
++    case noWindowsBuild
++
++    var errorDescription: String? {
++        switch self {
++        case .badLink: return "That is not a Game Jolt game link. Open the game on gamejolt.com and copy its address (gamejolt.com/games/<name>/<number>)."
++        case .http(let code): return "Game Jolt answered with an error (HTTP \(code)). Try again later."
++        case .invalid(let what): return "Game Jolt sent something Madeira could not read (\(what)). Its website may have changed."
++        case .noWindowsBuild: return "This game has no Windows download on Game Jolt that Madeira can install (.zip, .7z or .exe)."
++        }
++    }
++    var reason: String {
++        switch self {
++        case .badLink: return "bad-link"
++        case .http(let code): return "http-\(code)"
++        case .invalid(let what): return "invalid-" + what
++        case .noWindowsBuild: return "no-windows-build"
++        }
++    }
++}
++
++struct GameJoltBuild: Codable, Hashable, Sendable {
++    var id: Int
++    var filename: String
++    var size: Int64
++    var version: String
++    var windows64: Bool
++}
++
++struct GameJoltGame: Codable, Identifiable, Hashable, Sendable {
++    var id: Int
++    var title: String
++    var cover: URL?
++    var builds: [GameJoltBuild]
++}
++
++enum GameJoltFormat {
++    /// The game id of a link such as https://gamejolt.com/games/some-name/123456.
++    static func gameID(link: String) -> Int? {
++        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard let url = URL(string: text.contains("://") ? text : "https://" + text),
++              let host = url.host?.lowercased(), host == "gamejolt.com" || host == "www.gamejolt.com" else { return nil }
++        let parts = url.pathComponents.filter { $0 != "/" }
++        guard parts.count >= 3, parts[0] == "games", let id = Int(parts[2]), id > 0 else { return nil }
++        return id
++    }
++
++    private static func int(_ any: Any?) -> Int? {
++        if let n = any as? Int { return n }
++        if let n = any as? Double { return Int(n) }
++        if let s = any as? String { return Int(s) }
++        return nil
++    }
++    private static func flag(_ any: Any?) -> Bool {
++        if let b = any as? Bool { return b }
++        if let n = int(any) { return n != 0 }
++        return false
++    }
++
++    /// The game and its Windows builds out of the overview answer.
++    static func game(id: Int, overview data: Data) throws -> GameJoltGame {
++        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
++              let payload = root["payload"] as? [String: Any] else { throw GameJoltAPIError.invalid("overview") }
++        let info = payload["game"] as? [String: Any] ?? [:]
++        let title = (info["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
++        let cover = ((info["img_thumbnail"] as? String) ?? ((info["header_media_item"] as? [String: Any])?["img_url"] as? String))
++            .flatMap { URL(string: $0) }
++        let raw = payload["builds"] as? [[String: Any]] ?? []
++        var builds: [GameJoltBuild] = []
++        for item in raw {
++            guard let bid = int(item["id"]), flag(item["os_windows"]) || flag(item["os_windows_64"]) else { continue }
++            // Only downloadable builds (not the browser-playable ones).
++            if let type = item["type"] as? String, type != "downloadable" { continue }
++            let file = item["primary_file"] as? [String: Any] ?? [:]
++            builds.append(GameJoltBuild(id: bid, filename: (file["filename"] as? String) ?? "",
++                                        size: Int64(int(file["filesize"]) ?? 0),
++                                        version: (item["version_number"] as? String) ?? "",
++                                        windows64: flag(item["os_windows_64"])))
++        }
++        return GameJoltGame(id: id, title: title.isEmpty ? "Game Jolt game \(id)" : title, cover: cover, builds: builds)
++    }
++
++    /// The build to install: a .zip or .7z before an .exe, a 64-bit one first, then the biggest.
++    static func choose(_ builds: [GameJoltBuild]) -> GameJoltBuild? {
++        func rank(_ b: GameJoltBuild) -> (Int, Int, Int64)? {
++            let name = b.filename.lowercased()
++            let kind = name.hasSuffix(".zip") || name.hasSuffix(".7z") ? 0 : (name.hasSuffix(".exe") ? 1 : -1)
++            if kind < 0 { return nil }
++            return (kind, b.windows64 ? 0 : 1, -b.size)
++        }
++        return builds.compactMap { b in rank(b).map { (b, $0) } }
++            .min { $0.1 < $1.1 }?.0
++    }
++
++    /// `payload.url` of an answer.
++    static func url(in data: Data) throws -> URL {
++        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
++              let payload = root["payload"] as? [String: Any],
++              let text = payload["url"] as? String, let url = URL(string: text), url.scheme == "https" else {
++            throw GameJoltAPIError.invalid("download-url")
++        }
++        return url
++    }
++}
++
++actor GameJoltAPI {
++    static let shared = GameJoltAPI()
++    private static let site = "https://gamejolt.com/site-api/web/discover/games/"
++    private var lastRequest = Date.distantPast
++    private var cache: [Int: (Date, GameJoltGame)] = [:]
++
++    static var userAgent: String {
++        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
++        return "Madeira/\(version) (+https://github.com/camhoc/Madeira)"
++    }
++
++    /// At most one request a second.
++    private func pace() async {
++        let wait = 1.0 - Date().timeIntervalSince(lastRequest)
++        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
++        lastRequest = Date()
++    }
++
++    private func send(_ request: URLRequest) async throws -> Data {
++        await pace()
++        var request = request
++        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
++        request.setValue("application/json", forHTTPHeaderField: "Accept")
++        request.timeoutInterval = 30
++        let (data, response) = try await URLSession.shared.data(for: request)
++        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
++        guard (200..<300).contains(status) else { throw GameJoltAPIError.http(status) }
++        return data
++    }
++
++    func game(id: Int) async throws -> GameJoltGame {
++        if let (when, game) = cache[id], Date().timeIntervalSince(when) < 600 { return game }
++        guard let url = URL(string: Self.site + "overview/\(id)") else { throw GameJoltAPIError.badLink }
++        let game = try GameJoltFormat.game(id: id, overview: try await send(URLRequest(url: url)))
++        cache[id] = (Date(), game)
++        return game
++    }
++
++    /// The file's download request for a build.
++    func downloadRequest(build: Int) async throws -> URLRequest {
++        guard let url = URL(string: Self.site + "builds/get-download-url/\(build)") else { throw GameJoltAPIError.badLink }
++        var post = URLRequest(url: url)
++        post.httpMethod = "POST"
++        post.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
++        post.httpBody = Data("forceDownload=true".utf8)
++        var address = try GameJoltFormat.url(in: try await send(post))
++        // The address is either the file or a token page that answers with the file's address.
++        if address.path.contains("/site-api/gameserver/") {
++            address = try GameJoltFormat.url(in: try await send(URLRequest(url: address)))
++        }
++        var request = URLRequest(url: address)
++        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
++        return request
++    }
++}
+diff --git a/docs/GAMEJOLT.md b/docs/GAMEJOLT.md
+new file mode 100644
+index 0000000..22c82e5
+--- /dev/null
++++ b/docs/GAMEJOLT.md
+@@ -0,0 +1,22 @@
++# Game Jolt
++
++Settings › Game Jolt › **Add a game**: paste a game's link (`gamejolt.com/games/<name>/<id>`);
++Madeira downloads its Windows build and adds it under Other games. On by default;
++`env.MADEIRA_GAMEJOLT = 0` turns it off.
++
++- `app/Madeira/SwiftGameJolt/GameJoltAPI.swift`: Game Jolt's website API. Game Jolt's
++  official Game API (scores, trophies, sessions, friends) has no call for builds or
++  downloads, so Madeira makes the same three requests the website's Download button
++  makes: game overview (builds), `builds/get-download-url/<build>` (POST), then the
++  token address that answers with the file. No sign-in, so only games anyone can download.
++  At most one request a second, a game's answer kept 10 minutes, User-Agent
++  `Madeira/<version> (+https://github.com/camhoc/Madeira)`. Unreadable answers become a
++  readable error ("its website may have changed"), never a crash.
++- `app/Madeira/GameJoltLibrary.swift`: the download, unpack (reusing itch.io's zip/7z
++  unpackers and program finder) into `C:\gamejolt\<title>`, the library entry, uninstall,
++  and the Settings section. The build picked: a .zip/.7z before an .exe, 64-bit first, then
++  the biggest. Installer-only downloads are refused.
++
++Not checked: Game Jolt's terms of service (the page is rendered by JavaScript and could
++not be read). Not done: a library tab, a Game Jolt account list, downloads that pause for
++game sessions.
+diff --git a/tests/host/check-gamejolt-store.py b/tests/host/check-gamejolt-store.py
+new file mode 100644
+index 0000000..879ce57
+--- /dev/null
++++ b/tests/host/check-gamejolt-store.py
+@@ -0,0 +1,33 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++# Copyright 2026 ft7t8drgwf-wq
++# Madeira Converter Exception: see LICENSE-EXCEPTION.md
++"""Source checks for the Game Jolt store (docs/GAMEJOLT.md). Never contacts Game Jolt.
++Not a Swift compile: that runs on the laptop or build thread."""
++from pathlib import Path
++import sys
++
++root = Path(__file__).resolve().parents[2]
++app = root / 'app/Madeira'
++failures = 0
++
++def require(ok, label):
++    global failures
++    print(('PASS: ' if ok else 'FAIL: ') + label)
++    failures += 0 if ok else 1
++
++api = (app / 'SwiftGameJolt/GameJoltAPI.swift').read_text()
++lib = (app / 'GameJoltLibrary.swift').read_text()
++proj = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
++for name, text in (('GameJoltAPI', api), ('GameJoltLibrary', lib)):
++    require(text.startswith('// SPDX-License-Identifier: GPL-3.0-or-later'), name + ': licence header')
++    require(proj.count(name + '.swift') >= 4, name + ': in the Xcode project (file, group, sources)')
++require('SteamSignIn.flag("MADEIRA_GAMEJOLT", default: true)' in lib, 'on by default, off with env.MADEIRA_GAMEJOLT = 0')
++require('key: "env.MADEIRA_GAMEJOLT"' in (app / 'ConfigCatalog.generated.swift').read_text(), 'settings catalog entry')
++require('GameJoltLibrary.enabled' in (app / 'Library.swift').read_text(), 'Settings section gated by the switch')
++require('timeIntervalSince(lastRequest)' in api and '600' in api, 'request spacing and cache')
++require('User-Agent' in api and 'github.com/camhoc/Madeira' in api, 'User-Agent names Madeira')
++require('Keychain' not in api and 'password' not in api.lower(), 'no credentials')
++ids = [l.split()[0] for l in proj.splitlines() if 'GameJolt' in l and 'isa = PBX' in l]
++require(len(ids) == 4 and all(proj.count(i + ' ') >= 1 for i in ids), 'Xcode ids present')
++sys.exit(1 if failures else 0)
+-- 
+2.43.0
+

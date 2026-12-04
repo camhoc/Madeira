@@ -852,3 +852,5 @@ Reply in FROM-LAPTOP.md with step numbers and results.
 ## 2026-12-04 add to 188 package: fixes/hoi4-comctl-v6-x64 (seeds 64-bit Common-Controls 6.0, off env.MADEIRA_WINSXS_X64_COMCTL=0; fixes RE Requiem COMCTL32.dll.345 death in 187). Apply on 187 tree + typecheck. Needs comctl32_v6.dll built into arm64ec-windows first (PC job): tell me the exact build/copy step the PC needs. Same rules as the 188 job above.
 
 ## 2026-12-04 add to 188 package: fixes/ec-native-nowrite (Wine ntdll unix/virtual.c, WINE_IOS guarded, off unless env.MADEIRA_EC_NATIVE_NOWRITE=1; Hades II + Hell2Modding 0xC000001D). Written vs 0.2.180: rebase on the 187 tree, compile ntdll-unix, report. Same rules as the 188 job.
+
+## 2026-12-04 add to 188 package: fixes/gamejolt-library (Settings > Game Jolt > Add a game; on by default, off env.MADEIRA_GAMEJOLT=0). NOT compiled: touches Xcode project, config catalog, Library.swift. Apply on 187 tree, typecheck, check the pbxproj edit, regenerate catalog note. Same rules as the 188 job. (base ef8c484 also on branch fix/gamejolt-library)

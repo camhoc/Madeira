@@ -1,0 +1,71 @@
+--- a/app/Madeira/GameRecommendations.swift
++++ b/app/Madeira/GameRecommendations.swift
+@@ -1152,6 +1152,23 @@
+     /// STEAM_COMPAT_APP_ID, the variable Proton sets and Wine's Valve picks read: with it, msi's Halo HACK (pp-valve-wine-picks
+     /// 0001) reports an older Windows version to MCC's redistributable installers. Nothing else in our Wine reads it. Only
+     /// does anything with that msi patch in the build. NOT device-tested. Off: delete the line.
++    /// Rocket League (Epic "Sugar"): what players reported working on the Wine Linux engine and
++    /// Wine (sen and MrBouza, Discord #general, 2026-12-02..04): start in the Wine desktop with
++    /// Windows services first. Wine's C++ runtime is not forced: sen turned it on only after a
++    /// JIT error. Off: UserDefaults bool MADEIRA_REC_ROCKET_LEAGUE = false (or Start: Normal in the game's settings).
++    static let rocketLeague = GameRecommendation(
++        id: "rocket-league", title: "Rocket League", version: 1,
++        config: """
++        # Madeira's recommended settings for Rocket League (player-reported, unproven by us).
++        # Reset to Recommended, at the bottom of the game's settings, brings them back.
++        env.MADEIRA_EC_HOOK_TRACE = 0
++        """,
++        launchMode: "desktop", startServices: true)
++
++    static var rocketLeagueEnabled: Bool {
++        (UserDefaults.standard.object(forKey: "MADEIRA_REC_ROCKET_LEAGUE") as? Bool) ?? true
++    }
++
+     static let haloMCC = GameRecommendation(
+         id: "halo-mcc", title: "Halo: The Master Chief Collection", version: 1,
+         config: """
+@@ -1477,7 +1494,7 @@
+     static let all = [rdr2Steam, rdr2Other, gta5EnhancedSteam, gta5EnhancedOther, gta5LegacySteam, gta5LegacyOther, gta4Steam,
+                       ghostOfTsushima, godOfWar, horizonZeroDawn, horizonForbiddenWest, ratchetClankRiftApart, crysisRemastered,
+                       crysis2Remastered, crysis3Remastered, rockstarLauncher, rockstarLauncherSetup, battleNet, battleNetSetup,
+-                      steamBigPicture,
++                      steamBigPicture, rocketLeague,
+                       darkSoulsRemastered, darkSoulsIII, falloutNewVegas, fallout3, blackOps1, blackOps2, borderlands2, standard, melonLoader]
+         + steamTitles.map(\.list)
+ 
+@@ -1570,6 +1587,8 @@
+             return inSteam ? gta4Steam : nil
+         case "rdr2.exe", "playrdr2.exe":
+             return inSteam ? rdr2Steam : rdr2Other
++        case "rocketleague.exe", "rocketleague_eac.exe":
++            return rocketLeagueEnabled ? rocketLeague : nil
+         case "ghostoftsushima.exe":
+             return ghostOfTsushima
+         case "gow.exe":
+--- a/tests/host/check-game-recommendations.py
++++ b/tests/host/check-game-recommendations.py
+@@ -78,13 +78,13 @@
+ assert set(presets) == {'rdr2-steam', 'rdr2-other', 'gta5e-steam', 'gta5e-other', 'gta5l-steam', 'gta5l-other', 'gta4-steam',
+                         'ghost-of-tsushima', 'god-of-war', 'horizon-zero-dawn', 'horizon-forbidden-west', 'ratchet-clank-rift-apart',
+                         'crysis-remastered', 'crysis-2-remastered', 'crysis-3-remastered', 'rockstar-launcher', 'rockstar-launcher-setup',
+-                        'battle-net', 'battle-net-setup', 'steam-big-picture', 'dark-souls-remastered', 'dark-souls-iii', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2',
++                        'battle-net', 'battle-net-setup', 'steam-big-picture', 'rocket-league', 'dark-souls-remastered', 'dark-souls-iii', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2',
+                         'standard', 'melonloader', 'avicii-invector', 'planet-crafter', 'final-fantasy-resonance', 'sonic-generations', 'detroit-become-human', 'halo-mcc', 'deep-rock-galactic'} | MERGED, \
+     sorted(presets)
+ assert ('static let all = [rdr2Steam, rdr2Other, gta5EnhancedSteam, gta5EnhancedOther, gta5LegacySteam, gta5LegacyOther, gta4Steam,\n'
+         '                      ghostOfTsushima, godOfWar, horizonZeroDawn, horizonForbiddenWest, ratchetClankRiftApart, crysisRemastered,\n'
+         '                      crysis2Remastered, crysis3Remastered, rockstarLauncher, rockstarLauncherSetup, battleNet, battleNetSetup,\n'
+-        '                      steamBigPicture,\n'
++        '                      steamBigPicture, rocketLeague,\n'
+         '                      darkSoulsRemastered, darkSoulsIII, falloutNewVegas, fallout3, blackOps1, blackOps2, borderlands2, standard, melonLoader]\n'
+         '        + steamTitles.map(\\.list)') in lists_src
+ # The Rockstar Games Launcher outside Steam (logs 91-93, 2026-10-28): Launcher.exe in its own folder gets the
+@@ -196,7 +196,7 @@
+         p['tested'], p['fork'] = [line for line in p['lines'][2:] if not line.startswith('#')], []
+         continue
+     # These lists were tested without madeira-bcd's defaults.
+-    if ident in ('standard', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2', 'persona-3-reload', 'avicii-invector', 'planet-crafter', 'halo-mcc',
++    if ident in ('standard', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2', 'persona-3-reload', 'avicii-invector', 'planet-crafter', 'halo-mcc', 'rocket-league',
+                   'satisfactory-steam', 'melonloader', 'final-fantasy-resonance', 'metaphor-refantazio', 'dying-light-2', 'baldurs-gate-3', 'blue-prince', 'the-forest', 'steep', 'resident-evil-5', 'euro-truck-simulator-2', 'welcome-to-elderfield', 'just-cause-2', 'sonic-generations', 'detroit-become-human', 'cyberpunk-2077', 'football-manager-27', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld'):
+         # steep-epic-launcher-wait: Steep's own fix IS the wait-for-children rule, not the community defaults
+         own_fix = {'env.MADEIRA_WAIT_CHILDREN = 1'} if ident == 'steep' else set()

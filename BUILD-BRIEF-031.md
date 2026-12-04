@@ -16,6 +16,8 @@ Apply on a copy of the **0.2.186 source**: 0.2.185 source + `apply-delta-0.2.184
 | 02 | Their 0.2.181-eac delta (app only) | same switch; env.MADEIRA_EA_STEAM_LINKED = 0, env.MADEIRA_EA_VERIFY_EXISTING = 0 |
 | 03 | Their licence copied + credits (docs only) | - |
 | 04 | eac-linux-toggle: Engine choice only for games with EAC files, off by default | env.MADEIRA_EAC_LINUX_SUGGEST = 0 |
+| 05 | flatten-symlinks: Wine Linux guest files built without symlinks (re-signers broke them); credit MrBouza | MADEIRA_OBELISK_KEEP_SYMLINKS=1 |
+| 06 | rocket-league-recommended: Start in Wine desktop + Windows services first (player recipe, sen/MrBouza) | MADEIRA_REC_ROCKET_LEAGUE=false |
 
 ### What 02 takes (from tag 0.2.181-eac vs 0.2.180-eac)
 - Get Game Parts offers the Wine Linux runtime (only where the engine is bundled).

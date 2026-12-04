@@ -1,0 +1,84 @@
+diff --git a/tools/obelisk/bundle-core.sh b/tools/obelisk/bundle-core.sh
+index 82a438f..6fea74a 100644
+--- a/tools/obelisk/bundle-core.sh
++++ b/tools/obelisk/bundle-core.sh
+@@ -21,6 +21,8 @@ mkdir -p "$app/Frameworks"
+ rm -rf "$app/Frameworks/ObeliskCore.framework" "$app/Frameworks/DXMTNative.framework" "$app/obelisk-guestfiles"
+ ditto "$framework" "$app/Frameworks/ObeliskCore.framework"
+ ditto "$guest" "$app/obelisk-guestfiles"
++# An IPA re-signed on a device (SideStore, KravaSigner) loses symlinks; Wine never starts (bouza, PR #1 on madeira-linux).
++[[ "${MADEIRA_OBELISK_KEEP_SYMLINKS:-0}" == 1 ]] || python3 "$(dirname "$0")/flatten-symlinks.py" "$app/obelisk-guestfiles"
+ # Optional: the game route's renderer (Neptune -> DXMT native, ADR-0036). Without it, only the probes run.
+ if [[ -n "$dxmt" ]]; then
+     [[ -s "$dxmt/DXMTNative" ]] || { echo "error: MADEIRA_OBELISK_DXMT_FRAMEWORK must name DXMTNative.framework"; exit 1; }
+diff --git a/tools/obelisk/flatten-symlinks.py b/tools/obelisk/flatten-symlinks.py
+new file mode 100755
+index 0000000..17e31a9
+--- /dev/null
++++ b/tools/obelisk/flatten-symlinks.py
+@@ -0,0 +1,35 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++# Idea and logic: MrBouza (bouza), PR #1 on github.com/User-8753102/madeira-linux ("stage-guest: replace Wine symlinks
++# with real files"), GPL-3.0-or-later. Wine Linux engine by @twentyrru. See THIRD-PARTY-NOTICES.md.
++"""Replace every symlink under the staged guest folder with a real file or folder.
++
++Re-signers (SideStore, KravaSigner) that unzip an IPA without link support write each symlink as a text file
++holding its target, so the guest shell ran wine/bin/wine as a script and stopped with
++"../lib/wine/x86_64-unix/wine: not found" (127): Wine never started. Called by bundle-core.sh after the guest
++files are copied into the app. env.MADEIRA_OBELISK_KEEP_SYMLINKS = 1 skips it (build-time switch).
++"""
++import shutil
++import sys
++from pathlib import Path
++
++WINE_LAUNCHER = '#!/bin/sh\nexec "${0%/*}/../lib/wine/x86_64-unix/wine" "$@"\n'
++root = Path(sys.argv[1]).resolve()
++count = 0
++for path in sorted(root.rglob("*"), key=lambda p: len(p.parts), reverse=True):
++    if not path.is_symlink():
++        continue
++    target = path.resolve()
++    if not target.is_relative_to(root) or not target.exists():
++        raise SystemExit(f"Guest symlink leaves the runtime or is broken: {path.relative_to(root)}")
++    path.unlink()
++    if path.relative_to(root) == Path("wine/bin/wine"):
++        # Run the loader from its own folder, as the link did, so Wine finds its libraries.
++        path.write_text(WINE_LAUNCHER)
++        path.chmod(0o755)
++    elif target.is_dir():
++        shutil.copytree(target, path, symlinks=False)
++    else:
++        shutil.copy2(target, path)
++    count += 1
++print(f"flatten-symlinks: {count} link(s) replaced under {root}")
+diff --git a/tools/obelisk/stage-guest.py b/tools/obelisk/stage-guest.py
+index db5588c..7f9a65b 100644
+--- a/tools/obelisk/stage-guest.py
++++ b/tools/obelisk/stage-guest.py
+@@ -33,6 +33,25 @@ for name in names:
+         shutil.copytree(path, stage / name, symlinks=True)
+     else:
+         shutil.copy2(path, stage / name, follow_symlinks=True)
++# An IPA must hold no symlinks (runtime-components.py refuses them): re-signers that unzip without
++# link support write each one as a text file holding its target, so the guest shell ran
++# wine/bin/wine as a script and stopped with "../lib/wine/x86_64-unix/wine: not found" (127).
++WINE_LAUNCHER = '#!/bin/sh\nexec "${0%/*}/../lib/wine/x86_64-unix/wine" "$@"\n'
++for path in sorted(stage.rglob("*"), key=lambda p: len(p.parts), reverse=True):
++    if not path.is_symlink():
++        continue
++    target = path.resolve()
++    if not target.is_relative_to(stage.resolve()) or not target.exists():
++        raise SystemExit(f"Guest symlink leaves the runtime or is broken: {path.relative_to(stage)}")
++    path.unlink()
++    if path.relative_to(stage) == Path("wine/bin/wine"):
++        # Run the loader from its own folder, as the link did, so Wine finds its libraries.
++        path.write_text(WINE_LAUNCHER)
++        path.chmod(0o755)
++    elif target.is_dir():
++        shutil.copytree(target, path, symlinks=False)
++    else:
++        shutil.copy2(target, path)
+ digest = hashlib.sha256()
+ for path in sorted(stage.rglob("*")):
+     digest.update(str(path.relative_to(stage)).encode() + b"\0")

@@ -1,0 +1,8 @@
+--- a/build/wine-pe/farm-modules.txt	2026-11-22 05:10:30.160699268 +0000
++++ b/build/wine-pe/farm-modules.txt	2026-11-22 05:10:30.163265862 +0000
+@@ -9,3 +9,5 @@
+ windows.applicationmodel windows.devices.enumeration windows.gaming.ui.gamebar windows.globalization windows.media windows.media.devices windows.media.mediacontrol windows.networking windows.networking.connectivity windows.networking.hostname windows.security.credentials.ui.userconsentverifier windows.storage windows.storage.applicationdata windows.system.profile.systemid windows.system.profile.systemmanufacturers windows.ui.core.textinput windows.perception.stub windows.graphics windows.web geolocation
+ mspatcha odbccp32
+ sapi msttsengine
++# hoi4-comctl-v6-x64: Common-Controls 6.0 for 64-bit processes (WineProcessBridge.m seeds winsxs\arm64_... from it)
++comctl32_v6

@@ -848,3 +848,5 @@ Base: 187 tree (fix/build-0.2.184 6c511432 steps 39-41 on 186 + PC 44-48/50-53).
 4. "Latest BO3 and Overwatch work": list pending-prs folders for BO3 (bo3-*) and OW2 (ow2-shared-section, kcb-table, tf-syscall-l1-1, l1-null-guard-3...) and which are NOT in 187 yet (use check-pending-prs-in-steps.py + ledger). Tell me which are ready/compile and which are unreviewed; apply the ones that are marked OK TO BUILD with off switches.
 5. Typecheck, host tests vs 187 baseline (22 failures), conflicts to watch: pool-b-hold rev3 vs StikJITHelper contiguousOnly; input steps 12/26/27 vs SessionInput lock; BO3 and Overwatch lines.
 Reply in FROM-LAPTOP.md with step numbers and results.
+
+## 2026-12-04 add to 188 package: fixes/hoi4-comctl-v6-x64 (seeds 64-bit Common-Controls 6.0, off env.MADEIRA_WINSXS_X64_COMCTL=0; fixes RE Requiem COMCTL32.dll.345 death in 187). Apply on 187 tree + typecheck. Needs comctl32_v6.dll built into arm64ec-windows first (PC job): tell me the exact build/copy step the PC needs. Same rules as the 188 job above.

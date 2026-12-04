@@ -1,0 +1,2 @@
+Base: Madeira Nightly 0.2.82 source (patch -p1 from the Madeira root; dry-run clean Nov 22 05:10Z).
+Written on 0.2.81. Not compiled. Thread: Fix other crashing games from Sentry (cmsg_01RYsSHVyBApabNeqTgzQudYHJudRj8ZDHDckbG3kUKwiH).

@@ -1,0 +1,160 @@
+--- a/app/Madeira/WineProcessBridge.m
++++ b/app/Madeira/WineProcessBridge.m
+@@ -1637,6 +1637,37 @@
+     }
+ }
+ 
++/* The window classes comctl32 v6 registers (dlls/comctl32_v6/comctl32.manifest). */
++static const char *madeira_comctl32_v6_body =
++        "    <windowClass>Button</windowClass>\n"
++        "    <windowClass>ButtonListBox</windowClass>\n"
++        "    <windowClass>ComboBoxEx32</windowClass>\n"
++        "    <windowClass>ComboLBox</windowClass>\n"
++        "    <windowClass>ComboBox</windowClass>\n"
++        "    <windowClass>Edit</windowClass>\n"
++        "    <windowClass>ListBox</windowClass>\n"
++        "    <windowClass>NativeFontCtl</windowClass>\n"
++        "    <windowClass>ReBarWindow32</windowClass>\n"
++        "    <windowClass>ScrollBar</windowClass>\n"
++        "    <windowClass>Static</windowClass>\n"
++        "    <windowClass>SysAnimate32</windowClass>\n"
++        "    <windowClass>SysDateTimePick32</windowClass>\n"
++        "    <windowClass>SysHeader32</windowClass>\n"
++        "    <windowClass>SysIPAddress32</windowClass>\n"
++        "    <windowClass>SysLink</windowClass>\n"
++        "    <windowClass>SysListView32</windowClass>\n"
++        "    <windowClass>SysMonthCal32</windowClass>\n"
++        "    <windowClass>SysPager</windowClass>\n"
++        "    <windowClass>SysTabControl32</windowClass>\n"
++        "    <windowClass>SysTreeView32</windowClass>\n"
++        "    <windowClass>ToolbarWindow32</windowClass>\n"
++        "    <windowClass>msctls_hotkey32</windowClass>\n"
++        "    <windowClass>msctls_progress32</windowClass>\n"
++        "    <windowClass>msctls_statusbar32</windowClass>\n"
++        "    <windowClass>msctls_trackbar32</windowClass>\n"
++        "    <windowClass>msctls_updown32</windowClass>\n"
++        "    <windowClass>tooltips_class32</windowClass>\n";
++
+ /* C:\windows\winsxs for 32-bit processes: the x86 side-by-side assemblies Wine
+  * ships. Re-seeded every session, because the links name the bundle path.
+  *
+@@ -1667,35 +1698,6 @@
+ {
+     struct sxs_file { const char *in_assembly; const char *in_farm; };
+     struct sxs_assembly { const char *name, *lname, *key, *version; struct sxs_file files[4]; };
+-    static const char *comctl32_body =
+-        "    <windowClass>Button</windowClass>\n"
+-        "    <windowClass>ButtonListBox</windowClass>\n"
+-        "    <windowClass>ComboBoxEx32</windowClass>\n"
+-        "    <windowClass>ComboLBox</windowClass>\n"
+-        "    <windowClass>ComboBox</windowClass>\n"
+-        "    <windowClass>Edit</windowClass>\n"
+-        "    <windowClass>ListBox</windowClass>\n"
+-        "    <windowClass>NativeFontCtl</windowClass>\n"
+-        "    <windowClass>ReBarWindow32</windowClass>\n"
+-        "    <windowClass>ScrollBar</windowClass>\n"
+-        "    <windowClass>Static</windowClass>\n"
+-        "    <windowClass>SysAnimate32</windowClass>\n"
+-        "    <windowClass>SysDateTimePick32</windowClass>\n"
+-        "    <windowClass>SysHeader32</windowClass>\n"
+-        "    <windowClass>SysIPAddress32</windowClass>\n"
+-        "    <windowClass>SysLink</windowClass>\n"
+-        "    <windowClass>SysListView32</windowClass>\n"
+-        "    <windowClass>SysMonthCal32</windowClass>\n"
+-        "    <windowClass>SysPager</windowClass>\n"
+-        "    <windowClass>SysTabControl32</windowClass>\n"
+-        "    <windowClass>SysTreeView32</windowClass>\n"
+-        "    <windowClass>ToolbarWindow32</windowClass>\n"
+-        "    <windowClass>msctls_hotkey32</windowClass>\n"
+-        "    <windowClass>msctls_progress32</windowClass>\n"
+-        "    <windowClass>msctls_statusbar32</windowClass>\n"
+-        "    <windowClass>msctls_trackbar32</windowClass>\n"
+-        "    <windowClass>msctls_updown32</windowClass>\n"
+-        "    <windowClass>tooltips_class32</windowClass>\n";
+     /* One entry per WINE_MANIFEST resource in the Wine tree (the file the
+      * values come from is named on each entry). */
+     static const struct sxs_assembly asms[] = {
+@@ -1739,7 +1741,7 @@
+     for (size_t a = 0; a < count; a++)
+     {
+         const struct sxs_assembly *def = &asms[a];
+-        const char *body = a == 0 ? comctl32_body : NULL;
++        const char *body = a == 0 ? madeira_comctl32_v6_body : NULL;
+         NSString *first = [source stringByAppendingPathComponent:
+                            [NSString stringWithUTF8String:def->files[0].in_farm]];
+         if (![fm fileExistsAtPath:first])
+@@ -1793,6 +1795,66 @@
+             seeded, count, skipped);
+ }
+ 
++/* hoi4-comctl-v6-x64: Common-Controls 6.0 for 64-bit (x64) processes.
++ *
++ * Hearts of Iron IV, 0.2.72 (Sentry GET-HELP-LOGS-1QD): the 64-bit Paradox
++ * launcher installer logged
++ *   fixme:actctx:parse_depend_manifests Could not find dependent assembly L"Microsoft.Windows.Common-Controls" (6.0.0.0)
++ *   err:commdlg:DllMain failed to create activation context, last error 14001
++ *   Error 0x80070583: Failed to create wixstdba main window.
++ * and quit with 1411 (0x583, ERROR_CLASS_DOES_NOT_EXIST): only x86 assemblies
++ * were seeded, so no x64 process ever had comctl32 v6 and its window classes.
++ *
++ * An x64 process runs the ARM64EC ntdll, whose actctx.c looks for "arm64_"
++ * for processorArchitecture="*" and for "amd64_"/"arm64_" ("a??") for "amd64",
++ * and does not compare the architecture inside the file. So one arm64_ entry
++ * linked to the ARM64EC farm's comctl32_v6.dll serves both. Skipped (with a
++ * log line) while arm64ec-windows has no comctl32_v6.dll, so this does nothing
++ * until the build ships that DLL. Native ARM64 processes see the same arm64_
++ * entry; env.MADEIRA_WINSXS_X64_COMCTL = 0 removes the entry and turns this off. */
++static void madeira_seed_winsxs_arm64_comctl(NSFileManager *fm, NSString *prefix, NSString *bundle, BOOL use_arm64ec)
++{
++    NSString *winsxs = [prefix stringByAppendingPathComponent:@"drive_c/windows/winsxs"];
++    NSString *manifests = [winsxs stringByAppendingPathComponent:@"manifests"];
++    NSString *dirName = @"arm64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef";
++    NSString *asmDir = [winsxs stringByAppendingPathComponent:dirName];
++    NSString *manifest = [manifests stringByAppendingPathComponent:[dirName stringByAppendingString:@".manifest"]];
++    NSString *src = [[bundle stringByAppendingPathComponent:@"arm64ec-windows"] stringByAppendingPathComponent:@"comctl32_v6.dll"];
++    NSString *link = [asmDir stringByAppendingPathComponent:@"comctl32.dll"];
++    const char *e = getenv("MADEIRA_WINSXS_X64_COMCTL");   /* 0: no Common-Controls 6.0 entry for 64-bit processes (before hoi4-comctl-v6-x64) */
++
++    /* The links name the bundle path, which changes on reinstall: always rebuild. */
++    [fm removeItemAtPath:manifest error:nil];
++    [fm removeItemAtPath:link error:nil];
++    if (!use_arm64ec) return;   /* a native ARM64 target: leave no entry from an earlier x64 session */
++    if (e && e[0] == '0')
++    {
++        dprintf(STDERR_FILENO, "[WineProc] winsxs: MADEIRA_WINSXS_X64_COMCTL=0, no 64-bit Common-Controls 6.0\n");
++        return;
++    }
++    if (![fm fileExistsAtPath:src])
++    {
++        dprintf(STDERR_FILENO, "[WineProc] winsxs: 64-bit Common-Controls 6.0 skipped, arm64ec-windows has no comctl32_v6.dll\n");
++        return;
++    }
++    [fm createDirectoryAtPath:manifests withIntermediateDirectories:YES attributes:nil error:nil];
++    [fm createDirectoryAtPath:asmDir withIntermediateDirectories:YES attributes:nil error:nil];
++    NSString *text = [NSString stringWithFormat:
++        @"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
++        @"<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n"
++        @"  <assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" version=\"6.0.2600.2982\" "
++        @"processorArchitecture=\"arm64\" publicKeyToken=\"6595b64144ccf1df\"/>\n"
++        @"  <file name=\"comctl32.dll\">\n%s  </file>\n</assembly>\n", madeira_comctl32_v6_body];
++    if (![fm createSymbolicLinkAtPath:link withDestinationPath:src error:nil] ||
++        ![[text dataUsingEncoding:NSUTF8StringEncoding] writeToFile:manifest atomically:YES])
++    {
++        [fm removeItemAtPath:manifest error:nil];
++        dprintf(STDERR_FILENO, "[WineProc] winsxs: 64-bit Common-Controls 6.0 FAILED\n");
++        return;
++    }
++    dprintf(STDERR_FILENO, "[WineProc] winsxs: 64-bit Common-Controls 6.0 seeded (arm64_, ARM64EC comctl32_v6)\n");
++}
++
+ /* FEX's WOW64 module cannot call sysctl, and without an answer it assumes the
+  * newest cores' feature set. A wrong "present" is silent corruption, not a
+  * crash (FEAT_AFP claimed on a core without it leaves FPCR.NEP RES0, so every
+@@ -2747,6 +2809,7 @@
+                 madeira_overlay_vcruntime32(fm, prefix);   /* VCRedist.swift's Microsoft x86 runtime */
+                 madeira_overlay_xaudio2(fm, prefix, YES);   /* VCRedist.swift's XAudio2 2.7 */
+             }
++            madeira_seed_winsxs_arm64_comctl(fm, prefix, bundlePath, use_arm64ec);   /* hoi4-comctl-v6-x64 */
+             madeira_overlay_openal(fm, prefix, bundlePath, has_i386_set, use_arm64ec);   /* OpenAL Soft, only where the prefix has none */
+             madeira_ensure_wine_inf_dirs(fm, prefix, has_i386_set);
+             madeira_link_wine_mono(fm, prefix, bundlePath);

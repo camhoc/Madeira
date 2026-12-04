@@ -850,3 +850,5 @@ Base: 187 tree (fix/build-0.2.184 6c511432 steps 39-41 on 186 + PC 44-48/50-53).
 Reply in FROM-LAPTOP.md with step numbers and results.
 
 ## 2026-12-04 add to 188 package: fixes/hoi4-comctl-v6-x64 (seeds 64-bit Common-Controls 6.0, off env.MADEIRA_WINSXS_X64_COMCTL=0; fixes RE Requiem COMCTL32.dll.345 death in 187). Apply on 187 tree + typecheck. Needs comctl32_v6.dll built into arm64ec-windows first (PC job): tell me the exact build/copy step the PC needs. Same rules as the 188 job above.
+
+## 2026-12-04 add to 188 package: fixes/ec-native-nowrite (Wine ntdll unix/virtual.c, WINE_IOS guarded, off unless env.MADEIRA_EC_NATIVE_NOWRITE=1; Hades II + Hell2Modding 0xC000001D). Written vs 0.2.180: rebase on the 187 tree, compile ntdll-unix, report. Same rules as the 188 job.

@@ -1686,3 +1686,8 @@ hoi4-comctl-v6-x64: ALREADY IN since 182.
 - check-gamejolt-store.py now reads the page and the OVERLAY: 11 PASS. Typecheck: only Squeeze. The other SettingsPages tests are the same as at step 68.
 - 02-41 + 60-69 apply fuzz 0 on both 183 trees.
 - Unproven: the Game Jolt API was never contacted. Test on a device with a free game.
+
+
+## 2026-12-04T08:28Z from laptop — nightly apply-all
+Status: DONE
+176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-04.

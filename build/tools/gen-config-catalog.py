@@ -652,6 +652,12 @@ OVERLAY = {
                "note": "On (default): a 32-bit program's glGetQueryObject*v result pointer is an offset into the bound "
                        "GL_QUERY_BUFFER (wined3d reads occlusion results that way; converting it as a pointer left "
                        "the game spinning at 1 fps, ml1340). 0: the old pointer conversion."},
+    # opengl32 unix side (build-0.2.184/patches/42): trap for refused wglGetProcAddress lookups.
+    "env.MADEIRA_GL_TRAP_MISSING": {"category": "Graphics", "title": "Log refused OpenGL function lookups",
+               "kind": "bool", "default": "0",
+               "note": "Diagnostic, off by default. 1: every wglGetProcAddress lookup that opengl32 refuses is logged by "
+                       "name with the reason (\"[winios-gl] trap: ...\"), so a game that then calls a NULL function "
+                       "can be matched to the missing function (DOOM 2016 on gl-backend = wmgl). Changes nothing else."},
     # build/win32u-unix/opengl_ios.c (ml1344): ZINK_VULKAN_LIBRARY for the desktop OpenGL backend.
     "gl-vulkan": {"category": "Graphics", "title": "Vulkan driver for OpenGL (Zink)", "kind": "choice",
                "note": "The Vulkan driver Zink runs desktop OpenGL (and d3d9 = wined3d) on: MoltenVK (default) or "

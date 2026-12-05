@@ -1,12 +1,14 @@
-# Laptop status, 2026-12-05T04:23Z (UTC)
+# Laptop status, 2026-12-05T05:17Z (UTC)
 
-Now: idle, waiting for jobs
+Now: waiting for ffs-walk-trace + guest-regmem files
 
 Finished since last update:
-- step 73 Wine Linux public notices
-- 0.3.1 brief updated
+- step 75 dock-install-dir-samefile
+- step 74 ipad-hook-launch
 
-Left in the queue (1):
+Left in the queue (3):
+- A ffs-walk-trace-2 (files needed)
+- C guest-regmem (files needed)
 - full pending-prs audit (waiting on pending-prs-text.tar.gz)
 
 Blocker: none

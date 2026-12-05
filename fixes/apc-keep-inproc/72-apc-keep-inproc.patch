@@ -1,0 +1,67 @@
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index 7bd2dadd..da3748c6 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -778,6 +778,9 @@ OVERLAY = {
+     # (zomboid-memmove-fault-log) build/ntdll-unix/signal_arm64_ios.c setup_exception.
+     "env.MADEIRA_FAULT_ADDR_LOG": {"category": "Debugging / logs", "title": "Log the data address of faults in pool image copies", "kind": "bool", "default": "0",
+                 "note": "[fault-addr] Off by default. 1: every exception raised from a pc in a JIT-pool image copy (e.g. ucrtbase memmove, Project Zomboid) also logs the faulting data address and access type, the Windows thread id and TEB, whether it is the iOS main thread, the instruction word and that it was not replayed (handed to the game's handler). At most 200 lines per process, then a count every 1000."},
++    # (apc-keep-inproc) wine/server/thread.c ios_apc_requeue_target.
++    "env.MADEIRA_APC_KEEP_INPROC": {"category": "Exceptions & threads", "title": "Wine server: keep an async I/O APC on a busy thread with the in-process engine (opt-in)", "kind": "bool", "default": "0",
++                "note": "Off by default. 1: with the in-process sync engine, an async I/O completion that no other thread can take stays on the busy thread and signals its in-process alert, instead of being dropped (EA installer error 1603, INST-14-1603). Wakes only an alertable in-process wait; Explorer's desktop start hung when such APCs were kept without it (243c626d56f), so it stays opt-in. [apc-requeue] says \"kept on the busy thread + in-process signal\"."},
+     "env.MADEIRA_INT2D_LOG": {"category": "Debugging / logs", "title": "Log what a game's handler gets for a breakpoint (int 0x2d / int3)", "kind": "bool", "default": "1",
+                 "note": "[int2d-log] rev=int2d-log-1 (Black Ops III anti-tamper) on (default): the first 24 STATUS_BREAKPOINT exceptions of an x64 program (then every 2000th) are logged with ExceptionAddress, Rip, Rax, the parameters and the bytes before Rip. Log only, changes nothing. 0: no lines."},
+     "env.MADEIRA_EC_EXIT_PROBE": {"category": "Debugging / logs", "title": 'Overwatch 2: record what happens before it quits', "kind": "bool", "default": "0",
+diff --git a/wine/server/thread.c b/wine/server/thread.c
+index d91ca401..4102415e 100644
+--- a/wine/server/thread.c
++++ b/wine/server/thread.c
+@@ -1814,8 +1814,32 @@ static int ios_apc_busy_queue_enabled( void )
+     return enabled;
+ }
+ 
++/* iOS-Madeira (apc-keep-inproc), OPT-IN, MADEIRA_APC_KEEP_INPROC=1, off by default: with the in-process
++ * engine (thread->alert_sync exists) the busy-thread keep above is skipped and the async I/O APC is
++ * dropped (243c626d56f: Explorer's first RPC to services.exe hung on every desktop start because a
++ * system APC queued on a busy thread does not interrupt an in-process wait; only APC_USER signals
++ * alert_sync). The EA installer's rundll32 helper (INST-14-1603) loses its named-pipe read the same way
++ * (STATUS_ALERTED, no data). With the switch on, such an APC stays on the busy thread AND alert_sync is
++ * signalled, so an ALERTABLE in-process wait returns to the server, which runs the system APC first
++ * (thread_dequeue_apc resets alert_sync again once the user queue is empty). A non-alertable in-process
++ * wait still does not see it: that is why this stays opt-in. Read once, like MADEIRA_APC_BUSY_QUEUE. */
++static int ios_apc_keep_inproc_enabled( void )
++{
++    static int enabled = -1;
++
++    if (enabled < 0)
++    {
++        const char *e = getenv( "MADEIRA_APC_KEEP_INPROC" );
++        enabled = e && e[0] && e[0] != '0';
++        if (enabled)
++            fprintf( stderr, "[apc-requeue] keep-inproc on (MADEIRA_APC_KEEP_INPROC=1: an async I/O APC no other thread "
++                     "can take stays on the busy thread and signals its in-process alert)\n" );
++    }
++    return enabled;
++}
++
+ /* A waiting thread, the synchronous request's future waiter, the busy thread itself (unless
+- * MADEIRA_APC_BUSY_QUEUE=0), or NULL to drop. */
++ * MADEIRA_APC_BUSY_QUEUE=0; with the in-process engine only with MADEIRA_APC_KEEP_INPROC=1), or NULL to drop. */
+ static struct thread *ios_apc_requeue_target( struct thread *thread, const struct thread_apc *apc )
+ {
+     static unsigned int count;
+@@ -1842,6 +1866,14 @@ static struct thread *ios_apc_requeue_target( struct thread *thread, const struc
+         target = thread;
+         kept = "kept on the busy thread";
+     }
++    else if (!target && thread->alert_sync && ios_apc_busy_queue_enabled() && ios_apc_keep_inproc_enabled())
++    {
++        /* apc-keep-inproc: the server handles one request at a time, so the woken wait's next request
++         * is processed after queue_apc has put the APC on the queue. */
++        target = thread;
++        kept = "kept on the busy thread + in-process signal";
++        signal_inproc_sync( thread->alert_sync );
++    }
+     count++;
+     if (count <= 16 || !(count & 1023))
+         fprintf( stderr, "[apc-requeue] #%u async I/O APC status=%08x for busy thread %04x -> %s %04x\n",

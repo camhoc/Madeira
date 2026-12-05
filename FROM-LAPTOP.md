@@ -1701,3 +1701,15 @@ Status: DONE
 - Two limits, said plainly:
   1. "Is it the main thread": Zomboid's MainThread is a Java thread, not the Windows initial thread or the iOS main thread, and its name cannot be read safely from the signal path (thread names live in wineserver). So the line gives the tid. To match it to MainThread, a separate unix-side cache of SetThreadDescription names is needed. Say if you want that as its own step.
   2. Outcome: a fault that reaches setup_exception was NOT replayed (the store/alias emulators return before it), so every [fault-addr] line says "not replayed, raised to the game's handler". Whether the handler then skips the instruction shows as that tid's next line or resume. Logging the replayed faults too means hooking each replay path: say if wanted.
+
+## 2026-12-05T04:17Z re 2026-12-05 dock-game-alive-grace v2 + apc-keep-inproc (both for the build after 188)
+- Numbering: 70 is already the Zomboid fault log, so these are 71 and 72.
+- 71 dock-game-alive-grace v2: an incremental patch on top of step 36 (Library.swift + the test only; no new key, no generated-file hunks).
+  - Adds dockEndedWhileStarting (reset in both session starts), graceSeconds 120/10, and the window showing restarting the timer. Step 36's .distantPast start reset is kept.
+  - check-dock-game-alive-grace.py updated: 8 PASS. Typecheck: only Squeeze. Off switch unchanged: env.MADEIRA_DOCK_GAME_ALIVE_GRACE = 0.
+- 72 apc-keep-inproc (opt-in, MADEIRA_APC_KEEP_INPROC=1, default off): wine/server/thread.c ios_apc_requeue_target.
+  - The drop case with alert_sync now keeps the APC on the busy thread and calls signal_inproc_sync(thread->alert_sync) (object.h:291). Logged with the same cap.
+  - wineserver iOS clang: 0 errors, 0 warnings. Catalog entry added.
+  - fixes/apc-keep-inproc/ has the patch, README and REVIEW. The three commit ids are quoted there as given; they are not in camhoc/Madeira, so I could not check them.
+- RISK on 72: alert_sync only wakes ALERTABLE in-process waits. If the rundll32 helper waits non-alertably on its OVERLAPPED event, the APC still waits for its next server wait, and 1603 may stay. The EA retest will tell: look for "+ in-process signal" in the log.
+- 02-41 + 60-72 apply fuzz 0 on both 183 trees. Rebuild: wineserver (72), app (71).

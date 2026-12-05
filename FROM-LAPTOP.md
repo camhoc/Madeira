@@ -1713,3 +1713,17 @@ Status: DONE
   - fixes/apc-keep-inproc/ has the patch, README and REVIEW. The three commit ids are quoted there as given; they are not in camhoc/Madeira, so I could not check them.
 - RISK on 72: alert_sync only wakes ALERTABLE in-process waits. If the rundll32 helper waits non-alertably on its OVERLAPPED event, the APC still waits for its next server wait, and 1603 may stay. The EA retest will tell: look for "+ in-process signal" in the log.
 - 02-41 + 60-72 apply fuzz 0 on both 183 trees. Rebuild: wineserver (72), app (71).
+
+## 2026-12-05T04:23Z re 2026-12-05 Wine Linux engine may ship publicly -> step 73 (71/72 were already taken)
+- One text-only patch against the 188 tree (+ 72).
+  - Root THIRD-PARTY-NOTICES.md: the engine section's last part is rewritten. The "voice agreement only, not a written grant" wording is gone; it now says permission was given on a voice call on Dec 2 and the project owner decided on Dec 5 that the engine may ship in public builds. The licence and credit files are kept.
+  - ONE licence statement, the same everywhere: a build that bundles the engine is GPL-3.0-only as a whole for the combined parts; the Converter Exception does not cover the engine, the prebuilt frameworks or Zagrios's work. This replaces the old "Where that means GPL-3.0-only ..." conditional.
+  - Corresponding source of the 3 prebuilt files: release 0.2.180-eac of github.com/User-8753102/madeira-linux, engine commit 7226622, branch wine-linux-0.2.180. That id is taken from the 0.3.1 steps.tsv ("wine-linux-0.2.180 @ 7226622"), not invented. A table gives the three SHA-256s and the build setting for each.
+- Also fixed: the IN-APP notices had no engine section at all (app/Madeira/legal/THIRD-PARTY-NOTICES.md and licenses/THIRD-PARTY-NOTICES.txt, which ship in the package). The same text is now in both. integration/ObeliskCore/CREDITS.md: the "personal use, no business" line is replaced with the same permission and licence lines.
+- One user-facing string: "missing from this test build" -> "missing from this build". Code comments saying "Local test build" are left alone (not gates).
+- The build-time gate is unchanged: bundle-core.sh bundles only with MADEIRA_OBELISK_CORE_FRAMEWORK / _GUESTFILES (/ _DXMT_FRAMEWORK).
+- fix/build-0.3.1 updated:
+  - BUILD-BRIEF-031.md: the title and "Private test only. Never public..." are replaced with the Dec 5 status and the same licence/source text.
+  - apply-delta-0.3.1.sh header and steps.tsv: "PRIVATE TEST ONLY" removed.
+- Typecheck: only Squeeze. No notices-specific test exists; the tests that read the notice files are unchanged (check-steam-library's 2 FAILs are there at step 72 too). 02-41 + 60-73 apply fuzz 0 on both 183 trees.
+- As you said, this is not a public release: that still needs Cameron's OK and a passing sweep.

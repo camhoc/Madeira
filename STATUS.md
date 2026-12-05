@@ -1,14 +1,12 @@
-# Laptop status, 2026-12-05T05:17Z (UTC)
+# Laptop status, 2026-12-05T06:17Z (UTC)
 
-Now: waiting for ffs-walk-trace + guest-regmem files
+Now: idle, waiting for jobs
 
 Finished since last update:
-- step 75 dock-install-dir-samefile
-- step 74 ipad-hook-launch
+- 189 steps 76-80 rebased + compiled
 
-Left in the queue (3):
-- A ffs-walk-trace-2 (files needed)
-- C guest-regmem (files needed)
+Left in the queue (2):
+- getctx-null-context, wx-table-2048 (files needed)
 - full pending-prs audit (waiting on pending-prs-text.tar.gz)
 
 Blocker: none

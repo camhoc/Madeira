@@ -1,0 +1,2 @@
+# zomboid-memmove-fault-log (build after 188; NOT 188)
+Log only, off by default: env.MADEIRA_FAULT_ADDR_LOG = 1 turns on [fault-addr] in signal_arm64_ios.c setup_exception (fault data address, access type, Windows tid/TEB, iOS-main-thread flag, insn, outcome; max 200 lines/process). Patch: fix/build-0.2.184 build-0.2.184/patches/70-zomboid-memmove-fault-log.patch. iOS clang: 0 errors. Rebuild ntdll-unix. Retest: Project Zomboid run that dies, grep [fault-addr].

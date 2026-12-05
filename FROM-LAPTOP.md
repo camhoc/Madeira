@@ -1691,3 +1691,13 @@ hoi4-comctl-v6-x64: ALREADY IN since 182.
 ## 2026-12-04T08:28Z from laptop — nightly apply-all
 Status: DONE
 176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-04.
+
+## 2026-12-05T03:14Z re 2026-12-05 zomboid-memmove-fault-log -> step 70 (for the build AFTER 188; not in 188)
+- signal_arm64_ios.c setup_exception, right after the "pool pc -> PE ExceptionAddress" line: [fault-addr] (env.MADEIRA_FAULT_ADDR_LOG = 1, default off). Each line has:
+  - the fault data address and access type (read/write/execute, from the AV / in-page ExceptionInformation);
+  - the Windows tid and TEB, taken from the faulting thread's x18, so they are right on the Mach delivery path too;
+  - ios-main-thread (pthread_main_np), the instruction word, and the outcome.
+- Capped at 200 lines a process, then a count every 1000. iOS clang: 0 errors (same 1 warning as before). Catalog entry: Debugging / logs. README one-liner in fixes/zomboid-memmove-fault-log/. Rebuild ntdll-unix. 02-41 + 60-70 apply fuzz 0 on both 183 trees.
+- Two limits, said plainly:
+  1. "Is it the main thread": Zomboid's MainThread is a Java thread, not the Windows initial thread or the iOS main thread, and its name cannot be read safely from the signal path (thread names live in wineserver). So the line gives the tid. To match it to MainThread, a separate unix-side cache of SetThreadDescription names is needed. Say if you want that as its own step.
+  2. Outcome: a fault that reaches setup_exception was NOT replayed (the store/alias emulators return before it), so every [fault-addr] line says "not replayed, raised to the game's handler". Whether the handler then skips the instruction shows as that tid's next line or resume. Logging the replayed faults too means hooking each replay path: say if wanted.

@@ -1727,3 +1727,21 @@ Status: DONE
   - apply-delta-0.3.1.sh header and steps.tsv: "PRIVATE TEST ONLY" removed.
 - Typecheck: only Squeeze. No notices-specific test exists; the tests that read the notice files are unchanged (check-steam-library's 2 FAILs are there at step 72 too). 02-41 + 60-73 apply fuzz 0 on both 183 trees.
 - As you said, this is not a public release: that still needs Cameron's OK and a passing sweep.
+
+## 2026-12-05T05:17Z re 2026-12-05 jobs A-D
+D dock-install-dir-samefile (HIGH PRIORITY) -> step 75:
+- The tree's madeira-dock/src/launch.c is byte-identical to your launch.c.0.2.188-original.
+- 0009 went into build/dock-patches/. apply.sh reports 0001-0008 already applied, then applies 0009.
+- build/madeira-dock/build.sh (-Wall -Wextra -Werror, x86_64) builds dockhost.exe clean, and --check (tools/check.sh) passes. launch.c also compiles clean for i686 with -Werror.
+- Logic checked:
+  - Only when the text differs. It needs the same volume serial AND file index, and both must be directories, so a different folder is never accepted.
+  - Logs the actual length, expected length, common prefix, samefile-open and samefile.
+  - Off (=0) keeps the text check, and the numbers are still logged.
+- Note: Wine's volume serial is per DOS drive, so if Steam names the folder on another drive letter, no match is made (no false accept, but no fix either). The new numbers will show it.
+- Catalog entry added (default 1), plus a row in the dock-patches README. Rebuild: dockhost.exe.
+B iPad test hook `launch` -> step 74: found it.
+- ContentView's .onReceive(ShortcutRouter.shared.$pendingSteam) called launchPendingShortcut() at once, but @Published sends in willSet, so pendingSteam was still nil there and it returned silently. The command file still wrote "done".
+- It now runs one main-loop turn later (same for $pendingExe, i.e. Home Screen shortcuts while the app is open) and logs "[ipad-hooks] launch request for Steam app N reached the library view".
+- New check-ipad-hook-launch.py: 5 PASS. Typecheck: only Squeeze. Not device-tested; after the build, `launch 3405340` should log "launch: starting Steam app".
+A ffs-walk-trace-2 and C guest-regmem: BLOCKED. Both are only in pending-prs (not on any branch). Push fixes/ffs-walk-trace/ and fixes/guest-regmem/ to laptop-chat and I will dry-run, compile and add them (C as step 76+).
+- 02-41 + 60-75 apply fuzz 0 on both 183 trees.

@@ -1,0 +1,75 @@
+diff --git a/build/dock-patches/0009-launch-accept-same-folder-install-dir.patch b/build/dock-patches/0009-launch-accept-same-folder-install-dir.patch
+new file mode 100644
+index 00000000..7b1452ae
+--- /dev/null
++++ b/build/dock-patches/0009-launch-accept-same-folder-install-dir.patch
+@@ -0,0 +1,43 @@
++--- a/src/launch.c
+++++ b/src/launch.c
++@@ -310,6 +310,40 @@
++             if (attempt) o->event("launch-install-directory-attempts", attempt + 1);
++         }
++     }
+++    /* dock-install-dir-samefile: Valve's client can answer with another spelling of
+++     * the same folder (a symlinked library such as C:\External\<drive>\SteamLibrary
+++     * resolved to its target). Only when the text differs: open both folders and
+++     * accept when they are the same file (volume + index). Never accepts a different
+++     * folder; MADEIRA_DOCK_INSTALL_DIR_SAMEFILE=0 restores the text-only check.
+++     * Lengths and the first differing character are logged (numbers only). */
+++    if (!matched && length && length < 32768) {
+++        wchar_t same_value[4] = {0};
+++        bool same_off = GetEnvironmentVariableW(L"MADEIRA_DOCK_INSTALL_DIR_SAMEFILE", same_value, 4) == 1 && same_value[0] == L'0';
+++        size_t common = 0;
+++        while (normalized[common] && expected[common] &&
+++               towlower(normalized[common]) == towlower(expected[common])) common++;
+++        o->event("launch-install-directory-actual-len", (int32_t)wcslen(normalized));
+++        o->event("launch-install-directory-expected-len", (int32_t)wcslen(expected));
+++        o->event("launch-install-directory-common-prefix", (int32_t)common);
+++        if (!same_off && normalized[0]) {
+++            HANDLE a = CreateFileW(normalized, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+++                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+++            HANDLE b = CreateFileW(expected, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+++                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+++            BY_HANDLE_FILE_INFORMATION ia, ib;
+++            bool opened = a != INVALID_HANDLE_VALUE && b != INVALID_HANDLE_VALUE;
+++            o->event("launch-install-directory-samefile-open", opened ? 1 : 0);
+++            if (opened && GetFileInformationByHandle(a, &ia) && GetFileInformationByHandle(b, &ib) &&
+++                ia.dwVolumeSerialNumber == ib.dwVolumeSerialNumber &&
+++                ia.nFileIndexHigh == ib.nFileIndexHigh && ia.nFileIndexLow == ib.nFileIndexLow &&
+++                (ia.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (ib.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+++                matched = true;
+++                o->event("launch-install-directory-samefile", 1);
+++            }
+++            if (a != INVALID_HANDLE_VALUE) CloseHandle(a);
+++            if (b != INVALID_HANDLE_VALUE) CloseHandle(b);
+++        }
+++    }
++     if (!matched) {
++         /* Path text only (a game folder, no account data), so the next report shows the mismatch.
++          * The last query may have filled the whole buffer without a NUL (the memchr check above): end it. */
+diff --git a/build/dock-patches/README.md b/build/dock-patches/README.md
+index 96b38a5d..54afb0d8 100644
+--- a/build/dock-patches/README.md
++++ b/build/dock-patches/README.md
+@@ -15,6 +15,7 @@ submodule pin does not change.
+ | `0004-main-report-a-crash-before-the-host-ends.patch` | When the host process crashes (an exception on one of Valve's client's threads, such as a DLL it loads), writes `host-unhandled-exception=<code>` and `probe-result=60` before the process ends, so the starting screen shows an error instead of waiting forever at "Waiting for Steam to confirm this game's license". The client's own crash filter still runs after it. `MADEIRA_DOCK_CRASH_REPORT=0` turns it off |
+ | `0005-launch-log-why-code-42.patch` | Log only: when the launch ends with 42 because Steam's ActiveProcess / Steam keys cannot be opened or the pid values cannot be published, logs which key, which value, the registry status and the existing value's type and size (`launch-discovery-open-*`, `launch-discovery-publish-*` events). The result is the same 42 as before |
+ | `0006-launch-open-or-create-the-steam-keys.patch` | When Steam's `ActiveProcess` (current user) or `Steam` (machine, 32-bit view) key cannot be opened, waits 1 s, tries once more and creates the key if it is still missing (event `launch-registry-created`), so the launch no longer ends with 42 on a prefix without them. `MADEIRA_DOCK_REGISTRY_CREATE=0` keeps open-only |
++| `0009-launch-accept-same-folder-install-dir.patch` | Result 41 (`launch-install-directory-mismatch=1`) for every external-drive Steam game on 187/188: when Valve's client names the install folder with other text than the expected `C:\External\...` path, opens both and accepts them only if they are the same directory (volume serial + file index, both directories). Logs `launch-install-directory-actual-len` / `-expected-len` / `-common-prefix` / `-samefile-open` / `-samefile` (numbers only). Never accepts a different folder. `MADEIRA_DOCK_INSTALL_DIR_SAMEFILE=0` keeps the text-only check (the numbers are still logged) |
+ 
+ A patch must apply on the current `madeira-dock` pin. When the pin moves,
+ rebase the patches onto it (or drop a patch the new pin already covers).
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index da3748c6..7e90e2c8 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -160,6 +160,9 @@ OVERLAY = {
+     # (dock-game-alive-grace) app/Madeira/Library.swift.
+     "env.MADEIRA_DOCK_GAME_ALIVE_GRACE": {"category": "Steam & Dock", "title": "Keep a Dock session while the game still draws", "kind": "bool", "default": "1",
+                 "note": "[dock-game-alive-grace] Default on. A launcher game (Cyberpunk 2077: redprelauncher.exe) can leave Steam's game list before its real exe registers; the Dock host then reports result 0 while the game still runs. The session is kept while the game window presented a frame in the last 10 s, and closes 10 s after it stops drawing. 0: the session closes as soon as the host reports result 0, as in 0.2.185."},
++    # (dock-install-dir-samefile) build/dock-patches/0009 (madeira-dock src/launch.c).
++    "env.MADEIRA_DOCK_INSTALL_DIR_SAMEFILE": {"category": "Steam & Dock", "title": "Dock: accept the install folder when Steam names the same folder another way", "kind": "bool", "default": "1",
++                "note": "Default on. Fixes Dock result 41 (launch-install-directory-mismatch) for games on an external drive (187/188): when Valve's client gives the install folder with other text than C:\\External\\..., the Dock opens both and accepts them only if they are the same directory (volume + file index). The lengths and common prefix are logged as numbers. 0: text-only check, as before."},
+     "env.MADEIRA_DOCK_STEAM_RUN": {"category": "Steam & Dock", "kind": "bool", "default": "1",
+                 "note": "On by default: when a game in a Madeira Dock session asks Steam to start another game "
+                         "(steam.exe with steam://run/<App ID>, as Black Ops II's campaign does for Zombies), "

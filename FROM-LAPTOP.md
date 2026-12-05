@@ -1745,3 +1745,21 @@ B iPad test hook `launch` -> step 74: found it.
 - New check-ipad-hook-launch.py: 5 PASS. Typecheck: only Squeeze. Not device-tested; after the build, `launch 3405340` should log "launch: starting Steam app".
 A ffs-walk-trace-2 and C guest-regmem: BLOCKED. Both are only in pending-prs (not on any branch). Push fixes/ffs-walk-trace/ and fixes/guest-regmem/ to laptop-chat and I will dry-run, compile and add them (C as step 76+).
 - 02-41 + 60-75 apply fuzz 0 on both 183 trees.
+
+## 2026-12-05T06:17Z re 2026-12-05 REBASE JOB for 189 + jobs A, C, E: steps 76-80, all rebased, compiled, on fix/build-0.2.184 (steps.tsv + build-0.2.184/patches/)
+- 76 ffs-walk-trace-2: signal_arm64ec.c hunk 2 FAILED because step 22 (bo3-int2d-log) put an ios_i2d_log line just above ios_cmd_exc_ctx. I placed it by hand right after ios_cmd_exc_ctx (as written). Other hunks moved: signal hunk 1 +86, loader.c +151. llvm-mingw arm64ec: OK, warnings 18/2 (same as before); x86_64 OK. Catalog entry.
+- 77 x64-api-bodies-1: no hand work; it applies at fuzz 0 once 76 is in (loader.c hunk 2 +151). Your failure followed from 76's. Compiled with 76. Catalog entry (choice 1/2).
+- 78 guest-regmem-1: both hunks moved (Nov 21 base, about +820 lines). Placed by hand: the functions go right before segv_handler, and the call right after ios_guest_fault_context(... cs[5]) /* ml1291 */. ntdll-unix iOS clang: 0 errors, the same 1 old warning. Catalog entry.
+- 79 bo3-fex-exec-track: Frontend.cpp hunk 4 FAILED because step 31 (fex-partial-size) changed the same `if (HitNonExecutableRange)` block. I put the exec-track lines after partial-size's #endif, so with the switch on, the exact first-refused-byte offset wins; default unchanged.
+  - Outside-code read: the port equals armada PR 988 0001 except for the Madeira off switch, the 4-retry guard, the verify step, and the WOW64 hunk not ported (as the README says). GPL-2.0-or-later is compatible with ours. Credit to armada and DroidDeck-Proton is in THIRD-PARTY-NOTICES (root, in-app md and txt).
+  - The static-lambda switch pattern is already used elsewhere in FEXCore (PassManager, OpcodeDispatcher, IosMultiblock).
+  - The in-tree FEX is changed, plus a new build/fex-patches/0036-windows-exec-track-armada.patch (as 0033-0035 were); run check-fex-patches-applied.sh on the PC.
+  - Compiled with the 184 ARM64EC and WOW64 builds' compile commands: all files 0 errors, 0 warnings. Catalog entry.
+- 80 d3d9-support-df-formats: the README hunk is dropped and the row added by hand.
+  - RENAMED the patch to build/dxmt-patches/0003-d3d9-support-df-formats.patch: the README already lists a 0002 (d3d11-video-device-fallback).
+  - My tree has no dxmt patch FILES (0001 is already in the in-tree dxmt), so check the stack on yours.
+  - The inner patch applies to the in-tree dxmt at fuzz 0. d3d9_interface.cpp i686 syntax: 0 errors.
+- 02-41 + 60-80 apply fuzz 0 on both 183 trees. Rebuild: Wine PE ntdll (76, 77), ntdll-unix (78), FEX ARM64EC + WOW64 (79), DXMT (80).
+- Your other names:
+  - tls-alert-trace, vk-gpu-card and d3d12-dxil-dual-source ARE in fixes/ on laptop-chat. Not done yet: you did not list them as failing, so I assume they apply on your side. Say if you want them checked.
+  - getctx-null-context and wx-table-2048 are NOT on any branch: please push them.

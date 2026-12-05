@@ -1,0 +1,111 @@
+diff --git a/THIRD-PARTY-NOTICES.md b/THIRD-PARTY-NOTICES.md
+index 94fb0c73..06e7111a 100644
+--- a/THIRD-PARTY-NOTICES.md
++++ b/THIRD-PARTY-NOTICES.md
+@@ -64,16 +64,19 @@ by **@twentyrru** (<https://github.com/User-8753102/madeira-linux>, GPL-3.0-or-l
+ | **Mesa / virglrenderer** (Neptune's guest driver and render server) | MIT (each file's SPDX identifier governs) | inside `ObeliskCore.framework` and the guest files | Adapted by Neptune. |
+ | **Wine (Linux build)** | LGPL-2.1-or-later | **not distributed**: inside the Voile runtime archive the app downloads | Voile's Linux Wine. |
+ 
+-The engine's own source is in this repository; the prebuilt framework's corresponding source is the
+-upstream repositories above at the commits its build used.
+-
+-The Zagrios repositories state "GNU General Public License v3.0". Where that means GPL-3.0-only, a build that
+-bundles the engine is GPL-3.0-only as a whole. The Converter Exception that some Madeira parts carry does NOT
+-cover the Wine Linux engine or Zagrios's work: those parts keep their own GPL-3.0 licence. Cameron (camhawk) spoke
+-with Zagrios and Twenty (@twentyrru) on a personal voice call (no business involved, Dec 2 2026): they agree to
+-Madeira including the engine on the terms that their licence is copied and they are credited. So: their licence
+-texts and notices are kept in `integration/ObeliskCore/` (`LICENSE`, `SOURCES.md`, README) and in the rows above, and
+-the credits are in Settings > Credits, the release notes and the README. Voice agreement only, not a written grant.
++**Corresponding source of the prebuilt files.** The engine's own source is in this repository. The three prebuilt files a build may bundle are the release assets of tag `0.2.180-eac` of <https://github.com/User-8753102/madeira-linux> (<https://github.com/User-8753102/madeira-linux/releases/tag/0.2.180-eac>; engine commit `7226622`, branch `wine-linux-0.2.180`), built from the upstream commits and patches listed in `integration/ObeliskCore/SOURCES.md`:
++
++| File | SHA-256 | Build setting |
++|---|---|---|
++| `ObeliskCore-0.2.180-eac.framework.zip` | `1a38fc75411d69cdaa01c6dbc1bf3d9738eb7e2c7a121cc5b0dcdf199940f680` | `MADEIRA_OBELISK_CORE_FRAMEWORK` |
++| `obelisk-guestfiles-0.2.180-eac.tar.xz` | `3742482031fb570fd7865caf6df59bce0563f43da7856a8866c6bc38666cd4aa` | `MADEIRA_OBELISK_GUESTFILES` |
++| `DXMTNative-0.2.180-eac.framework.zip` | `eed0ec5d326c180fa69014bd1660d240810b7c9aed0adfc23612c7033fa3ebf8` | `MADEIRA_OBELISK_DXMT_FRAMEWORK` |
++
++The engine is bundled only when those build settings are set (`tools/obelisk/bundle-core.sh`); without them nothing is bundled, the Engine picker is hidden and every game runs on Wine iOS.
++
++**Licence of a build that bundles the engine.** The engine (by @twentyrru, GPL-3.0-or-later) is combined with Zagrios's GPL-3.0 work (the Obelisk glue is GPL-3.0-only), so a build that bundles it is distributed under **GPL-3.0-only as a whole** for the combined parts. The Madeira Converter Exception does **not** cover the Wine Linux engine, the prebuilt frameworks or Zagrios's work. A build without the engine is unchanged (GPL-3.0-or-later with the Converter Exception).
++
++**Permission.** Zagrios and Twenty (@twentyrru) gave permission on a voice call with the project owner, Cameron (camhawk), on Dec 2 2026, on the terms that their licence is copied and they are credited. On Dec 5 2026 the project owner decided the engine may ship in public builds. Their licence texts and notices are kept in `integration/ObeliskCore/` (`LICENSE`, `SOURCES.md`, `CREDITS.md`, README) and in the rows above; the credits are in Settings > Credits, the release notes and the README.
+ 
+ ## Why GPL-3.0-or-later
+ 
+diff --git a/app/Madeira/ObeliskLinux.swift b/app/Madeira/ObeliskLinux.swift
+index 15bdb42c..5621ee56 100644
+--- a/app/Madeira/ObeliskLinux.swift
++++ b/app/Madeira/ObeliskLinux.swift
+@@ -453,7 +453,7 @@ final class ObeliskLinuxSession: ObservableObject {
+         let fm = FileManager.default
+         guard let source = Bundle.main.url(forResource: "obelisk-guestfiles", withExtension: nil),
+               let version = try? String(contentsOf: source.appendingPathComponent("runtime-id.txt"), encoding: .utf8) else {
+-            throw Failure.message("The Linux guest runtime is missing from this test build.")
++            throw Failure.message("The Linux guest runtime is missing from this build.")
+         }
+         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ObeliskLinux", isDirectory: true)
+         let root = base.appendingPathComponent("rootfs", isDirectory: true)
+diff --git a/app/Madeira/legal/THIRD-PARTY-NOTICES.md b/app/Madeira/legal/THIRD-PARTY-NOTICES.md
+index 1aa80769..2755e82c 100644
+--- a/app/Madeira/legal/THIRD-PARTY-NOTICES.md
++++ b/app/Madeira/legal/THIRD-PARTY-NOTICES.md
+@@ -41,6 +41,24 @@ dependency license texts are in `LICENSES/`. See "Why GPL-3.0-or-later" below.
+ | **Wine Mono** 11.0.0 | Mono: LGPL or MIT X11 per part; FNA: Ms-PL and MIT; FAudio, FNA3D, MojoShader, SDL3: zlib; winforms, wpf, monoDX, System.Speech and Wine Mono's own code: MIT (`build/wine-mono/COPYING`) | Prebuilt runtime, unmodified except `lib/mono/4.5/mscorlib.dll` (4 IL bytes in `GC.Collect`, `build/wine-mono/bundle.sh`), bundled as `wine-mono/` with that COPYING only in a development build made after `build/wine-mono/fetch.sh`; **release builds do not include it** (the packaging step removes `wine-mono/`). Instead the app downloads it from WineHQ when the user asks (setup or Settings › .NET Framework, `app/Madeira/WineMono.swift`), checks it against the same SHA-256, unpacks it without `lib/mono/*-api` and applies the same mscorlib patch on the device | Runs .NET Framework programs; Wine's mscoree loads it. The x86 tarball from `dl.winehq.org`, SHA-256 pinned in `build/wine-mono/pin.sh`. The compile-time reference assemblies (`lib/mono/*-api`, which include the GPL-licensed ICSharpCode.SharpZipLib) are not bundled. Exact corresponding source: `wine-mono-11.0.0-src.tar.xz` from the same folder; see "Corresponding source" below. |
+ | **Mesa** 26.2.4 — `opengl32.dll`, `libgallium_wgl.dll` (`x86_64-opengl`, when built) | MIT (most files; each file's SPDX identifier governs), with BSL-1.0 (`src/c11/impl/threads_win32.c`), BLAKE3 (Apache-2.0 selected of CC0-1.0 / Apache-2.0), Berkeley SoftFloat 3e (BSD-3-Clause), zlib 1.3.1 (Zlib) and DirectX-Headers v1.619.1 (MIT) | upstream licences + **Madeira's two patches GPL-3.0-or-later** (`build/mesa-d3d12/patches/`) | Windows x64 OpenGL driver on D3D12 (OpenGL → D3D12 → `madeira_d3d12` → Metal). Built from the pinned release tarball by `build/mesa-d3d12/build.sh`; not committed as a binary. Licence texts in `LICENSES/MIT-Mesa.txt`, `BSL-1.0-Mesa.txt`, `Apache-2.0-BLAKE3.txt`, `BSD-3-SoftFloat-3e.txt`, `Zlib-zlib.txt`, `MIT-DirectX-Headers.txt`. |
+ 
++## Wine Linux engine (only in builds that bundle it)
++
++Written by **@twentyrru** (<https://github.com/User-8753102/madeira-linux>, GPL-3.0-or-later), using **Zagrios**'s Obelisk, voile-lkd, Neptune and Voile (GPL-3.0), FEX-Emu (MIT), DXMT (MIT + modifications) and Mesa/virglrenderer (MIT). Voile's runtime and its Linux Wine (LGPL-2.1-or-later) are not distributed: the app downloads Zagrios's release. Full table: THIRD-PARTY-NOTICES.md in the source repository.
++
++**Corresponding source of the prebuilt files.** The engine's own source is in this repository. The three prebuilt files a build may bundle are the release assets of tag `0.2.180-eac` of <https://github.com/User-8753102/madeira-linux> (<https://github.com/User-8753102/madeira-linux/releases/tag/0.2.180-eac>; engine commit `7226622`, branch `wine-linux-0.2.180`), built from the upstream commits and patches listed in `integration/ObeliskCore/SOURCES.md`:
++
++| File | SHA-256 | Build setting |
++|---|---|---|
++| `ObeliskCore-0.2.180-eac.framework.zip` | `1a38fc75411d69cdaa01c6dbc1bf3d9738eb7e2c7a121cc5b0dcdf199940f680` | `MADEIRA_OBELISK_CORE_FRAMEWORK` |
++| `obelisk-guestfiles-0.2.180-eac.tar.xz` | `3742482031fb570fd7865caf6df59bce0563f43da7856a8866c6bc38666cd4aa` | `MADEIRA_OBELISK_GUESTFILES` |
++| `DXMTNative-0.2.180-eac.framework.zip` | `eed0ec5d326c180fa69014bd1660d240810b7c9aed0adfc23612c7033fa3ebf8` | `MADEIRA_OBELISK_DXMT_FRAMEWORK` |
++
++The engine is bundled only when those build settings are set (`tools/obelisk/bundle-core.sh`); without them nothing is bundled, the Engine picker is hidden and every game runs on Wine iOS.
++
++**Licence of a build that bundles the engine.** The engine (by @twentyrru, GPL-3.0-or-later) is combined with Zagrios's GPL-3.0 work (the Obelisk glue is GPL-3.0-only), so a build that bundles it is distributed under **GPL-3.0-only as a whole** for the combined parts. The Madeira Converter Exception does **not** cover the Wine Linux engine, the prebuilt frameworks or Zagrios's work. A build without the engine is unchanged (GPL-3.0-or-later with the Converter Exception).
++
++**Permission.** Zagrios and Twenty (@twentyrru) gave permission on a voice call with the project owner, Cameron (camhawk), on Dec 2 2026, on the terms that their licence is copied and they are credited. On Dec 5 2026 the project owner decided the engine may ship in public builds. Their licence texts and notices are kept in `integration/ObeliskCore/` (`LICENSE`, `SOURCES.md`, `CREDITS.md`, README) and in the rows above; the credits are in Settings > Credits, the release notes and the README.
++
+ ## Why GPL-3.0-or-later
+ 
+ The intent is that derivatives stay open source. LGPL deliberately permits
+diff --git a/app/Madeira/licenses/THIRD-PARTY-NOTICES.txt b/app/Madeira/licenses/THIRD-PARTY-NOTICES.txt
+index edb914ef..938b298d 100644
+--- a/app/Madeira/licenses/THIRD-PARTY-NOTICES.txt
++++ b/app/Madeira/licenses/THIRD-PARTY-NOTICES.txt
+@@ -118,3 +118,18 @@ dttdrv and contributors. Thank you.
+ Fourteen Overwatch 2 items (sockets, section-table bound, read-only view copy, selector answer, partial copy, POP fault, x87 flags,
+ x87 and direction-flag context fields, shared-data reads, CPU name, hard-error log, GLOBALROOT paths, and an opt-in bigger code buffer) are ported from MetalSharp-Wine (LGPL-2.1) and MetalSharp's FEX patches (MIT) by
+ BOR1NG (Avery Felts, https://github.com/aaf2tbz). Thank you, BOR1NG.
++
++Wine Linux engine (only in builds that bundle it; build settings
++MADEIRA_OBELISK_CORE_FRAMEWORK / MADEIRA_OBELISK_GUESTFILES / MADEIRA_OBELISK_DXMT_FRAMEWORK):
++written by @twentyrru (https://github.com/User-8753102/madeira-linux), GPL-3.0-or-later,
++with Zagrios's Obelisk, voile-lkd, Neptune and Voile (GPL-3.0), FEX-Emu (MIT), DXMT (MIT) and
++Mesa/virglrenderer (MIT). A build that bundles it is GPL-3.0-only as a whole for the combined
++parts; the Madeira Converter Exception does not cover the engine, the prebuilt frameworks or
++Zagrios's work. Prebuilt files: release assets of tag 0.2.180-eac of
++https://github.com/User-8753102/madeira-linux (engine commit 7226622, branch wine-linux-0.2.180):
++  ObeliskCore-0.2.180-eac.framework.zip  sha256 1a38fc75411d69cdaa01c6dbc1bf3d9738eb7e2c7a121cc5b0dcdf199940f680
++  obelisk-guestfiles-0.2.180-eac.tar.xz  sha256 3742482031fb570fd7865caf6df59bce0563f43da7856a8866c6bc38666cd4aa
++  DXMTNative-0.2.180-eac.framework.zip   sha256 eed0ec5d326c180fa69014bd1660d240810b7c9aed0adfc23612c7033fa3ebf8
++Voile's runtime (Linux Wine, LGPL-2.1-or-later) is not distributed: the app downloads Zagrios's release.
++Permission: voice call with the project owner (Dec 2 2026), terms: copy their licence and credit them;
++the project owner decided on Dec 5 2026 that the engine may ship in public builds.
+diff --git a/integration/ObeliskCore/CREDITS.md b/integration/ObeliskCore/CREDITS.md
+index 23d8a514..1b27551c 100644
+--- a/integration/ObeliskCore/CREDITS.md
++++ b/integration/ObeliskCore/CREDITS.md
+@@ -4,4 +4,6 @@
+ - **Obelisk, voile-lkd (LKD, fexdarwin, wsd), Neptune, Voile, DXMT fork:** Zagrios, https://github.com/Zagrios, GPL-3.0. Voile's runtime is not bundled: the app downloads Zagrios's own release.
+ - **FEX-Emu:** MIT. **Wine (Linux build):** LGPL-2.1-or-later (inside Voile).
+ - `LICENSE` here is the GPL-3.0 text as shipped in the madeira-linux repository. `SOURCES.md` is its list of the upstream commits and patches behind the prebuilt frameworks.
+-- Terms Zagrios and Twenty asked for (voice call with Cameron, Dec 2 2026, personal use, no business): copy their licence and credit them.
++- Permission: Zagrios and Twenty gave it on a voice call with the project owner, Cameron (Dec 2 2026), on the terms that their licence is copied and they are credited. On Dec 5 2026 the project owner decided the engine may ship in public builds.
++- Licence of a build that bundles the engine: GPL-3.0-only as a whole for the combined parts; the Madeira Converter Exception does not cover the engine, the prebuilt frameworks or Zagrios's work.
++- Prebuilt files: release assets of tag 0.2.180-eac of https://github.com/User-8753102/madeira-linux (engine commit 7226622, branch wine-linux-0.2.180); SHA-256s in THIRD-PARTY-NOTICES.md.

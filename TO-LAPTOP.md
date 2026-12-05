@@ -883,3 +883,10 @@ PC is pushing it to fixes/dock-install-dir-samefile/ on this branch (wait for it
 
 ## 2026-12-05 job E: bo3-fex-exec-track (fixes/bo3-fex-exec-track/, FEX only, off env.MADEIRA_FEX_EXEC_TRACK=1; port of armada-os/armada PR 988 patch 0001, GPL-2.0-or-later, credit armada + DroidDeck-Proton)
 OUTSIDE CODE: do the outside-code read-through first (licence/credit, safety, conflicts with our FEX patches), then dry-run on the 188 FEX tree (needs l1-null-guard-3 and tf-syscall-l1-1 already in), compile FEX, catalog entry, add GPL-2.0-or-later notice text to THIRD-PARTY-NOTICES. Reply with step number; say which hunks moved.
+
+## 2026-12-05 REBASE JOB for 189 (Cameron: build waits for these). On the 188 tree + steps 70-75 the PC's dry-runs FAIL at fuzz 0 for:
+- ffs-walk-trace-2 (signal_arm64ec.c hunk 2), then x64-api-bodies (loader.c hunk 2; needs ffs first)
+- guest-regmem (both hunks)
+- bo3-fex-exec-track (FEX Frontend.cpp hunk 4; also do the outside-code read first; GPL-2.0-or-later, keep credit armada + DroidDeck-Proton, THIRD-PARTY-NOTICES text)
+- d3d9-support-df-formats (only the dxmt-patches README hunk fails; drop that hunk)
+All are in fixes/ on this branch (x64-api-bodies, d3d9-support-df-formats at 7eac02b). Rebase each onto the 188 tree, compile (ntdll PE side / ntdll-unix / FEX), catalog entries, give them steps 76+ in FROM-LAPTOP.md, say which hunks moved. The PC applies steps from fork/fix/build-0.2.184 build-0.2.184/patches: push the rebased patches there too (steps.tsv).

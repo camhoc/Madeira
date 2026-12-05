@@ -1,0 +1,140 @@
+From 15b9c3e9c3f5e9005d8bb06350d066304920b735 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 02:24:05 +0000
+Subject: [PATCH] d3d12-dxil-dual-source: compile DXIL pixel shaders for
+ dual-source blending
+
+The SM5 backend compiles a pixel shader against its pipeline's dual-source
+fact (ml1023). The DXIL / Metal Shader Converter path never told the
+converter, so a pipeline blending with a Source1 factor failed with
+"Fragment shader does not write to render target color(0), index(1) that
+is required for blending" and its draws were skipped (The Complex:
+Expedition 0.2.180 log, Subnautica 2).
+
+Off switch: madeira.cfg dxil-dual-source = 0.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QwPPpvoCpNrgwvn4jV5kCJ
+---
+ madeira-d3d12/src/unix/madeira_dxil_cache.h  |  2 ++
+ madeira-d3d12/src/unix/madeira_ir_unix.mm    | 27 +++++++++++++++++++-
+ madeira-d3d12/tests/native/dxil_cache_test.c |  3 ++-
+ 3 files changed, 30 insertions(+), 2 deletions(-)
+
+diff --git a/madeira-d3d12/src/unix/madeira_dxil_cache.h b/madeira-d3d12/src/unix/madeira_dxil_cache.h
+index f43c3dc..d4922b8 100644
+--- a/madeira-d3d12/src/unix/madeira_dxil_cache.h
++++ b/madeira-d3d12/src/unix/madeira_dxil_cache.h
+@@ -85,6 +85,7 @@ struct mad_dxc_env {
+     const char *build_stamp;    /* this service's build: its parameter mapping is code */
+     uint32_t ags_rewrite;       /* ml1149 rewrite enabled */
+     uint32_t compat_flags;      /* compatibility flags handed to the compiler */
++    uint32_t dual_source;       /* d3d12-dxil-dual-source: compiled with dual-source blending forced on */
+ };
+ 
+ static inline void mad_dxc_key(const struct madeira_ir_convert_args *a,
+@@ -103,6 +104,7 @@ static inline void mad_dxc_key(const struct madeira_ir_convert_args *a,
+     mad_dxc_hstr(&s, env->build_stamp, 64);
+     mad_dxc_hu32(&s, env->ags_rewrite);
+     mad_dxc_hu32(&s, env->compat_flags);
++    if (env->dual_source) mad_dxc_hadd(&s, "dsrc", 4);   /* only when set: every existing cache entry keeps its key */
+ 
+     mad_dxc_hu64(&s, a->dxil_len);
+     if (a->dxil && a->dxil_len) mad_dxc_hadd(&s, (const void *)(uintptr_t)a->dxil, (size_t)a->dxil_len);
+diff --git a/madeira-d3d12/src/unix/madeira_ir_unix.mm b/madeira-d3d12/src/unix/madeira_ir_unix.mm
+index 6181af6..cca1fa5 100644
+--- a/madeira-d3d12/src/unix/madeira_ir_unix.mm
++++ b/madeira-d3d12/src/unix/madeira_ir_unix.mm
+@@ -84,7 +84,8 @@
+     X(IRShaderReflectionCopyHullInfo) \
+     X(IRShaderReflectionReleaseHullInfo) \
+     X(IRShaderReflectionCopyDomainInfo) \
+-    X(IRShaderReflectionReleaseDomainInfo)
++    X(IRShaderReflectionReleaseDomainInfo) \
++    X(IRCompilerSetDualSourceBlendingConfiguration)
+ 
+ struct IRFns {
+     void *handle;
+@@ -1583,6 +1584,15 @@ static void mad_dxc_slot_put(uint64_t key, uint64_t check, void *blob, size_t le
+     free(old);
+ }
+ 
++/* d3d12-dxil-dual-source: read once; madeira.cfg dxil-dual-source = 0 goes
++ * back to never telling the converter about dual-source blending. */
++static int mad_dxil_dual_source_enabled(void)
++{
++    static int cached = -1;
++    if (cached < 0) cached = (int)madeira_cfg_int("dxil-dual-source", 1);   /* d3d12-dxil-dual-source: 0 = DXIL pixel shaders are not compiled for dual-source blending (old behaviour) */
++    return cached;
++}
++
+ /* ml1149: read once; madeira.cfg ags-rewrite = 0 turns the rewrite off. */
+ static int mad_ags_enabled(void)
+ {
+@@ -1728,6 +1738,7 @@ extern "C" int madeira_ir_convert_impl(struct madeira_ir_convert_args *a) {
+     int status = MADEIRA_IR_COMPILE_FAILED;
+     const char *entry = (const char *)(uintptr_t)a->entry_point;
+     IRShaderStage stage = IRShaderStageInvalid;
++    int dxil_ds = 0;   /* d3d12-dxil-dual-source */
+     size_t need = 0;
+     const char *nm = NULL;
+     IRVersionedRootSignatureDescriptor desc;
+@@ -1746,6 +1757,14 @@ extern "C" int madeira_ir_convert_impl(struct madeira_ir_convert_args *a) {
+ 
+     /* ml1990: a conversion already done -- by this caller's too-small first
+      * call, or by any earlier run -- is handed back without the compiler. */
++    /* d3d12-dxil-dual-source: the SM5 backend has compiled a pixel shader
++     * against its pipeline's dual-source fact since ml1023; this path never
++     * told the converter, so a DXIL pixel shader blended with a Source1 factor
++     * had no index(1) output and Metal refused the pipeline ("Fragment shader
++     * does not write to render target color(0), index(1) that is required for
++     * blending"). Decided before the cache key, which folds it in. */
++    dxil_ds = a->ps_valid && (a->ps_flags & MADEIRA_IR_PS_DUAL_SOURCE_BLEND) &&
++              g_ir.IRCompilerSetDualSourceBlendingConfiguration && mad_dxil_dual_source_enabled();
+     pthread_once(&g_dxc_once, mad_dxc_init_once);
+     dxc_disk = g_dxc_disk_on;
+     dxc_slot = g_dxc_slot_on;
+@@ -1757,6 +1776,7 @@ extern "C" int madeira_ir_convert_impl(struct madeira_ir_convert_args *a) {
+         env.build_stamp = MAD_SC_BUILD;
+         env.ags_rewrite = (uint32_t)mad_ags_enabled();
+         env.compat_flags = mad_ir_compat_flags();
++        env.dual_source = (uint32_t)dxil_ds;
+         mad_dxc_key(a, &env, &dxc_key, &dxc_check);
+         if (dxc_slot) hit = mad_dxc_slot_take(dxc_key, dxc_check, &hit_len);
+         if (!hit && dxc_disk) {
+@@ -1903,6 +1923,11 @@ extern "C" int madeira_ir_convert_impl(struct madeira_ir_convert_args *a) {
+      * views every such texture as an array to match. The other flags:
+      * mad_ir_compat_flags. */
+     g_ir.IRCompilerSetCompatibilityFlags(compiler, (IRCompatibilityFlags)mad_ir_compat_flags());
++    if (dxil_ds) {   /* d3d12-dxil-dual-source; the converter resets this after each compilation */
++        static int said;
++        g_ir.IRCompilerSetDualSourceBlendingConfiguration(compiler, IRDualSourceBlendingConfigurationForceEnabled);
++        if (!said) { said = 1; fprintf(stderr, "[madeira-ir] d3d12-dxil-dual-source: DXIL pixel shader compiled for dual-source blending (dxil-dual-source = 0 turns this off)\n"); }
++    }
+     a->ret_len2 = 0; a->ret_vs_output_size = 0; a->ret_gs_max_prims = 0; a->ret_gs_payload = 0; a->ret_gs_passthrough = 0;
+     /* the tessellation reflection too: a conversion that does not fill it must not hand back the caller's bytes */
+     a->ret_hs_patches_per_tg = a->ret_hs_threads_per_patch = a->ret_hs_input_cps = a->ret_hs_output_cps = 0;
+diff --git a/madeira-d3d12/tests/native/dxil_cache_test.c b/madeira-d3d12/tests/native/dxil_cache_test.c
+index 8339eea..10d5cd7 100644
+--- a/madeira-d3d12/tests/native/dxil_cache_test.c
++++ b/madeira-d3d12/tests/native/dxil_cache_test.c
+@@ -91,7 +91,7 @@ static void req_fix(struct req *r)
+     if (r->a.layout) r->a.layout = (uint64_t)(uintptr_t)&r->layout;
+ }
+ 
+-static const struct mad_dxc_env g_env = { 0x1234567890abcdefull, "Sep 25 2026 12:00:00", 1, 1 };
++static const struct mad_dxc_env g_env = { 0x1234567890abcdefull, "Sep 25 2026 12:00:00", 1, 1, 0 };
+ 
+ static void key_of(const struct req *r, const struct mad_dxc_env *env, uint64_t *k, uint64_t *c)
+ {
+@@ -208,6 +208,7 @@ static void test_key(void)
+         e = g_env; e.build_stamp = "Sep 25 2026 12:00:01"; expect_diff(&g_base, &e, "build stamp");
+         e = g_env; e.ags_rewrite = 0; expect_diff(&g_base, &e, "AGS rewrite switch");
+         e = g_env; e.compat_flags = 0; expect_diff(&g_base, &e, "compatibility flags");
++        e = g_env; e.dual_source = 1; expect_diff(&g_base, &e, "dual-source blending");
+     }
+     {   /* A table pointing outside the ranges must not read out of bounds. */
+         struct req *x = malloc(sizeof *x);
+-- 
+2.43.0
+

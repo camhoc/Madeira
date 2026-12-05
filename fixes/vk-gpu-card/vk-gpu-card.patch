@@ -1,0 +1,33 @@
+--- a/build/win32u-unix/vulkan_ios.c
++++ b/build/win32u-unix/vulkan_ios.c
+@@ -55,6 +55,10 @@
+  * without BC sampling (A14-A16) gets BC1-BC5/BC7 textures decoded. Passes every other
+  * symbol, and everything when env.MADEIRA_VK_BC_DECODE = 0, through unchanged. */
+ extern void *madeira_vkbc_wrap_sym(const char *name, void *ptr);
++/* [vk-gpu-card] vk_gpu_card_ios.c: with env.MADEIRA_VK_GPU_CARD = 1 (off by default) Vulkan
++ * reports the game's chosen graphics card (vendor, device, name). Passes everything through
++ * unchanged otherwise. Outermost, so it also covers what the BC wrapper returns. */
++extern void *madeira_vkgpu_wrap_sym(const char *name, void *ptr);
+ static void *ios_vulkan_sym(void *handle, const char *name)
+ {
+     void *ptr;
+@@ -64,7 +68,7 @@
+ #else
+     else ptr = NULL;
+ #endif
+-    return madeira_vkbc_wrap_sym(name, ptr);
++    return madeira_vkgpu_wrap_sym(name, madeira_vkbc_wrap_sym(name, ptr));
+ }
+ static int ios_vulkan_close(void *handle)
+ {
+--- a/build/win32u-unix/build.sh
++++ b/build/win32u-unix/build.sh
+@@ -156,6 +156,8 @@
+ # [vk-bc-emul] BC texture emulation for Vulkan GPUs without BC sampling (A14-A16).
+ # vk_bc_emul.c is plain C; the decoder is DXMT's dxmt_bcn (C++, header-only plus BC7 from libdxmt_combined.a).
+ compile_one "$BUILD_DIR/vk_bc_emul.c" "vk_bc_emul"
++# [vk-gpu-card] the game's graphics card choice for Vulkan (off unless env.MADEIRA_VK_GPU_CARD = 1).
++compile_one "$BUILD_DIR/vk_gpu_card_ios.c" "vk_gpu_card_ios"
+ compile_one "$BUILD_DIR/vk_bc6h.c" "vk_bc6h"    # Mesa BC6H decoder (MIT)
+ # dxmt_bcn.cpp is NOT compiled here: libdxmt_combined.a (same app link) already defines dxmt::bcn_bc7_block,
+ # and a second copy would be a duplicate symbol. vk_bc_decode.cpp uses the header + that one function.

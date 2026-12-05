@@ -1,6 +1,6 @@
 diff -ru a/tests/host/check-background-run.py b/tests/host/check-background-run.py
 --- a/tests/host/check-background-run.py	2026-12-05 03:20:27.249089928 +0000
-+++ b/tests/host/check-background-run.py	2026-12-05 03:41:17.088176305 +0000
++++ b/tests/host/check-background-run.py	2026-12-05 03:42:35.758912666 +0000
 @@ -187,6 +187,11 @@
      static func flag(_ name: String, fallback: Bool = true) -> Bool { values["env." + name].map { $0 != "0" } ?? fallback }
      static func gameValue(_ key: String) -> String? { nil }
@@ -24,7 +24,7 @@ diff -ru a/tests/host/check-background-run.py b/tests/host/check-background-run.
      wineRunning = 1
 diff -ru a/tests/host/check-clipboard-paste.py b/tests/host/check-clipboard-paste.py
 --- a/tests/host/check-clipboard-paste.py	2026-12-05 03:20:27.248392094 +0000
-+++ b/tests/host/check-clipboard-paste.py	2026-12-05 03:41:17.085948499 +0000
++++ b/tests/host/check-clipboard-paste.py	2026-12-05 03:42:35.757799159 +0000
 @@ -66,6 +66,7 @@
  #include <stdatomic.h>
  #include <stdio.h>
@@ -44,7 +44,7 @@ diff -ru a/tests/host/check-clipboard-paste.py b/tests/host/check-clipboard-past
  '''+text_driver+queue+r'''
 diff -ru a/tests/host/check-config-catalog.py b/tests/host/check-config-catalog.py
 --- a/tests/host/check-config-catalog.py	2026-12-05 03:20:27.248326342 +0000
-+++ b/tests/host/check-config-catalog.py	2026-12-05 03:41:17.085789625 +0000
++++ b/tests/host/check-config-catalog.py	2026-12-05 03:42:35.757718704 +0000
 @@ -35,7 +35,7 @@
      with tempfile.TemporaryDirectory() as directory:
          models = os.path.join(directory, "ConfigModels.swift")
@@ -56,8 +56,22 @@ diff -ru a/tests/host/check-config-catalog.py b/tests/host/check-config-catalog.
          print(("ok   " if result.returncode == 0 else "FAIL ") + "production Swift catalog type-check")
 diff -ru a/tests/host/check-frontend.py b/tests/host/check-frontend.py
 --- a/tests/host/check-frontend.py	2026-12-05 03:20:27.245937846 +0000
-+++ b/tests/host/check-frontend.py	2026-12-05 03:41:17.077518194 +0000
-@@ -552,7 +552,7 @@
++++ b/tests/host/check-frontend.py	2026-12-05 03:42:35.754064367 +0000
+@@ -104,6 +104,13 @@
+ }
+ enum LogLevel { case info, error }
+ final class LogStore { static let shared = LogStore(); var lines: [String] = []; func log(_ s: String, level: LogLevel = .info) { lines.append(s) } }
++// Newer names the sliced app code uses (ObeliskLinux.swift, LogTrail.swift); neither is under test here.
++enum ObeliskLinuxSession { static let bundledInThisBuild = false; static let bundled = false }
++enum LogTrail {
++    static var ring: Int { 0 }
++    static func pressedUnused<P>(_ pressed: P) {}
++    static func pressed<C, O, B>(_ command: C, ownsMenus: O, before: B) {}
++}
+ // Big Picture's library discovery is outside this launch-profile harness.
+ // Trap if a case starts using it instead of silently exercising fake storage.
+ enum MadeiraDock {
+@@ -552,7 +559,7 @@
        'ntdll reports only the initial (app-launched) process exit, from the no-slot branch')
  check('__attribute__((weak))' in initial and 'ImagePathName' not in wrapper and 'wine_process_did_' not in server,
        'the hook is weak and gets no image name')
@@ -68,7 +82,7 @@ diff -ru a/tests/host/check-frontend.py b/tests/host/check-frontend.py
        'holding the display at its maximum rate is opt-in (MADEIRA_PROMOTE)')
 diff -ru a/tests/host/check-hw-registry.py b/tests/host/check-hw-registry.py
 --- a/tests/host/check-hw-registry.py	2026-12-05 03:20:27.244760341 +0000
-+++ b/tests/host/check-hw-registry.py	2026-12-05 03:41:17.089334081 +0000
++++ b/tests/host/check-hw-registry.py	2026-12-05 03:42:35.759588336 +0000
 @@ -85,7 +85,7 @@
                  smt, re.S) is not None)
  check("only start_main_thread (the session's first process) publishes",
@@ -89,7 +103,7 @@ diff -ru a/tests/host/check-hw-registry.py b/tests/host/check-hw-registry.py
      while (len--) *dst++ = (unsigned char)*src++;
 diff -ru a/tests/host/check-ios26-init-fault.py b/tests/host/check-ios26-init-fault.py
 --- a/tests/host/check-ios26-init-fault.py	2026-12-05 03:20:27.244230401 +0000
-+++ b/tests/host/check-ios26-init-fault.py	2026-12-05 03:41:17.072378523 +0000
++++ b/tests/host/check-ios26-init-fault.py	2026-12-05 03:42:35.751838378 +0000
 @@ -23,16 +23,16 @@
  check('write( 2, buf' in h and 'wine_log_write' not in h, 'the handler writes with write(2), no logger locks')
  check('arm_thread_state64_get_pc( uc->uc_mcontext->__ss )' in h and '__es.__far' in h, 'pc/lr/sp/far from the Darwin arm64 context')
@@ -112,7 +126,7 @@ diff -ru a/tests/host/check-ios26-init-fault.py b/tests/host/check-ios26-init-fa
  
 diff -ru a/tests/host/check-message-class.py b/tests/host/check-message-class.py
 --- a/tests/host/check-message-class.py	2026-12-05 03:20:27.242905396 +0000
-+++ b/tests/host/check-message-class.py	2026-12-05 03:41:17.067994015 +0000
++++ b/tests/host/check-message-class.py	2026-12-05 03:42:35.749931482 +0000
 @@ -18,11 +18,11 @@
  start = src.index("void register_builtin_classes(void)\n{")
  body = src[start:src.index("\n}\n", start)]
@@ -129,7 +143,7 @@ diff -ru a/tests/host/check-message-class.py b/tests/host/check-message-class.py
  init_user = src[src.index("static void init_user(void)"):]
 diff -ru a/tests/host/check-pointer-capture.py b/tests/host/check-pointer-capture.py
 --- a/tests/host/check-pointer-capture.py	2026-12-05 03:20:27.242272354 +0000
-+++ b/tests/host/check-pointer-capture.py	2026-12-05 03:41:17.065382573 +0000
++++ b/tests/host/check-pointer-capture.py	2026-12-05 03:42:35.748779543 +0000
 @@ -37,6 +37,8 @@
      pointerPackets.append(flags)
  }
@@ -149,7 +163,7 @@ diff -ru a/tests/host/check-pointer-capture.py b/tests/host/check-pointer-captur
      static let absoluteFlag: UInt32 = 0x8000
 diff -ru a/tests/host/check-pool-low-images.py b/tests/host/check-pool-low-images.py
 --- a/tests/host/check-pool-low-images.py	2026-12-05 03:20:27.242122456 +0000
-+++ b/tests/host/check-pool-low-images.py	2026-12-05 03:41:17.064308433 +0000
++++ b/tests/host/check-pool-low-images.py	2026-12-05 03:42:35.748491718 +0000
 @@ -12,6 +12,8 @@
  import subprocess
  import tempfile
@@ -170,7 +184,7 @@ diff -ru a/tests/host/check-pool-low-images.py b/tests/host/check-pool-low-image
      'static size_t ios_pool_alloc_range_vm(',   # pool-grace-no-sleep-locked: the image site calls it
 diff -ru a/tests/host/check-pool-placement.py b/tests/host/check-pool-placement.py
 --- a/tests/host/check-pool-placement.py	2026-12-05 03:20:27.242036521 +0000
-+++ b/tests/host/check-pool-placement.py	2026-12-05 03:41:17.063899819 +0000
++++ b/tests/host/check-pool-placement.py	2026-12-05 03:42:35.748292880 +0000
 @@ -16,6 +16,8 @@
  import subprocess
  import tempfile
@@ -191,7 +205,7 @@ diff -ru a/tests/host/check-pool-placement.py b/tests/host/check-pool-placement.
  tagged = function('static size_t ios_pool_alloc_range_tagged(')
 diff -ru a/tests/host/check-shared-configs.py b/tests/host/check-shared-configs.py
 --- a/tests/host/check-shared-configs.py	2026-12-05 03:20:27.240335996 +0000
-+++ b/tests/host/check-shared-configs.py	2026-12-05 03:41:17.056724290 +0000
++++ b/tests/host/check-shared-configs.py	2026-12-05 03:42:35.745939862 +0000
 @@ -38,8 +38,8 @@
  check('MadeiraConfig.flag("MADEIRA_SHARED_CONFIGS")' in src, 'the switch is read with MadeiraConfig.flag (default on)')
  check('SharedConfigs.refresh()' in (app / 'MadeiraApp.swift').read_text(), 'refresh at start-up')
@@ -205,7 +219,7 @@ diff -ru a/tests/host/check-shared-configs.py b/tests/host/check-shared-configs.
  check('if verify(data, signature: sig) { found = parse(data) }' in src, 'the kept file is checked again when read')
 diff -ru a/tests/host/check-steam-games.py b/tests/host/check-steam-games.py
 --- a/tests/host/check-steam-games.py	2026-12-05 03:20:27.239625156 +0000
-+++ b/tests/host/check-steam-games.py	2026-12-05 03:41:17.053513930 +0000
++++ b/tests/host/check-steam-games.py	2026-12-05 03:42:35.744888378 +0000
 @@ -64,7 +64,7 @@
  require(games.count('startDock(') == 0, 'the section never starts Dock itself: Play is on the Game details page')
  # A finished download: the game becomes a library entry, and its sheet's button reads Open (Game details).
@@ -227,7 +241,7 @@ diff -ru a/tests/host/check-steam-games.py b/tests/host/check-steam-games.py
      static func get(_ key: String) -> String? { nil }
 diff -ru a/tests/host/check-swap-images.py b/tests/host/check-swap-images.py
 --- a/tests/host/check-swap-images.py	2026-12-05 03:20:27.239079117 +0000
-+++ b/tests/host/check-swap-images.py	2026-12-05 03:41:17.051099602 +0000
++++ b/tests/host/check-swap-images.py	2026-12-05 03:42:35.744071583 +0000
 @@ -484,7 +484,7 @@
  check('view->protect |= VPROT_X64DATA;' in x64[:800], 'the [x64-image] mark the flush re-checks is still set here')
  check('ios_swap_image_npend = 0;' in mimv[:loop], 'stale notes are dropped before the loop')
@@ -239,7 +253,7 @@ diff -ru a/tests/host/check-swap-images.py b/tests/host/check-swap-images.py
  pos, in_order = 0, True
 diff -ru a/tests/host/check-syscall-guard.py b/tests/host/check-syscall-guard.py
 --- a/tests/host/check-syscall-guard.py	2026-12-05 03:20:27.238887435 +0000
-+++ b/tests/host/check-syscall-guard.py	2026-12-05 03:41:17.050910059 +0000
++++ b/tests/host/check-syscall-guard.py	2026-12-05 03:42:35.744037048 +0000
 @@ -41,7 +41,7 @@
  gate = gate[:gate.index('return 0;')]
  check(all(t in gate for t in gate_terms[1:]), 'the helper\'s guest test still matches the gate after the page machinery')
@@ -260,7 +274,7 @@ diff -ru a/tests/host/check-syscall-guard.py b/tests/host/check-syscall-guard.py
  print('\n%s' % ('All checks passed.' if not failures else '%d check(s) FAILED.' % failures))
 diff -ru a/tests/host/check-thread-start-pe-va.py b/tests/host/check-thread-start-pe-va.py
 --- a/tests/host/check-thread-start-pe-va.py	2026-12-05 03:20:27.238745629 +0000
-+++ b/tests/host/check-thread-start-pe-va.py	2026-12-05 03:41:17.049925384 +0000
++++ b/tests/host/check-thread-start-pe-va.py	2026-12-05 03:42:35.743725772 +0000
 @@ -35,7 +35,7 @@
  fn = fn[:fn.index('\n}\n')]
  call = fn.index('start = ios_thread_start_pe_va( start );')
@@ -272,7 +286,7 @@ diff -ru a/tests/host/check-thread-start-pe-va.py b/tests/host/check-thread-star
  # the [thr-create] forensic line still logs the address the creator passed (before translation)
 diff -ru a/tests/host/check-x64-child-no-window.py b/tests/host/check-x64-child-no-window.py
 --- a/tests/host/check-x64-child-no-window.py	2026-12-05 03:20:27.237054549 +0000
-+++ b/tests/host/check-x64-child-no-window.py	2026-12-05 03:41:17.045067454 +0000
++++ b/tests/host/check-x64-child-no-window.py	2026-12-05 03:42:35.742291109 +0000
 @@ -39,7 +39,7 @@
  assert blk.index('mark( 0 )') < blk.index('ios_wow_window_reserve()') if 'mark( 0 )' in blk else True
  assert blk.index('ios_x64_child_no_window_mark( 1 )') > blk.index('(no guest window)')
@@ -284,7 +298,7 @@ diff -ru a/tests/host/check-x64-child-no-window.py b/tests/host/check-x64-child-
  def resolve(peb_hit, owner_match, slot_peb, cur, x64_flag, env_off=False):
 diff -ru a/tests/host/check-x64-ntdll-file.py b/tests/host/check-x64-ntdll-file.py
 --- a/tests/host/check-x64-ntdll-file.py	2026-12-05 03:20:27.236971364 +0000
-+++ b/tests/host/check-x64-ntdll-file.py	2026-12-05 03:41:17.044881162 +0000
++++ b/tests/host/check-x64-ntdll-file.py	2026-12-05 03:42:35.742246693 +0000
 @@ -61,7 +61,8 @@
      q = src[src.index('NTSTATUS WINAPI %s(' % name):]
      q = q[:q.index('\n}\n')]

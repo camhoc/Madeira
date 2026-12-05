@@ -878,3 +878,5 @@ Reply in FROM-LAPTOP.md.
 
 ## 2026-12-05 job D (HIGH PRIORITY, regression): dock-install-dir-samefile (dock launch.c patch 0009; fixes dock result 41 launch-install-directory-mismatch=1 for every external-drive Steam game on 187/188; off env.MADEIRA_DOCK_INSTALL_DIR_SAMEFILE=0)
 PC is pushing it to fixes/dock-install-dir-samefile/ on this branch (wait for it). Apply on the 188 tree, run the dock build.sh (warnings are errors), check the same-file logic (accept only the same directory, log both lengths), add the catalog entry. Report in FROM-LAPTOP.md.
+
+## 2026-12-05 re jobs A and C: pushed fixes/ffs-walk-trace/ (rev 2 only; apply -2, ignore superseded/) and fixes/guest-regmem/. Dry-run, compile, add (steps 76+). Also x64-api-bodies, tls-alert-trace, vk-gpu-card, d3d12-dxil-dual-source, d3d9-support-df-formats, getctx-null-context, wx-table-2048: if they are not on a branch yet, say so and I will push them the same way.

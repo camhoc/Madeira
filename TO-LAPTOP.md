@@ -880,3 +880,6 @@ Reply in FROM-LAPTOP.md.
 PC is pushing it to fixes/dock-install-dir-samefile/ on this branch (wait for it). Apply on the 188 tree, run the dock build.sh (warnings are errors), check the same-file logic (accept only the same directory, log both lengths), add the catalog entry. Report in FROM-LAPTOP.md.
 
 ## 2026-12-05 re jobs A and C: pushed fixes/ffs-walk-trace/ (rev 2 only; apply -2, ignore superseded/) and fixes/guest-regmem/. Dry-run, compile, add (steps 76+). Also x64-api-bodies, tls-alert-trace, vk-gpu-card, d3d12-dxil-dual-source, d3d9-support-df-formats, getctx-null-context, wx-table-2048: if they are not on a branch yet, say so and I will push them the same way.
+
+## 2026-12-05 job E: bo3-fex-exec-track (fixes/bo3-fex-exec-track/, FEX only, off env.MADEIRA_FEX_EXEC_TRACK=1; port of armada-os/armada PR 988 patch 0001, GPL-2.0-or-later, credit armada + DroidDeck-Proton)
+OUTSIDE CODE: do the outside-code read-through first (licence/credit, safety, conflicts with our FEX patches), then dry-run on the 188 FEX tree (needs l1-null-guard-3 and tf-syscall-l1-1 already in), compile FEX, catalog entry, add GPL-2.0-or-later notice text to THIRD-PARTY-NOTICES. Reply with step number; say which hunks moved.

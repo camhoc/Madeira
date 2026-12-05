@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # apply-delta-0.3.1.sh <0.2.186 Madeira source root>
 #
-# PRIVATE TEST BUILD (Wine Linux engine): never a public build. Applies the 0.3.1 steps (build-0.3.1/steps.tsv) in order to the 0.2.186 source the PC built 183 from
+# Wine Linux engine build (public builds allowed since Dec 5 2026, project owner; a public release still needs Cameron's OK and a sweep). Applies the 0.3.1 steps (build-0.3.1/steps.tsv) in order to the 0.2.186 source the PC built 183 from
 # (= 0.2.182 + apply-delta-0.2.183.sh). Same rules as before: --fuzz=0; a step that already
 # reverse-applies is SKIPPED and logged; anything else that does not apply exactly stops the script, nothing after
 # it is touched. Then sets the version to 0.3.1 / build 301 in the Xcode project. Log: <root>/apply-delta-0.3.1.log.

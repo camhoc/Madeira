@@ -1,6 +1,6 @@
-# BUILD BRIEF: 0.3.1 PRIVATE TEST (Wine Linux engine on the 0.2.186 tree), Dec 2
+# BUILD BRIEF: 0.3.1 (Wine Linux engine on the 0.2.186 tree), Dec 2; public-build status updated Dec 5
 
-**Private test only. Never public, never posted, never listed in dev-update** (Cameron, Dec 2: merge into ours first, then we post). Licence settled Dec 2 (Cameron): Zagrios and Twenty agreed on a voice call; their terms are only "copy our licence and credit us" (step 03). Voice only, nothing in writing.
+**Status (Dec 5 2026):** the project owner decided on Dec 5 (04:16Z, "The Wine Linux engine can ship publicly.") that the engine may ship in public builds; the same steps are in the regular nightly line as fix/build-0.2.184 steps 60-65 (188), with the notices made public-ready in step 73. A public release still needs Cameron's OK and a passing sweep. Permission: Zagrios and Twenty (@twentyrru) agreed on a voice call with Cameron (Dec 2 2026), on the terms that their licence is copied and they are credited (step 03). Engine: @twentyrru, https://github.com/User-8753102/madeira-linux, release 0.2.180-eac, commit 7226622 (branch wine-linux-0.2.180), GPL-3.0-or-later. A build that bundles the engine is GPL-3.0-only as a whole for the combined parts; the Madeira Converter Exception does not cover the engine, the prebuilt frameworks or Zagrios's work.
 
 Replaces fix/build-0.3.0 (183 base). Same engine, now on the newest tree, plus the delta of the player's 0.2.181-eac release.
 Author of the engine: **@twentyrru / "Twenty"** (github.com/User-8753102/madeira-linux). Credit stays in THIRD-PARTY-NOTICES.md (step 01) and Settings > Credits (step 02), with Zagrios (Voile, voile-lkd, Neptune), Obelisk and FEX.

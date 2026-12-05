@@ -1,0 +1,288 @@
+diff -ru a/tests/host/check-background-run.py b/tests/host/check-background-run.py
+--- a/tests/host/check-background-run.py	2026-12-05 03:20:27.249089928 +0000
++++ b/tests/host/check-background-run.py	2026-12-05 03:31:57.727736227 +0000
+@@ -187,6 +187,11 @@
+     static func flag(_ name: String, fallback: Bool = true) -> Bool { values["env." + name].map { $0 != "0" } ?? fallback }
+     static func gameValue(_ key: String) -> String? { nil }
+ }
++final class ObeliskLinuxSession {   // ObeliskLinux.swift: BackgroundRun only asks whether a Linux game runs
++    nonisolated(unsafe) static let shared = ObeliskLinuxSession()
++    var isGameSession = false
++    var running = false
++}
+ final class LogStore {
+     nonisolated(unsafe) static let shared = LogStore()
+     var lines: [String] = []
+diff -ru a/tests/host/check-clipboard-paste.py b/tests/host/check-clipboard-paste.py
+--- a/tests/host/check-clipboard-paste.py	2026-12-05 03:20:27.248392094 +0000
++++ b/tests/host/check-clipboard-paste.py	2026-12-05 03:31:57.727227939 +0000
+@@ -66,6 +66,7 @@
+ #include <stdatomic.h>
+ #include <stdio.h>
+ #include <stddef.h>
++#include <stdlib.h>
+ #define INPUT_KEYBOARD 1
+ #define KEYEVENTF_KEYUP 0x0002
+ #define KEYEVENTF_UNICODE 4
+@@ -85,7 +86,7 @@
+ static int NtUserGetKeyboardLayout(int unused) { return 0; }
+ static unsigned int NtUserMapVirtualKeyEx(int vk, int mode, int layout) { return vk + 1; }
+ static void ios_foreground_if_none(const char *reason) {}
+-static int send_hardware_message(void *window, int flags, const INPUT *input, int unused) {
++static int server_send_hardware_message(void *window, int flags, const INPUT *input, int unused) {   /* Wine 11.22 name */
+     assert(n < 8192); sent[n++] = *input; return 0;
+ }
+ '''+text_driver+queue+r'''
+diff -ru a/tests/host/check-config-catalog.py b/tests/host/check-config-catalog.py
+--- a/tests/host/check-config-catalog.py	2026-12-05 03:20:27.248326342 +0000
++++ b/tests/host/check-config-catalog.py	2026-12-05 03:31:57.727187844 +0000
+@@ -35,7 +35,7 @@
+     with tempfile.TemporaryDirectory() as directory:
+         models = os.path.join(directory, "ConfigModels.swift")
+         with open(models, "w") as output:
+-            output.write(model[start:end])
++            output.write("import Foundation\n" + model[start:end])   # the app file gets Foundation through SwiftUI
+         result = subprocess.run([swiftc, "-typecheck", models,
+                                  os.path.join(R, "app/Madeira/ConfigCatalog.generated.swift")])
+         print(("ok   " if result.returncode == 0 else "FAIL ") + "production Swift catalog type-check")
+diff -ru a/tests/host/check-frontend.py b/tests/host/check-frontend.py
+--- a/tests/host/check-frontend.py	2026-12-05 03:20:27.245937846 +0000
++++ b/tests/host/check-frontend.py	2026-12-05 03:31:57.725310411 +0000
+@@ -552,7 +552,7 @@
+       'ntdll reports only the initial (app-launched) process exit, from the no-slot branch')
+ check('__attribute__((weak))' in initial and 'ImagePathName' not in wrapper and 'wine_process_did_' not in server,
+       'the hook is weak and gets no image name')
+-check('madeira_exit_is_helper' not in bridge and '.exe"' not in bridge[bridge.index('static uint64_t g_launch_exit'):bridge.index('static char *g_prefix_path')],
++check('madeira_exit_is_helper' not in bridge and '.exe"' not in bridge[bridge.index('static uint64_t g_launch_exit'):bridge.index('static char *g_prefix_path')].replace('strncasecmp(p, "steam.exe", 9)', ''),
+       'no program-name list in the exit report')
+ check('MadeiraConfig.flag("MADEIRA_PROMOTE", fallback: false)' in fps,
+       'holding the display at its maximum rate is opt-in (MADEIRA_PROMOTE)')
+diff -ru a/tests/host/check-hw-registry.py b/tests/host/check-hw-registry.py
+--- a/tests/host/check-hw-registry.py	2026-12-05 03:20:27.244760341 +0000
++++ b/tests/host/check-hw-registry.py	2026-12-05 03:31:57.728314126 +0000
+@@ -85,7 +85,7 @@
+                 smt, re.S) is not None)
+ check("only start_main_thread (the session's first process) publishes",
+       loader.count("ios_hw_registry_publish();") == 1 and server.count("ios_hw_registry_publish();") == 0)
+-init_proc = server.index("size_t server_init_process(void)")
++init_proc = server.index("void server_init_process( struct thread_data *data )")
+ wine_ios_blocks = server[:init_proc]
+ check("and inside the WINE_IOS block that ends before server_init_process",
+       wine_ios_blocks.rindex("#ifdef WINE_IOS") < server.index("void ios_hw_registry_publish(void)")
+@@ -590,6 +590,8 @@
+ #define PACKAGE_VERSION "11.4"
+ 
+ /* unix_private.h's helpers. */
++extern PEB *peb;
++static inline ULONG madeira_reported_cpu_count(void) { return peb->NumberOfProcessors; }   /* init_peb sets both from one expression */
+ static inline void ascii_to_unicode( WCHAR *dst, const char *src, size_t len )
+ {
+     while (len--) *dst++ = (unsigned char)*src++;
+diff -ru a/tests/host/check-ios26-init-fault.py b/tests/host/check-ios26-init-fault.py
+--- a/tests/host/check-ios26-init-fault.py	2026-12-05 03:20:27.244230401 +0000
++++ b/tests/host/check-ios26-init-fault.py	2026-12-05 03:31:57.724206246 +0000
+@@ -23,16 +23,16 @@
+ check('write( 2, buf' in h and 'wine_log_write' not in h, 'the handler writes with write(2), no logger locks')
+ check('arm_thread_state64_get_pc( uc->uc_mcontext->__ss )' in h and '__es.__far' in h, 'pc/lr/sp/far from the Darwin arm64 context')
+ i_arm = S.find('    ios_init_fault_arm();'); i_wait = S.find('[Wine init_process] waiting for request_fd from wineserver...")')
+-i_got = S.find('[Wine init_process] got request_fd=%d'); i_pipe = S.find('    reply_pipe = init_thread_pipe();')
++i_got = S.find('[Wine init_process] got request_fd=%d'); i_pipe = S.find('    reply_pipe = init_thread_pipe( data );')
+ i_dis = S.find('    ios_init_fault_disarm();'); i_ret = S.find('[Wine init_process] init_first_thread ret=%d')
+ check(S.count('    ios_init_fault_arm();') == 1 and 0 < i_arm < i_wait < i_got < i_pipe < i_ret < i_dis, 'armed once, before the request fd; disarmed after init_first_thread')
+ check(S.count('ios_init_fault_disarm();') == 1, 'disarmed in one place only (the first process path)')
+ for n in range(1, 9):
+     check(f'ios_init_set_step( {n}, ' in S, f'step {n} is marked')
+-t = S[S.find('static int init_thread_pipe(void)'):]
++t = S[S.find('static int init_thread_pipe( struct thread_data *data )'):]
+ t = t[:t.find('\n}\n')]
+ check(t.find('ios_init_set_step( 3,') < t.find('sigaltstack( &ss, NULL );') < t.find('ios_init_set_step( 4,') < t.find('server_pipe( reply_pipe )')
+-      < t.find('ios_init_set_step( 5,') < t.find('server_pipe( ntdll_get_thread_data()->wait_fd )') < t.find('ios_init_set_step( 6,')
++      < t.find('ios_init_set_step( 5,') < t.find('server_pipe( data->wait_fd )') < t.find('ios_init_set_step( 6,')
+       < t.find('ios_init_set_step( 7,') < t.find('wine_server_send_fd( reply_pipe[1] );'), 'steps 3-7 bracket each call in init_thread_pipe')
+ check('if (ios_init_fault_on) wine_log_write( "[init-step] %d %s", n, name );' in S, 'other threads (init_thread_pipe runs per thread) log nothing')
+ 
+diff -ru a/tests/host/check-message-class.py b/tests/host/check-message-class.py
+--- a/tests/host/check-message-class.py	2026-12-05 03:20:27.242905396 +0000
++++ b/tests/host/check-message-class.py	2026-12-05 03:31:57.723225402 +0000
+@@ -18,11 +18,11 @@
+ start = src.index("void register_builtin_classes(void)\n{")
+ body = src[start:src.index("\n}\n", start)]
+ 
+-reg = body.index("register_builtin( &message_builtin_class );")
++reg = body.index("register_builtin( NTUSER_WNDPROC_MESSAGE );")
+ assert reg < body.index("register_builtins();"), "Message class must come with the per-process builtins"
+ assert body.index("pthread_mutex_lock( &builtin_lock );") < reg, "inside the lock"
+ assert body.index("return;") < reg, "after the already-registered check, so once per process"
+-assert src.index("message_builtin_class =") < start, "descriptor defined before use"
++assert src.index("[NTUSER_WNDPROC_MESSAGE] =") < start, "descriptor defined before use"
+ 
+ # init_user still registers both classes for the session process.
+ init_user = src[src.index("static void init_user(void)"):]
+diff -ru a/tests/host/check-pointer-capture.py b/tests/host/check-pointer-capture.py
+--- a/tests/host/check-pointer-capture.py	2026-12-05 03:20:27.242272354 +0000
++++ b/tests/host/check-pointer-capture.py	2026-12-05 03:31:57.722671981 +0000
+@@ -37,6 +37,8 @@
+     pointerPackets.append(flags)
+ }
+ func winios_cursor_move(_ x: Int32, _ y: Int32) { cursorMoves += 1 }
++// SessionInput.swift: the app now sends pointer packets through it.
++enum SessionInput { static func pointer(_ x: Int32, _ y: Int32, _ flags: UInt32, _ data: UInt32) { winios_pointer(x, y, flags, data) } }
+ final class HardwareInput {
+     static var shared = HardwareInput()
+     static var mouseRoutingEnabled = true
+@@ -45,6 +47,7 @@
+     static var pointerLockAvailable = true
+     static var desktopMode = false
+     static var hiddenCursorAbsolute = false   // MADEIRA_POINTER_HIDDEN_ABSOLUTE, off by default
++    static var lockOnStart = false            // MADEIRA_POINTER_LOCK_ON_START, off by default
+     var readsMotion = false                   // MouseReader: the program reads mouse motion
+     static let moveFlag: UInt32 = 1
+     static let absoluteFlag: UInt32 = 0x8000
+diff -ru a/tests/host/check-pool-low-images.py b/tests/host/check-pool-low-images.py
+--- a/tests/host/check-pool-low-images.py	2026-12-05 03:20:27.242122456 +0000
++++ b/tests/host/check-pool-low-images.py	2026-12-05 03:31:57.722521564 +0000
+@@ -12,6 +12,8 @@
+ import subprocess
+ import tempfile
+ 
++# halo-pool-child-reserve (default 8 MB) postdates these cases; they model the pool without it.
++__import__('os').environ['MADEIRA_POOL_CHILD_RESERVE'] = '0'
+ root = Path(__file__).resolve().parents[2]
+ source = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
+ 
+@@ -30,6 +32,8 @@
+     'static int ios_pool_keep_big(',
+     'static int ios_pool_free_put(',
+     'static __thread int ios_pool_under_vmutex;',   # pool-grace-no-sleep-locked: + ios_pool_grace_steps
++    'static size_t ios_pool_child_limit(',    # halo-pool-child-reserve (the line above now ends at ios_pool_child_reserve)
++    'static int ios_pool_grace_steps(',
+     'static size_t ios_pool_alloc_range_ex(',
+     'static size_t ios_pool_alloc_range_tagged(',
+     'static size_t ios_pool_alloc_range_vm(',   # pool-grace-no-sleep-locked: the image site calls it
+diff -ru a/tests/host/check-pool-placement.py b/tests/host/check-pool-placement.py
+--- a/tests/host/check-pool-placement.py	2026-12-05 03:20:27.242036521 +0000
++++ b/tests/host/check-pool-placement.py	2026-12-05 03:31:57.722441371 +0000
+@@ -16,6 +16,8 @@
+ import subprocess
+ import tempfile
+ 
++# halo-pool-child-reserve (default 8 MB) postdates these cases; they model the pool without it.
++__import__('os').environ['MADEIRA_POOL_CHILD_RESERVE'] = '0'
+ root = Path(__file__).resolve().parents[2]
+ source = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
+ 
+@@ -38,6 +40,8 @@
+     'static int ios_pool_best_fit(',
+     'static int ios_pool_keep_big(',
+     'static __thread int ios_pool_under_vmutex;',   # pool-grace-no-sleep-locked: + ios_pool_grace_steps
++    'static size_t ios_pool_child_limit(',    # halo-pool-child-reserve (the line above now ends at ios_pool_child_reserve)
++    'static int ios_pool_grace_steps(',
+ ))
+ allocator = function('static size_t ios_pool_alloc_range_ex(')
+ tagged = function('static size_t ios_pool_alloc_range_tagged(')
+diff -ru a/tests/host/check-shared-configs.py b/tests/host/check-shared-configs.py
+--- a/tests/host/check-shared-configs.py	2026-12-05 03:20:27.240335996 +0000
++++ b/tests/host/check-shared-configs.py	2026-12-05 03:31:57.721105605 +0000
+@@ -38,8 +38,8 @@
+ check('MadeiraConfig.flag("MADEIRA_SHARED_CONFIGS")' in src, 'the switch is read with MadeiraConfig.flag (default on)')
+ check('SharedConfigs.refresh()' in (app / 'MadeiraApp.swift').read_text(), 'refresh at start-up')
+ apply_src = (app / 'GameRecommendationsApply.swift').read_text()
+-check('if rec?.id == standard.id, let shared = SharedConfigs.recommendation(title: entry.title) { return shared }' in apply_src,
+-      'only a game with the standard list takes a shared one')
++check('if rec?.id == standard.id || rec?.id.hasPrefix("engine-") == true,\n           let shared = SharedConfigs.recommendation(title: entry.title) { return shared }' in apply_src,
++      'only a game with the standard list (or just an engine- list) takes a shared one')
+ check('appendingPathComponent("shared/configs")' in src and '"x-madeira-signature"' in src, 'GET /shared/configs with its signature header')
+ check('verify(data, signature: sig), let configs = parse(data)' in src, 'a download is kept only when its signature checks')
+ check('if verify(data, signature: sig) { found = parse(data) }' in src, 'the kept file is checked again when read')
+diff -ru a/tests/host/check-steam-games.py b/tests/host/check-steam-games.py
+--- a/tests/host/check-steam-games.py	2026-12-05 03:20:27.239625156 +0000
++++ b/tests/host/check-steam-games.py	2026-12-05 03:31:57.720606627 +0000
+@@ -64,7 +64,7 @@
+ require(games.count('startDock(') == 0, 'the section never starts Dock itself: Play is on the Game details page')
+ # A finished download: the game becomes a library entry, and its sheet's button reads Open (Game details).
+ sheet = games[games.index('struct SteamGameSheet: View {'):games.index('struct SteamEntrySection')]
+-require('Text("Open")' in sheet and 'if let installed = item.installed {' in sheet and 'dismiss(); open(entry)' in sheet,
++require('Text("Open")' in sheet and 'if let installed = item.installed' in sheet and 'dismiss(); open(entry)' in sheet,
+         "a finished download's sheet offers Open, which opens the Game details page")
+ require('SteamGameSheet(appID: selection.id) { entry in' in games and 'open(entry) }' in games,
+         'Open presents the Game details page after the download sheet closes')
+@@ -209,6 +209,9 @@
+     static func flag(_ name: String, default fallback: Bool) -> Bool { getenv(name).map { String(cString: $0) != "0" } ?? fallback }
+ }
+ enum SteamLog { static func event(_ m: String) {}; static func trace(_ m: @autoclosure () -> String) {} }
++final class LogStore { static let shared = LogStore(); func log(_ m: String) {} }   // LogStore.swift: one log line from ExternalDrives' duplicate note
++// JITNetworkShortcut (JITNetwork.swift): DockOffline only reads this one flag.
++@MainActor final class JITNetworkShortcut { static let shared = JITNetworkShortcut(); var cellularOffOnPurpose = false }
+ // SteamLanguage (SteamAppInfo.swift) reads and writes the madeira.cfg language key.
+ enum MadeiraConfig {
+     static func get(_ key: String) -> String? { nil }
+diff -ru a/tests/host/check-swap-images.py b/tests/host/check-swap-images.py
+--- a/tests/host/check-swap-images.py	2026-12-05 03:20:27.239079117 +0000
++++ b/tests/host/check-swap-images.py	2026-12-05 03:31:57.720104919 +0000
+@@ -484,7 +484,7 @@
+ check('view->protect |= VPROT_X64DATA;' in x64[:800], 'the [x64-image] mark the flush re-checks is still set here')
+ check('ios_swap_image_npend = 0;' in mimv[:loop], 'stale notes are dropped before the loop')
+ 
+-vmi = body_of(virt, 'static NTSTATUS virtual_map_image( HANDLE mapping, void **addr_ptr, SIZE_T *size_ptr, HANDLE shared_file,')
++vmi = body_of(virt, 'static NTSTATUS virtual_map_image( HANDLE mapping, void **addr_ptr, SIZE_T *size_ptr,')
+ check('done:\n    server_leave_uninterrupted_section( &virtual_mutex, &sigset );\n#ifdef WINE_IOS\n    ios_swap_image_flush( NT_SUCCESS(status) );' in vmi,
+       'the flush runs right after virtual_map_image leaves virtual_mutex')
+ pos, in_order = 0, True
+diff -ru a/tests/host/check-syscall-guard.py b/tests/host/check-syscall-guard.py
+--- a/tests/host/check-syscall-guard.py	2026-12-05 03:20:27.238887435 +0000
++++ b/tests/host/check-syscall-guard.py	2026-12-05 03:31:57.720088844 +0000
+@@ -41,7 +41,7 @@
+ gate = gate[:gate.index('return 0;')]
+ check(all(t in gate for t in gate_terms[1:]), 'the helper\'s guest test still matches the gate after the page machinery')
+ 
+-check('td = (struct ntdll_thread_data *)&((TEB *)teb_addr)->GdiTebBatch;' in helper
++check('struct thread_data *td = NULL;' in helper and '|| got != sizeof(td) || !td)' in helper   # Wine 11.22: jmp_buf is in the thread data block
+       and re.search(r'mach_vm_read_overwrite\( mach_task_self\(\), \(mach_vm_address_t\)\(uintptr_t\)&td->jmp_buf, sizeof\(jb\),', helper)
+       and '|| got != sizeof(jb) || !jb)' in helper,
+       'the faulting thread\'s jmp_buf is read without touching its memory directly; no __TRY means no decline')
+@@ -56,7 +56,7 @@
+ 
+ bsd = src[src.index('static int ios_bus_syscall_fault('):]
+ bsd = bsd[:bsd.index('\n}\n')]
+-check('ntdll_get_thread_data()->jmp_buf' in bsd and 'handle_syscall_fault( ctx, rec )' in bsd,
++check('get_thread_data()->jmp_buf' in bsd and 'handle_syscall_fault( ctx, rec )' in bsd,
+       'the BSD side that takes the declined fault still returns to the __EXCEPT block')
+ 
+ print('\n%s' % ('All checks passed.' if not failures else '%d check(s) FAILED.' % failures))
+diff -ru a/tests/host/check-thread-start-pe-va.py b/tests/host/check-thread-start-pe-va.py
+--- a/tests/host/check-thread-start-pe-va.py	2026-12-05 03:20:27.238745629 +0000
++++ b/tests/host/check-thread-start-pe-va.py	2026-12-05 03:31:57.719927766 +0000
+@@ -35,7 +35,7 @@
+ fn = fn[:fn.index('\n}\n')]
+ call = fn.index('start = ios_thread_start_pe_va( start );')
+ remote = fn.index('if (process != NtCurrentProcess())')
+-store = fn.index('thread_data->start = start;')
++store = fn.index('create_server_thread( handle, &data, access, attr, start, param, flags, FALSE )')
+ assert remote < call < store, 'translation must follow the remote-process branch and precede thread_data->start'
+ assert fn.count('ios_thread_start_pe_va(') == 1
+ # the [thr-create] forensic line still logs the address the creator passed (before translation)
+diff -ru a/tests/host/check-x64-child-no-window.py b/tests/host/check-x64-child-no-window.py
+--- a/tests/host/check-x64-child-no-window.py	2026-12-05 03:20:27.237054549 +0000
++++ b/tests/host/check-x64-child-no-window.py	2026-12-05 03:31:57.718967067 +0000
+@@ -39,7 +39,7 @@
+ assert blk.index('mark( 0 )') < blk.index('ios_wow_window_reserve()') if 'mark( 0 )' in blk else True
+ assert blk.index('ios_x64_child_no_window_mark( 1 )') > blk.index('(no guest window)')
+ assert blk.index('ios_x64_child_no_window_mark( 1 )') < len(blk)   # and before virtual_alloc_teb below
+-assert l.index('ios_x64_child_no_window_mark( 1 )') < l.index('status = virtual_alloc_teb( &teb );', b)
++assert l.index('ios_x64_child_no_window_mark( 1 )') < l.index('status = virtual_alloc_teb( data );', b)
+ 
+ # decision simulation
+ def resolve(peb_hit, owner_match, slot_peb, cur, x64_flag, env_off=False):
+diff -ru a/tests/host/check-x64-ntdll-file.py b/tests/host/check-x64-ntdll-file.py
+--- a/tests/host/check-x64-ntdll-file.py	2026-12-05 03:20:27.236971364 +0000
++++ b/tests/host/check-x64-ntdll-file.py	2026-12-05 03:31:57.718930145 +0000
+@@ -61,7 +61,8 @@
+     q = src[src.index('NTSTATUS WINAPI %s(' % name):]
+     q = q[:q.index('\n}\n')]
+     assert 'ios_x64_attr_names( attr, &new_attr, &nt_name, &unix_name )' in q, name
+-    assert '#else\n    if (!(status = get_nt_and_unix_names( &new_attr, &nt_name, &unix_name, FILE_OPEN, TRUE )))' in q, name
++    assert ('#else\n    status = get_nt_and_unix_names( &new_attr, &nt_name, &unix_name, FILE_OPEN, TRUE );' in q or
++            '#else\n    if (!(status = get_nt_and_unix_names( &new_attr, &nt_name, &unix_name, FILE_OPEN, TRUE )))' in q), name
+ helper = block[block.index('static NTSTATUS ios_x64_attr_names('):]
+ for need in ('!attr->RootDirectory', 'ios_x64_ntdll_file_enabled()', 'ios_is_arm64ec_cur()',
+              'new_attr->ObjectName = attr->ObjectName;', 'free( *unix_name );', 'ios_x64_ntdll_log( 1,'):

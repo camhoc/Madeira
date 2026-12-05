@@ -84,7 +84,8 @@
     X(IRShaderReflectionCopyHullInfo) \
     X(IRShaderReflectionReleaseHullInfo) \
     X(IRShaderReflectionCopyDomainInfo) \
-    X(IRShaderReflectionReleaseDomainInfo)
+    X(IRShaderReflectionReleaseDomainInfo) \
+    X(IRCompilerSetDualSourceBlendingConfiguration)
 
 struct IRFns {
     void *handle;
@@ -1583,6 +1584,15 @@ static void mad_dxc_slot_put(uint64_t key, uint64_t check, void *blob, size_t le
     free(old);
 }
 
+/* d3d12-dxil-dual-source: read once; madeira.cfg dxil-dual-source = 0 goes
+ * back to never telling the converter about dual-source blending. */
+static int mad_dxil_dual_source_enabled(void)
+{
+    static int cached = -1;
+    if (cached < 0) cached = (int)madeira_cfg_int("dxil-dual-source", 1);   /* d3d12-dxil-dual-source: 0 = DXIL pixel shaders are not compiled for dual-source blending (old behaviour) */
+    return cached;
+}
+
 /* ml1149: read once; madeira.cfg ags-rewrite = 0 turns the rewrite off. */
 static int mad_ags_enabled(void)
 {
@@ -1728,6 +1738,7 @@ extern "C" int madeira_ir_convert_impl(struct madeira_ir_convert_args *a) {
     int status = MADEIRA_IR_COMPILE_FAILED;
     const char *entry = (const char *)(uintptr_t)a->entry_point;
     IRShaderStage stage = IRShaderStageInvalid;
+    int dxil_ds = 0;   /* d3d12-dxil-dual-source */
     size_t need = 0;
     const char *nm = NULL;
     IRVersionedRootSignatureDescriptor desc;
@@ -1746,6 +1757,14 @@ extern "C" int madeira_ir_convert_impl(struct madeira_ir_convert_args *a) {
 
     /* ml1990: a conversion already done -- by this caller's too-small first
      * call, or by any earlier run -- is handed back without the compiler. */
+    /* d3d12-dxil-dual-source: the SM5 backend has compiled a pixel shader
+     * against its pipeline's dual-source fact since ml1023; this path never
+     * told the converter, so a DXIL pixel shader blended with a Source1 factor
+     * had no index(1) output and Metal refused the pipeline ("Fragment shader
+     * does not write to render target color(0), index(1) that is required for
+     * blending"). Decided before the cache key, which folds it in. */
+    dxil_ds = a->ps_valid && (a->ps_flags & MADEIRA_IR_PS_DUAL_SOURCE_BLEND) &&
+              g_ir.IRCompilerSetDualSourceBlendingConfiguration && mad_dxil_dual_source_enabled();
     pthread_once(&g_dxc_once, mad_dxc_init_once);
     dxc_disk = g_dxc_disk_on;
     dxc_slot = g_dxc_slot_on;
@@ -1757,6 +1776,7 @@ extern "C" int madeira_ir_convert_impl(struct madeira_ir_convert_args *a) {
         env.build_stamp = MAD_SC_BUILD;
         env.ags_rewrite = (uint32_t)mad_ags_enabled();
         env.compat_flags = mad_ir_compat_flags();
+        env.dual_source = (uint32_t)dxil_ds;
         mad_dxc_key(a, &env, &dxc_key, &dxc_check);
         if (dxc_slot) hit = mad_dxc_slot_take(dxc_key, dxc_check, &hit_len);
         if (!hit && dxc_disk) {
@@ -1903,6 +1923,11 @@ extern "C" int madeira_ir_convert_impl(struct madeira_ir_convert_args *a) {
      * views every such texture as an array to match. The other flags:
      * mad_ir_compat_flags. */
     g_ir.IRCompilerSetCompatibilityFlags(compiler, (IRCompatibilityFlags)mad_ir_compat_flags());
+    if (dxil_ds) {   /* d3d12-dxil-dual-source; the converter resets this after each compilation */
+        static int said;
+        g_ir.IRCompilerSetDualSourceBlendingConfiguration(compiler, IRDualSourceBlendingConfigurationForceEnabled);
+        if (!said) { said = 1; fprintf(stderr, "[madeira-ir] d3d12-dxil-dual-source: DXIL pixel shader compiled for dual-source blending (dxil-dual-source = 0 turns this off)\n"); }
+    }
     a->ret_len2 = 0; a->ret_vs_output_size = 0; a->ret_gs_max_prims = 0; a->ret_gs_payload = 0; a->ret_gs_passthrough = 0;
     /* the tessellation reflection too: a conversion that does not fill it must not hand back the caller's bytes */
     a->ret_hs_patches_per_tg = a->ret_hs_threads_per_patch = a->ret_hs_input_cps = a->ret_hs_output_cps = 0;

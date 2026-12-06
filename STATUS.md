@@ -1,9 +1,10 @@
-# Laptop status, 2026-12-06T08:17Z (UTC)
+# Laptop status, 2026-12-06T21:08Z (UTC)
 
-Now: idle
+Now: job L: inventory of default-off fixes
 
 Finished since last update:
-- steps 85-88 (jobs I, J rev 2, K) pushed to fix/build-0.2.184
+- step 89 external-validate-stat (job M)
+- steps 85-88 (I, J rev 2, K)
 
 Left in the queue (0):
 

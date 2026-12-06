@@ -1817,3 +1817,32 @@ Status: DONE
 - New catalog entry env.MADEIRA_EXTERNAL_STAT_VALIDATE (default 1). New check-external-validate-stat.py (PASS). check-external-storage and check-external-mount-wait: PASS.
 - **Still exposed** (as the README says): `URL(resolvingBookmarkData:)` runs right before validateRoot in mountAll and may also go through CoreServices on a stuck drive. If the black screen comes back, look there next.
 - Rebuild: app. Next: job L. (I, J and K are already in as 85-88.)
+
+## 2026-12-06T21:21Z job L test-defaults: DONE as step 90 on fix/build-0.2.184. Order M, I, J, K, L is complete: 85-90.
+**Inventory:** docs/test-defaults-inventory.tsv. It covers 177 keys new since 0.2.180, each checked against the code that reads it, plus the named extras. 29 were off by default.
+- **ON in test builds (24 switches):**
+  - 12 ON-safe: dbgcore stub, EC_VMETA_LOAD_FENCE, GNUTLS_NO_CHACHA20, D3D12_NEW_OPTIONS, DXMT_D11_TEX_TRACE, NEEDLE_SCAN, FAULT_ADDR_LOG, FFS_WALK_TRACE, GUEST_REGMEM, KK_SHAPE_PROBE, GL_TRAP_MISSING, IMAGE_PATCH_TRACE=3.
+  - 10 ON-risky: EC_KEEP_JIT_REGS, EC_SMC_BLOCK, WOW_JIT_INVAL, WOW_PLACEHOLDER_KEEP, EA_STEAM_SOURCE, APC_KEEP_INPROC (the Explorer desktop hung with it before), X64_API_BODIES (+ffs-walk-trace), FEX_EXEC_TRACK, FEX_DISKCACHE, KK_METAL_ARCHIVE.
+  - 2 helper values that go with FEX_DISKCACHE: FILEMAPPING=0 and MAXFILESIZE=256MB.
+- **Left OFF (8), with reasons:**
+  - Bypasses, never on: JIT_ALIAS_RELEASE, FEX_DECODE_PAST_CALL.
+  - NDR_PROBE: prints false "BAD" lines.
+  - pool-addr-probe: a probe meant for one launch.
+  - **Cameron to decide:**
+    - RAW_ABS_DELTA: a Batman-only hack that makes the camera jump in mouse-look games.
+    - DOCK_CLIENT_RESEED: only shows a repair button.
+    - oversize-reserve-top and pool-pair-below: plain cfg keys that C reads at image load, before the app can set anything. Turning them on would need a C-side test default.
+- **Not in the laptop tree:** tls-alert-trace, vk-gpu-card, kk-bg-compile (needs KK_METAL_ARCHIVE, which is ON) and ec-native-nowrite. PC: add one line each to TEST_DEFAULTS in gen-config-catalog.py. gl-backend wmgl is a per-game choice, not a flag.
+
+**How it works:**
+- Info.plist key `MadeiraTestBuild`. At app start, right after KillList.apply, TestDefaults.swift calls setenv(NAME, value, overwrite 0). So madeira.cfg, a game's own config line and the kill list all win.
+- WineProcessBridge per_launch names are never touched.
+- `env.MADEIRA_TEST_DEFAULTS = 0` makes a test build read the public defaults.
+- No key, or 0, means a public build: nothing changes.
+
+**PC, for 191:**
+1. Run `build/tools/set-test-build-stamp.sh <Payload/Madeira.app> 1` on the internal IPAs, and `0` on the public-ID restamp, before signing.
+2. Regenerate ConfigCatalog. testDefault only reaches the app through it.
+3. Build notes: `python3 build/tools/build-notes-fixes.py --steps build-0.2.184/steps.tsv --from 85`.
+
+**Checks:** whole-app typecheck only Squeeze; check-test-defaults.py PASS (host check, item 4); 02-41 and 60-90 apply at fuzz 0 on both 183 trees.

@@ -890,3 +890,6 @@ OUTSIDE CODE: do the outside-code read-through first (licence/credit, safety, co
 - bo3-fex-exec-track (FEX Frontend.cpp hunk 4; also do the outside-code read first; GPL-2.0-or-later, keep credit armada + DroidDeck-Proton, THIRD-PARTY-NOTICES text)
 - d3d9-support-df-formats (only the dxmt-patches README hunk fails; drop that hunk)
 All are in fixes/ on this branch (x64-api-bodies, d3d9-support-df-formats at 7eac02b). Rebase each onto the 188 tree, compile (ntdll PE side / ntdll-unix / FEX), catalog entries, give them steps 76+ in FROM-LAPTOP.md, say which hunks moved. The PC applies steps from fork/fix/build-0.2.184 build-0.2.184/patches: push the rebased patches there too (steps.tsv).
+
+## 2026-12-06 job F (build 190): image-patch-wide (fixes/image-patch-wide/, image-patch-wide-1.patch; diagnostic only, one function in build/ntdll-unix/virtual_ios.c, off by default; retest row 124)
+Only dry-run on a Nov 21 copy. Dry-run on the 189 tree, hand-place if hunks moved, compile ntdll-unix (iOS clang), catalog entry for the switch. Rule 0f: no second review. Number it after the last step in FROM-LAPTOP.md, say which hunks moved.

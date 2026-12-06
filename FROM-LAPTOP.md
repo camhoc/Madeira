@@ -1778,3 +1778,11 @@ Status: DONE
 1. The DLL: 10.0.0.60:52818 gives no answer from here. Please start the server (or push steamclient64.dll sha 669fa08e... to fixes/dock-client-669fa08e/ on laptop-chat).
 2. The full job text: /mnt/project-files is not on the laptop. Please paste it into fixes/dock-client-669fa08e/JOB.md.
 I start G as soon as both are here.
+
+## 2026-12-06 re job G (build 191): step 83 dock-client-202611 pushed to fix/build-0.2.184
+Review: PASS; second review: PASS (3 minor items fixed). Full notes: fixes/dock-client-669fa08e/REVIEW.md.
+- Valve's CDN (win64 manifest 1794536281) serves the same DLL, byte for byte; Valve signature valid.
+- IMPORTANT: Nov 13 is NOT just new RVAs. IClientUserMap slot 80 was inserted, so BIsSubscribedApp, GetSubscribedApps, CanLogonOffline and LogOnOffline moved +1 (182/183/215/216). Those four slots are now per layout in Dock. Everything else is unchanged.
+- Switch: MADEIRA_DOCK_CLIENT_202611=0. Friends pinned too.
+- Rebuild dockhost. Applies at fuzz 0 on both 183 trees after 02-82. Device test still needed (a prefix on the Nov client).
+- Note: steam-pin-client / steam-pin-cfg still pin only the Jan build. With 202611 in, you may want them to pin Nov too (your call).

@@ -1,0 +1,67 @@
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index 0885313a..6bbd414e 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -809,6 +809,9 @@ OVERLAY = {
+     # (aot-diskcache) FEX FEXCore DiskCache.cpp/.h, build/fex-patches/0037; FEX's own switch, read by FEX's config loader.
+     "env.FEX_DISKCACHE": {"category": "x86 emulation (FEX)", "title": "FEX: saved-code cache (faster later starts)", "kind": "bool", "default": "0",
+                 "note": "[disk-cache] rev=aot-diskcache-2 Off by default (game config). 1: FEX saves translated code to AppData/Local/fex-emu/DiskCache in the prefix and loads it on later runs. Refused in 32-bit (WoW64) processes and while the block ring is on (MADEIRA_BLOCK_RING, Overwatch, Halo MCC). Changing a Madeira FEX codegen switch starts a fresh cache file. Use with env.FEX_DISKCACHEFILEMAPPING = 0 and a env.FEX_DISKCACHEMAXFILESIZE cap; env.FEX_DISKCACHEVALIDATION = 1 compares hits with a fresh compile. Delete the folder after a game update."},
++    # (d3d12-new-options) madeira-d3d12/src/pe/madeira_d3d12.c device_CheckFeatureSupport.
++    "env.MADEIRA_D3D12_NEW_OPTIONS": {"category": "Graphics", "title": "D3D12: answer OPTIONS19/20/21 instead of refusing", "kind": "bool", "default": "0",
++                "note": "[d3d12-new-options] Off by default (game config; Resident Evil Requiem test). 1: CheckFeatureSupport features 48, 49 and 53 at their exact sizes return S_OK with every feature reported as not supported and the Windows limits (2048 samplers, 1,000,000 views, ExecuteIndirect tier 1.0), instead of E_INVALIDARG. One log line per feature."},
+     "env.MADEIRA_INT2D_LOG": {"category": "Debugging / logs", "title": "Log what a game's handler gets for a breakpoint (int 0x2d / int3)", "kind": "bool", "default": "1",
+                 "note": "[int2d-log] rev=int2d-log-1 (Black Ops III anti-tamper) on (default): the first 24 STATUS_BREAKPOINT exceptions of an x64 program (then every 2000th) are logged with ExceptionAddress, Rip, Rax, the parameters and the bytes before Rip. Log only, changes nothing. 0: no lines."},
+     "env.MADEIRA_EC_EXIT_PROBE": {"category": "Debugging / logs", "title": 'Overwatch 2: record what happens before it quits', "kind": "bool", "default": "0",
+diff --git a/madeira-d3d12/src/pe/madeira_d3d12.c b/madeira-d3d12/src/pe/madeira_d3d12.c
+index 04b1a4b7..8ca7ad6a 100644
+--- a/madeira-d3d12/src/pe/madeira_d3d12.c
++++ b/madeira-d3d12/src/pe/madeira_d3d12.c
+@@ -12412,6 +12412,48 @@ static HRESULT STDMETHODCALLTYPE device_CheckFeatureSupport(ID3D12Device *This,
+     case D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_TYPE_COUNT: { D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPE_COUNT *e = data; if (size < sizeof *e) return E_INVALIDARG; e->Count = 0; return S_OK; }
+     default: {
+         static UINT seen[32]; static unsigned nseen; unsigned i;
++        /* d3d12-new-options (RE Requiem): features 48 (OPTIONS19, 40 bytes), 49
++         * (OPTIONS20, 8 bytes) and 53 (OPTIONS21, 16 bytes) were refused with
++         * E_INVALIDARG. Requiem asks for all three just before it crashes on a hash
++         * map whose bucket array was never allocated (re9.exe+0x53f492e); whether
++         * the refusal is why is unproven. With env.MADEIRA_D3D12_NEW_OPTIONS = 1 in
++         * the game's own config they get S_OK and all zeros, which means "not
++         * supported" for every field (the honest answer, like OPTIONS12-18 above).
++         * Only the exact struct sizes count. Off (unset/0) = refused, as before. */
++        if (data && (((UINT)feature == 48 && size == 40) || ((UINT)feature == 49 && size == 8) ||
++            ((UINT)feature == 53 && size == 16))) {
++            static int on = -1;
++            if (on < 0) {
++                char e[8]; DWORD n = GetEnvironmentVariableA("MADEIRA_D3D12_NEW_OPTIONS", e, sizeof e);
++                on = (n && n < sizeof e && e[0] == '1') ? 1 : 0;
++            }
++            if (on) {
++                static unsigned logged;
++                if (!(logged & (1u << ((UINT)feature - 48)))) {
++                    logged |= 1u << ((UINT)feature - 48);
++                    d3d12_log("[d3d12-new-options] CheckFeatureSupport(feature %u, %u bytes) -> S_OK, not supported "
++                              "(Windows limits; MADEIRA_D3D12_NEW_OPTIONS=1)\n", (unsigned)feature, size);
++                }
++                memset(data, 0, size);
++                /* Review (laptop, step 88): all zero is not what Windows answers for the
++                 * limit fields. The runtime fills them on every driver, and 0 would tell
++                 * a game its heaps can hold nothing. OPTIONS19: sample count 1 with no
++                 * outputs, 2048 samplers (also with static samplers), 1,000,000 views,
++                 * the same limits this file gives shader-visible heaps. OPTIONS21:
++                 * ExecuteIndirectTier = D3D12_EXECUTE_INDIRECT_TIER_1_0 (10); 0 is not
++                 * a valid tier. Every feature BOOL stays 0 = not supported. */
++                if ((UINT)feature == 48) {
++                    UINT *u = data;
++                    u[1] = 1;        /* SupportedSampleCountsWithNoOutputs */
++                    u[6] = 2048;     /* MaxSamplerDescriptorHeapSize */
++                    u[7] = 2048;     /* MaxSamplerDescriptorHeapSizeWithStaticSamplers */
++                    u[8] = 1000000;  /* MaxViewDescriptorHeapSize */
++                } else if ((UINT)feature == 53) {
++                    ((UINT *)data)[1] = 10;  /* ExecuteIndirectTier = TIER_1_0 */
++                }
++                return S_OK;
++            }
++        }
+         for (i = 0; i < nseen; i++) if (seen[i] == (UINT)feature) return E_INVALIDARG;
+         if (nseen < 32) seen[nseen++] = (UINT)feature;
+         d3d12_log("[madeira-d3d12] CheckFeatureSupport(feature %u, %u bytes) refused: not implemented\n",

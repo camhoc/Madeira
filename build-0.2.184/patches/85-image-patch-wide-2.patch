@@ -1,0 +1,76 @@
+diff --git a/build/ntdll-unix/virtual_ios.c b/build/ntdll-unix/virtual_ios.c
+index cf2d0999..5373d41b 100644
+--- a/build/ntdll-unix/virtual_ios.c
++++ b/build/ntdll-unix/virtual_ios.c
+@@ -6453,9 +6453,11 @@ static void ios_trace_image_patch( void *requested, size_t length, unsigned int
+     enabled = getenv( "MADEIRA_IMAGE_PATCH_TRACE" );
+     /* "2" (image-patch-wide, Roblox Studio mimalloc wall): any length up to 4096 and up to 160 lines;
+      * the 16 bytes compared per line are still the first 16 of the range. "1" is unchanged. */
+-    wide = enabled && !strcmp( enabled, "2" );
++    wide = enabled && (!strcmp( enabled, "2" ) || !strcmp( enabled, "3" ));
++    /* "3" (image-patch-wide-2): also data/IAT protects (read-write, no execute right). 190 run with "2" logged only
++     * Studio's own image protect, nothing from mimalloc-redirect, which may patch with PAGE_READWRITE. */
+     if (!enabled || (strcmp( enabled, "1" ) && !wide) || status || !length || length > (wide ? 4096 : 16) ||
+-        start > UINTPTR_MAX - length || !(prot & read_bits) || !(prot & exec_bits) || (prot & PAGE_GUARD) ||
++        start > UINTPTR_MAX - length || !(prot & read_bits) || (!(prot & exec_bits) && strcmp( enabled, "3" )) || (prot & PAGE_GUARD) ||
+         __atomic_load_n( &emitted, __ATOMIC_RELAXED ) >= (wide ? 160 : 64)) goto out;
+     if (!NtCurrentTeb()) goto out;
+     caller = ios_jit_current_peb();
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index c4e6585e..571ff0a9 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -625,9 +625,10 @@ OVERLAY = {
+                         "unallocated region C, preserving 4 MB for code buffers. Requires pool-low; 64-bit "
+                         "processes only. Does not shrink live buffers or the pool-low-margin."},
+     "env.MADEIRA_IMAGE_PATCH_TRACE": {"category": "Debugging / logs", "title": "DLL code patch trace", "kind": "choice", "default": "0",
+-                "choices": [("0", "Off"), ("1", "Short patches (1-16 bytes, 64 lines)"), ("2", "Wide (up to 4096 bytes, 160 lines)")],
++                "choices": [("0", "Off"), ("1", "Short patches (1-16 bytes, 64 lines)"), ("2", "Wide (up to 4096 bytes, 160 lines)"), ("3", "Wide, also read-write protects")],
+                 "note": "1 logs up to 64 successful 1–16 byte executable-image protection requests and their PE/pool bytes. "
+                         "2 (image-patch-wide) also logs ranges up to 4096 bytes, up to 160 lines, comparing the first 16 bytes. "
++                        "3 (image-patch-wide-2) is 2 plus read-write and read-only protects without execute rights (data/IAT patching). "
+                         "Read-only, owner-aware diagnostics; does not alter hooks or code."},
+     "env.MADEIRA_MOUSE_ROUTING": {"title": "Mouse routing and pointer-lock fixes",
+         "note": "Default on. 0 restores the previous desktop cursor routing, mouse button callbacks, surface-touch handling and key-window-only pointer lock. Keyboard input and manual Ctrl+Alt+P remain available. Fully restart Madeira after changing this switch."},
+diff --git a/tests/host/check-image-patch-trace.py b/tests/host/check-image-patch-trace.py
+index 53cd26ed..aefcac9b 100644
+--- a/tests/host/check-image-patch-trace.py
++++ b/tests/host/check-image-patch-trace.py
+@@ -131,6 +131,16 @@ int main(int argc, char **argv)
+         record(pe, 5000, PAGE_EXECUTE_READWRITE, 0);
+         for (i = 0; i < 200; i++) record(pe + 7, 5, PAGE_EXECUTE_READ, 0);
+     }
++    else if (!strcmp(argv[1], "rw"))
++    {
++        /* image-patch-wide-2: "3" also logs read-write / read-only (no execute) protects; execute-only
++         * (no read right) and PAGE_GUARD are still skipped. "2" logs only the execute one. */
++        record(pe + 1, 40, PAGE_READWRITE, 0);
++        record(pe + 2, 8, PAGE_READONLY, 0);
++        record(pe + 3, 8, PAGE_EXECUTE, 0);
++        record(pe + 4, 8, PAGE_READWRITE | PAGE_GUARD, 0);
++        record(pe + 5, 8, PAGE_EXECUTE_READ, 0);
++    }
+     else if (!strcmp(argv[1], "off"))
+     {
+         record(pe + 7, 5, PAGE_EXECUTE_READ, 0);
+@@ -214,6 +224,20 @@ with tempfile.TemporaryDirectory() as directory:
+     assert result.returncode == 0 and len(result.stderr.splitlines()) == 64, result.stderr[-300:]
+     assert "len=40" not in result.stderr
+ 
++    env["MADEIRA_IMAGE_PATCH_TRACE"] = "3"
++    result = subprocess.run([str(exe), "rw"], capture_output=True, text=True, env=env)
++    assert result.returncode == 0, result.stderr
++    lines = result.stderr.splitlines()
++    assert len(lines) == 3, lines
++    assert "rva=0x1 len=40 prot=0x4 " in lines[0] and "rva=0x2 len=8 prot=0x2 " in lines[1], lines
++    assert "rva=0x5 len=8 prot=0x20 " in lines[2], lines
++    result = subprocess.run([str(exe), "wide"], capture_output=True, text=True, env=env)
++    assert result.returncode == 0 and len(result.stderr.splitlines()) == 160, result.stderr[-300:]
++    env["MADEIRA_IMAGE_PATCH_TRACE"] = "2"
++    result = subprocess.run([str(exe), "rw"], capture_output=True, text=True, env=env)
++    assert result.returncode == 0 and len(result.stderr.splitlines()) == 1 and "prot=0x20 " in result.stderr, result.stderr
++
++print("PASS: image-patch-wide-2: 3 also logs read-write/read-only protects (wide limits); 2 still execute only")
+ print("PASS: image-patch-wide: 2 logs ranges up to 4096 bytes (first 16 compared), 160-line cap; 1 unchanged")
+ print("PASS: production tracer is read-only, optional, bounded and owner-aware; safe failed/partial reads, "
+       "short requests, overflow, concurrent 64-line cap, image bytes and errno preserved")

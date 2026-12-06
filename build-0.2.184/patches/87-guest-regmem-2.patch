@@ -1,0 +1,68 @@
+diff --git a/build/ntdll-unix/signal_arm64_ios.c b/build/ntdll-unix/signal_arm64_ios.c
+index c0f08c99..0e10c98e 100644
+--- a/build/ntdll-unix/signal_arm64_ios.c
++++ b/build/ntdll-unix/signal_arm64_ios.c
+@@ -13120,7 +13120,8 @@ static void ios_guest_regmem( ucontext_t *context, uint64_t xrip )
+         { "r8", 2 }, { "r9", 3 }, { "r10", 4 }, { "r11", 5 }, { "r12", 19 }, { "r13", 20 }, { "r14", 21 }, { "r15", 22 },
+     };
+     uint32_t size = 0;
+-    unsigned i, j;
++    uint64_t img;
++    unsigned i, j, k, third = 0;
+ 
+     if (count < 0)
+     {
+@@ -13128,9 +13129,9 @@ static void ios_guest_regmem( ucontext_t *context, uint64_t xrip )
+         count = (e && *e == '1') ? 0 : 2;
+     }
+     if (count >= 2) return;
+-    if (!ios_guest_ctx_image( xrip, &size )) return;
++    if (!(img = ios_guest_ctx_image( xrip, &size ))) return;
+     count++;
+-    ERR("  [guest-regmem] rip=%p (first %d of 2; MADEIRA_GUEST_REGMEM=1 is on)\n", (void *)xrip, count);
++    ERR("  [guest-regmem] rip=%p (first %d of 2; MADEIRA_GUEST_REGMEM=1 is on; rev 2)\n", (void *)xrip, count);
+     for (i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+     {
+         uint64_t v = (uint64_t)REGn_sig( map[i].reg, context );
+@@ -13148,6 +13149,28 @@ static void ios_guest_regmem( ucontext_t *context, uint64_t xrip )
+             if (q < 0x100000 || q >= 0x8000000000ull || q == v) continue;
+             snprintf( nm, sizeof(nm), "%s[+%#x]", map[i].name, j * 8 );
+             ios_guest_regmem_dump( nm, q, 0x40 );
++            /* guest-regmem rev 2: a third level for r14. re9.exe+0x53f492e reads the
++             * map at [[r14+0x108]+8] (+0x10 count, +0x30 buckets); rev 1 stopped one
++             * level short of it. For every r14 member, the pointers in its first 0x20
++             * bytes (skipping ones into the faulting image, i.e. vtables) get 0x40
++             * bytes each; at most 24 such dumps per fault. */
++            if (map[i].reg == 21)
++            {
++                uint64_t sub[4];
++
++                if (!ios_guest_ctx_read( q, sub, sizeof(sub) )) continue;
++                for (k = 0; k < 4 && third < 24; k++)
++                {
++                    uint64_t p = sub[k];
++                    char nm3[40];
++
++                    if (p < 0x100000 || p >= 0x8000000000ull || p == q || p == v) continue;
++                    if (p >= img && p < img + size) continue;
++                    snprintf( nm3, sizeof(nm3), "%s[+%#x][+%#x]", map[i].name, j * 8, k * 8 );
++                    ios_guest_regmem_dump( nm3, p, 0x40 );
++                    third++;
++                }
++            }
+         }
+     }
+ }
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index eea768de..0885313a 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -802,7 +802,7 @@ OVERLAY = {
+                 "choices": [("", "Off (default)"), ("1", "Own page near kernelbase"), ("2", "Inside kernelbase (.hexpthk slack)")]},
+     # (guest-regmem) build/ntdll-unix/signal_arm64_ios.c, after ios_guest_fault_context (ml1291).
+     "env.MADEIRA_GUEST_REGMEM": {"category": "Debugging / logs", "title": "At a game-code fault, log what the guest registers point to", "kind": "bool", "default": "0",
+-                "note": "[guest-regmem] Off by default (game config). 1: at the first 2 faults whose guest rip is inside a PE image, log 0x180 bytes behind every register holding a user pointer, and one level deeper for rax and r14 (Resident Evil Requiem re9.exe+0x53f492e null hash-map bucket array). Reads only."},
++                "note": "[guest-regmem] Off by default (game config). 1: at the first 2 faults whose guest rip is inside a PE image, log 0x180 bytes behind every register holding a user pointer, and one level deeper for rax and r14; rev 2 adds a third level for r14 (pointers in each member's first 0x20 bytes, 0x40 bytes each, image pointers skipped, at most 24) (Resident Evil Requiem re9.exe+0x53f492e null hash-map bucket array). Reads only."},
+     # (bo3-fex-exec-track) FEX ARM64EC Module.cpp + Frontend/Dispatcher; port of armada PR 988 (GPL-2.0-or-later).
+     "env.MADEIRA_FEX_EXEC_TRACK": {"category": "x86 emulation (FEX)", "title": "FEX: track executable memory when a guest fetch is refused", "kind": "bool", "default": "0",
+                 "note": "[exec-track] Off by default (game config). 1: before FEX raises an execute access violation for code its tracker does not know, ask Windows about that byte; if it is executable, track it and resume (at most 4 retries of the same address). Candidate for Black Ops III AV EXEC, unproven. Port of armada-os/armada PR 988 (GPL-2.0-or-later; credit armada and DroidDeck-Proton). ARM64EC only."},

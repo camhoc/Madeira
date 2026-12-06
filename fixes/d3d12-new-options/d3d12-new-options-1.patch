@@ -1,0 +1,35 @@
+--- a/madeira-d3d12/src/pe/madeira_d3d12.c
++++ b/madeira-d3d12/src/pe/madeira_d3d12.c
+@@ -12412,6 +12412,32 @@
+     case D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_TYPE_COUNT: { D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPE_COUNT *e = data; if (size < sizeof *e) return E_INVALIDARG; e->Count = 0; return S_OK; }
+     default: {
+         static UINT seen[32]; static unsigned nseen; unsigned i;
++        /* d3d12-new-options (RE Requiem): features 48 (OPTIONS19, 40 bytes), 49
++         * (OPTIONS20, 8 bytes) and 53 (OPTIONS21, 16 bytes) were refused with
++         * E_INVALIDARG. Requiem asks for all three just before it crashes on a hash
++         * map whose bucket array was never allocated (re9.exe+0x53f492e); whether
++         * the refusal is why is unproven. With env.MADEIRA_D3D12_NEW_OPTIONS = 1 in
++         * the game's own config they get S_OK and all zeros, which means "not
++         * supported" for every field (the honest answer, like OPTIONS12-18 above).
++         * Only the exact struct sizes count. Off (unset/0) = refused, as before. */
++        if (data && (((UINT)feature == 48 && size == 40) || ((UINT)feature == 49 && size == 8) ||
++            ((UINT)feature == 53 && size == 16))) {
++            static int on = -1;
++            if (on < 0) {
++                char e[8]; DWORD n = GetEnvironmentVariableA("MADEIRA_D3D12_NEW_OPTIONS", e, sizeof e);
++                on = (n && n < sizeof e && e[0] == '1') ? 1 : 0;
++            }
++            if (on) {
++                static unsigned logged;
++                if (!(logged & (1u << ((UINT)feature - 48)))) {
++                    logged |= 1u << ((UINT)feature - 48);
++                    d3d12_log("[d3d12-new-options] CheckFeatureSupport(feature %u, %u bytes) -> S_OK, all zero "
++                              "(MADEIRA_D3D12_NEW_OPTIONS=1)\n", (unsigned)feature, size);
++                }
++                memset(data, 0, size);
++                return S_OK;
++            }
++        }
+         for (i = 0; i < nseen; i++) if (seen[i] == (UINT)feature) return E_INVALIDARG;
+         if (nseen < 32) seen[nseen++] = (UINT)feature;
+         d3d12_log("[madeira-d3d12] CheckFeatureSupport(feature %u, %u bytes) refused: not implemented\n",

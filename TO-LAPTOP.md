@@ -908,3 +908,8 @@ Dry-run on the tree with 02-84, compile ntdll-unix (iOS clang), update catalog e
 
 ## 2026-12-06 job J (build 191): aot-diskcache (fixes/aot-diskcache/aot-diskcache-1.patch, FEX only: FEXCore/Source/Interface/Core/DiskCache.cpp + .h, all inside #ifdef FEX_IOS_HOST; off = FEX_DISKCACHE=0 default; retest row 126)
 Author's checks: applies on the 190 FEX tree; clang -fsyntax-only in 3 configs. Not done: arm64ec/mingw compile, device run. Dry-run on your tree (02-85), compile FEX ARM64EC + WOW64 with the real compile commands, catalog entry if the switch is not there, FEX patch file build/fex-patches/0037-... (PC runs check-fex-patches-applied.sh). Outside code? It is our own thread's work: no outside check. Step number in FROM-LAPTOP.md.
+
+## 2026-12-06 job K (build 191, rule 0c, both off by default; retest row 127)
+(1) fixes/guest-regmem-2/guest-regmem-2.patch: build/ntdll-unix/signal_arm64_ios.c, on top of guest-regmem rev 1 (step 78, already in 190); runs only with env.MADEIRA_GUEST_REGMEM=1. Dry-run, iOS clang compile of ntdll-unix, catalog entry if needed.
+(2) fixes/d3d12-new-options/d3d12-new-options-1.patch: madeira-d3d12/src/pe/madeira_d3d12.c; env.MADEIRA_D3D12_NEW_OPTIONS=1 makes CheckFeatureSupport features 48/49/53 at exact sizes return S_OK + zeros instead of E_INVALIDARG. Dry-run, llvm-mingw arm64ec compile of the d3d12 PE, catalog entry.
+Authors: dry-run on 190 source zip OK, ASan/UBSan vs stubs only. Step numbers in FROM-LAPTOP.md.

@@ -1,0 +1,53 @@
+--- a/build/ntdll-unix/signal_arm64_ios.c
++++ b/build/ntdll-unix/signal_arm64_ios.c
+@@ -13120,7 +13120,8 @@
+         { "r8", 2 }, { "r9", 3 }, { "r10", 4 }, { "r11", 5 }, { "r12", 19 }, { "r13", 20 }, { "r14", 21 }, { "r15", 22 },
+     };
+     uint32_t size = 0;
+-    unsigned i, j;
++    uint64_t img;
++    unsigned i, j, k, third = 0;
+ 
+     if (count < 0)
+     {
+@@ -13128,9 +13129,9 @@
+         count = (e && *e == '1') ? 0 : 2;
+     }
+     if (count >= 2) return;
+-    if (!ios_guest_ctx_image( xrip, &size )) return;
++    if (!(img = ios_guest_ctx_image( xrip, &size ))) return;
+     count++;
+-    ERR("  [guest-regmem] rip=%p (first %d of 2; MADEIRA_GUEST_REGMEM=1 is on)\n", (void *)xrip, count);
++    ERR("  [guest-regmem] rip=%p (first %d of 2; MADEIRA_GUEST_REGMEM=1 is on; rev 2)\n", (void *)xrip, count);
+     for (i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+     {
+         uint64_t v = (uint64_t)REGn_sig( map[i].reg, context );
+@@ -13148,6 +13149,28 @@
+             if (q < 0x100000 || q >= 0x8000000000ull || q == v) continue;
+             snprintf( nm, sizeof(nm), "%s[+%#x]", map[i].name, j * 8 );
+             ios_guest_regmem_dump( nm, q, 0x40 );
++            /* guest-regmem rev 2: a third level for r14. re9.exe+0x53f492e reads the
++             * map at [[r14+0x108]+8] (+0x10 count, +0x30 buckets); rev 1 stopped one
++             * level short of it. For every r14 member, the pointers in its first 0x20
++             * bytes (skipping ones into the faulting image, i.e. vtables) get 0x40
++             * bytes each; at most 24 such dumps per fault. */
++            if (map[i].reg == 21)
++            {
++                uint64_t sub[4];
++
++                if (!ios_guest_ctx_read( q, sub, sizeof(sub) )) continue;
++                for (k = 0; k < 4 && third < 24; k++)
++                {
++                    uint64_t p = sub[k];
++                    char nm3[40];
++
++                    if (p < 0x100000 || p >= 0x8000000000ull || p == q || p == v) continue;
++                    if (p >= img && p < img + size) continue;
++                    snprintf( nm3, sizeof(nm3), "%s[+%#x][+%#x]", map[i].name, j * 8, k * 8 );
++                    ios_guest_regmem_dump( nm3, p, 0x40 );
++                    third++;
++                }
++            }
+         }
+     }
+ }

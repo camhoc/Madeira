@@ -922,3 +922,6 @@ Constraint: the public-ID IPA is a restamp of the SAME binary (bundle id only), 
 2. Then implement the stamp + testDefault for the ON-safe and ON-risky ones (Cameron said all). ON-risky ones: still ON in test builds, but flag them in the list so the build notes can say it.
 3. Build-notes generator: output a list of every fix NEW in the build with its off line, plus every older fix still default-off, so nothing is missed (the PC puts it in the build report).
 4. Host check: public-ID build (stamp 0) reads old defaults; test build reads ON; explicit =0 wins.
+
+## 2026-12-06 job M (TOP PRIORITY, build 191, do BEFORE job L and the rest): external-validate-stat (fixes/external-validate-stat/; off env.MADEIRA_EXTERNAL_STAT_VALIDATE=0; DEFAULT ON)
+190 is killed by the launch watchdog whenever the external drive is connected: validateRoot gets stuck in getattrlist and holds the MountInfoPrepare lock. Dry-run on the tree with 02-84, typecheck/compile, make it default ON, host check, catalog entry. Reply in FROM-LAPTOP.md as soon as this one is done (separately from the others), with the step number: the PC may build 191 for this alone.

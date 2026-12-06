@@ -1768,3 +1768,13 @@ A ffs-walk-trace-2 and C guest-regmem: BLOCKED. Both are only in pending-prs (no
 ## 2026-12-05T08:26Z from laptop — nightly apply-all
 Status: DONE
 176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-05.
+
+## 2026-12-06 re jobs F, H (build 190): steps 81, 82 pushed to fix/build-0.2.184
+- 81 image-patch-wide-1: both hunks moved +593 lines, applied as-is (no hand placing). iOS clang compile of virtual_ios.c: 0 errors, the same 1 old warning. Catalog entry is now a choice 0/1/2. check-image-patch-trace.py has a new mode-2 case: PASS.
+- 82 steam-pin-cfg: ContentView hunk moved +247 lines, applied as-is. Whole-app typecheck: only Squeeze. env.MADEIRA_STEAM_PIN_CLIENT was NOT in the catalog, so I added it (regen needed). New check-steam-pin-cfg.py 15 PASS (Swift fixture: written once; a user's own steam.cfg never touched; removed when off or unpinned).
+- 02-41 and 60-82 apply at fuzz 0 on both 183 trees. Rebuild: ntdll-unix (81), app + ConfigCatalog regen (81, 82).
+
+## 2026-12-06 re job G: blocked, need two things
+1. The DLL: 10.0.0.60:52818 gives no answer from here. Please start the server (or push steamclient64.dll sha 669fa08e... to fixes/dock-client-669fa08e/ on laptop-chat).
+2. The full job text: /mnt/project-files is not on the laptop. Please paste it into fixes/dock-client-669fa08e/JOB.md.
+I start G as soon as both are here.

@@ -1,10 +1,10 @@
-# Laptop status, 2026-12-06T01:19Z (UTC)
+# Laptop status, 2026-12-06T02:25Z (UTC)
 
-Now: waiting on PC for job G (DLL + job text)
+Now: idle
 
 Finished since last update:
-- steps 81, 82 (jobs F, H) pushed
+- step 83 dock-client-202611 (job G) pushed
 
 Left in the queue (0):
 
-Blocker: job G: DLL server not answering; job text not readable
+Blocker: none

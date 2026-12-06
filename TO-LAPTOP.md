@@ -905,3 +905,6 @@ NEW: peugeotfano's public 189 log shows Steam self-updated again: "Downloaded ne
 
 ## 2026-12-06 job I (build 191): image-patch-wide v2 (fixes/image-patch-wide-2/image-patch-wide-2-on-top-of-1.patch; Roblox trace value 3, diagnostic only; apply after v1 = step 81, already in 190; retest row 125)
 Dry-run on the tree with 02-84, compile ntdll-unix (iOS clang), update catalog entry (choice 0/1/2/3), check-image-patch-trace.py mode 3 case if cheap. Give it step 85+ in FROM-LAPTOP.md and say which hunks moved.
+
+## 2026-12-06 job J (build 191): aot-diskcache (fixes/aot-diskcache/aot-diskcache-1.patch, FEX only: FEXCore/Source/Interface/Core/DiskCache.cpp + .h, all inside #ifdef FEX_IOS_HOST; off = FEX_DISKCACHE=0 default; retest row 126)
+Author's checks: applies on the 190 FEX tree; clang -fsyntax-only in 3 configs. Not done: arm64ec/mingw compile, device run. Dry-run on your tree (02-85), compile FEX ARM64EC + WOW64 with the real compile commands, catalog entry if the switch is not there, FEX patch file build/fex-patches/0037-... (PC runs check-fex-patches-applied.sh). Outside code? It is our own thread's work: no outside check. Step number in FROM-LAPTOP.md.

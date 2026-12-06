@@ -1,0 +1,160 @@
+diff -ru a/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp
+--- a/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp	2026-12-06 07:42:37.057353527 +0000
++++ b/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp	2026-12-06 07:42:56.789515419 +0000
+@@ -21,6 +21,13 @@
+ #include <cstdint>
+ #include <cstring>
+ #include <atomic>
++#include <algorithm>
++#include <cstdlib>
++#include <string_view>
++#ifdef FEX_IOS_HOST
++#include <FEXCore/Core/CoreState.h>
++#include <FEXCore/fextl/vector.h>
++#endif
+ 
+ namespace FEXCore {
+ 
+@@ -180,6 +187,15 @@
+       CacheFileMapping = reinterpret_cast<uint8_t*>(FileMapper(CacheFileHandle, ReadOnly ? CacheFOZ.Size() : BIG_MAPPING_SIZE));
+       CacheFileSize = CacheFOZ.Size();
+     }
++#ifdef FEX_IOS_HOST
++    /* madeira [aot-diskcache] rev=aot-diskcache-1: with no file mapping (iOS: MapFile returns null) CacheFileSize stayed 0, so
++     * DISKCACHEMAXFILESIZE never stopped the writes. Count the real file size here and after every store (below). ReadCacheBlob only
++     * reads CacheFileSize when CacheFileMapping is set, so the read path is unchanged. Only runs when FEX_DISKCACHE = 1. */
++    if (!CacheFileMapping) {
++      const auto Sz = CacheFOZ.Size();
++      CacheFileSize = Sz > 0 ? static_cast<uint64_t>(Sz) : 0;
++    }
++#endif
+ 
+     this->ReadOnly = ReadOnly;
+     return true;
+@@ -281,6 +297,12 @@
+     }
+ 
+     if (MaxSizeReached || CacheFileSize + Blob.size() >= MaxFileSize) {
++#ifdef FEX_IOS_HOST
++      if (!MaxSizeReached) {
++        LogMan::Msg::IFmt("[disk-cache] rev=aot-diskcache-1 FULL: file_bytes={} cap_bytes={}; no more stores this run", CacheFileSize.load(),
++                          static_cast<uint64_t>(MaxFileSize()));
++      }
++#endif
+       MaxSizeReached = true;
+       return false;
+     }
+@@ -320,9 +342,14 @@
+     IndexFOZ.Unlock();
+ 
+     // publish new file size for memory-mapped reads
++#ifdef FEX_IOS_HOST
++    // madeira [aot-diskcache]: also without a mapping, so the size cap counts what this run wrote.
++    CacheFileSize = BlobOffset + Blob.size();
++#else
+     if (CacheFileMapping) {
+       CacheFileSize = BlobOffset + Blob.size();
+     }
++#endif
+ 
+     return true;
+   }
+@@ -400,7 +427,57 @@
+       return;
+     }
+ 
++#ifdef FEX_IOS_HOST
++    /* madeira [aot-diskcache] rev=aot-diskcache-1 (only when FEX_DISKCACHE = 1; FEX_DISKCACHE = 0 is the off switch).
++     * (1) The ml1205 block ring (MADEIRA_BLOCK_RING, or forced for Overwatch.exe / Halo MCC) emits per-process absolute
++     *     addresses into every block with no relocation record, so such blocks must never be saved or loaded. FEX-Emu/FEX#5903
++     *     adds asserts for debug codegen + caching for the same reason. Here the cache is refused instead. */
++    {
++      const char* Ring = getenv("MADEIRA_BLOCK_RING");
++      bool RingOn = Ring && *Ring && *Ring != '0';
++#if defined(ARCHITECTURE_arm64ec)
++      RingOn = RingOn || FEXCore::Core::IosBlockRingForce;
++#endif
++      if (RingOn) {
++        LogMan::Msg::IFmt("[disk-cache] rev=aot-diskcache-1 OFF: block ring is on (MADEIRA_BLOCK_RING); cached code would hold stale addresses");
++        return;
++      }
++    }
++#endif
++
+     fextl::string SerializedConfig = FEXCore::Config::SerializeForCache();
++#ifdef FEX_IOS_HOST
++    /* (2) Madeira's own codegen switches are read with getenv, not through FEX's config, so SerializeForCache does not see them.
++     *     A block saved with one value would be loaded after the switch changed. Fold every such variable (sorted, so the
++     *     order of the environment does not matter) into the process bucket: changing one starts a fresh cache file.
++     *     Prefixes cover every getenv in FEXCore's JIT, dispatcher, frontend and IR (checked on the build 190 source). */
++    {
++      static const char* const CodegenPrefixes[] = {"MADEIRA_FEX_", "MADEIRA_X87", "MADEIRA_IR_", "MADEIRA_NO_DFE", "MADEIRA_EC_DF_CTX",
++                                                    "MADEIRA_BLOCK_RING"};
++      fextl::vector<fextl::string> Vars;
++#ifdef _WIN32
++      char** Env = _environ;
++#else
++      extern char** environ;
++      char** Env = environ;
++#endif
++      for (; Env && *Env; ++Env) {
++        const std::string_view V {*Env};
++        for (const char* P : CodegenPrefixes) {
++          if (V.starts_with(P)) {
++            Vars.emplace_back(V);
++            break;
++          }
++        }
++      }
++      std::sort(Vars.begin(), Vars.end());
++      for (const auto& V : Vars) {
++        SerializedConfig += '\n';
++        SerializedConfig += V;
++      }
++      LogMan::Msg::IFmt("[disk-cache] rev=aot-diskcache-1 madeira codegen vars in bucket: {}", Vars.size());
++    }
++#endif
+ 
+     const auto HostFeatureHash = CTX->HostFeatures.HashForCaching();
+ 
+@@ -477,6 +554,12 @@
+ 
+     WritingDiskCache = (bool)RWCacheDB;
+     ReadingDiskCache = !ROCacheDBs.empty() || RWCacheDB != nullptr;
++#ifdef FEX_IOS_HOST
++    LogMan::Msg::IFmt("[disk-cache] rev=aot-diskcache-1 init reading={} writing={} validate={} entries={} file_bytes={} cap_bytes={} mapped={} "
++                      "path={}",
++                      ReadingDiskCache, WritingDiskCache, IsValidating(), Index.size(), RWCacheDB ? RWCacheDB->GetCacheFileSize() : 0,
++                      static_cast<uint64_t>(RWCacheDB ? RWCacheDB->GetMaxFileSize() : 0), FileMapper != nullptr, RWDBBasePath);
++#endif
+ 
+     if (IsWritingDiskCache()) {
+       FEXCore::Threads::Flags WriterThreadFlags = {.LowPriority = true, .Internal = true};
+diff -ru a/FEX/FEXCore/Source/Interface/Core/DiskCache.h b/FEX/FEXCore/Source/Interface/Core/DiskCache.h
+--- a/FEX/FEXCore/Source/Interface/Core/DiskCache.h	2026-12-06 07:42:37.057400600 +0000
++++ b/FEX/FEXCore/Source/Interface/Core/DiskCache.h	2026-12-06 07:42:56.789696841 +0000
+@@ -171,6 +171,15 @@
+     bool Full() const {
+       return MaxSizeReached;
+     }
++#ifdef FEX_IOS_HOST
++    // madeira [aot-diskcache]: for the init log line only.
++    uint64_t GetCacheFileSize() const {
++      return CacheFileSize.load(std::memory_order_relaxed);
++    }
++    uint64_t GetMaxFileSize() const {
++      return MaxFileSize();
++    }
++#endif
+ 
+   private:
+     // stores run on the Writer, so returning quick isn't as important
+@@ -179,7 +188,7 @@
+ 
+     FOZFile CacheFOZ;
+     uint8_t* CacheFileMapping = nullptr;
+-    std::atomic<uint64_t> CacheFileSize;
++    std::atomic<uint64_t> CacheFileSize {0};
+     FOZFile IndexFOZ;
+     bool ReadOnly = false;
+     bool MaxSizeReached = false;

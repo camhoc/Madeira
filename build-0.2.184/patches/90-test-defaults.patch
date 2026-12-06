@@ -1,0 +1,709 @@
+diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/project.pbxproj
+index 82903e01..ad510a92 100644
+--- a/app/Madeira.xcodeproj/project.pbxproj
++++ b/app/Madeira.xcodeproj/project.pbxproj
+@@ -84,6 +84,7 @@
+ 		A1000609 /* SwiftSteam/Content/ContentDecryptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000609 /* ContentDecryptor.swift */; };
+ 		A1DN0001 /* DualNetworkDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2DN0001 /* DualNetworkDownload.swift */; };
+ 		A1GP0001 /* GraphicsPresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2GP0001 /* GraphicsPresets.swift */; };
++		A1TD0001 /* TestDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2TD0001 /* TestDefaults.swift */; };
+ 		A100060A /* SwiftSteam/Content/DepotDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060A /* DepotDownloader.swift */; };
+ 		A1000B01 /* SwiftSteam/Content/SteamDownloadRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000B01 /* SteamDownloadRegion.swift */; };
+ 		A1000660 /* SwiftSteam/Content/SteamLANPeer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000660 /* SteamLANPeer.swift */; };
+@@ -413,6 +414,7 @@
+ 		A2000609 /* ContentDecryptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/ContentDecryptor.swift"; sourceTree = "<group>"; };
+ 		A2DN0001 /* DualNetworkDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/DualNetworkDownload.swift"; sourceTree = "<group>"; };
+ 		A2GP0001 /* GraphicsPresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GraphicsPresets.swift"; sourceTree = "<group>"; };
++		A2TD0001 /* TestDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TestDefaults.swift"; sourceTree = "<group>"; };
+ 		A200060A /* DepotDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/DepotDownloader.swift"; sourceTree = "<group>"; };
+ 		A2000B01 /* SteamDownloadRegion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/SteamDownloadRegion.swift"; sourceTree = "<group>"; };
+ 		A2000660 /* SteamLANPeer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/SteamLANPeer.swift"; sourceTree = "<group>"; };
+@@ -790,6 +792,7 @@
+ 				A2000609 /* ContentDecryptor.swift */,
+ 				A2DN0001 /* DualNetworkDownload.swift */,
+ 				A2GP0001 /* GraphicsPresets.swift */,
++				A2TD0001 /* TestDefaults.swift */,
+ 				A200060A /* DepotDownloader.swift */,
+ 				A2000660 /* SteamLANPeer.swift */,
+ 				A2000B01 /* SteamDownloadRegion.swift */,
+@@ -1325,6 +1328,7 @@
+ 				A1000609 /* SwiftSteam/Content/ContentDecryptor.swift in Sources */,
+ 				A1DN0001 /* DualNetworkDownload.swift in Sources */,
+ 				A1GP0001 /* GraphicsPresets.swift in Sources */,
++				A1TD0001 /* TestDefaults.swift in Sources */,
+ 				A100060A /* SwiftSteam/Content/DepotDownloader.swift in Sources */,
+ 				A1000660 /* SwiftSteam/Content/SteamLANPeer.swift in Sources */,
+ 				A1000B01 /* SwiftSteam/Content/SteamDownloadRegion.swift in Sources */,
+diff --git a/app/Madeira/ConfigCatalog.swift b/app/Madeira/ConfigCatalog.swift
+index f346491f..2114466f 100644
+--- a/app/Madeira/ConfigCatalog.swift
++++ b/app/Madeira/ConfigCatalog.swift
+@@ -18,12 +18,15 @@ struct ConfigOption: Identifiable {
+     let note: String
+     let choices: [Choice]
+     let sources: [String]
++    /// (test-defaults) the value this switch starts at in an internal test build (MadeiraTestBuild = 1); "" = none.
++    /// TestDefaults.swift. A config line always wins.
++    let testDefault: String
+     var id: String { key }
+     var displayTitle: String { title.isEmpty ? key : title }
+ 
+     init(key: String, title: String, kind: Kind, defaultValue: String, category: String, note: String,
+-         choices: [(String, String)], sources: [String]) {
+-        self.key = key; self.title = title; self.kind = kind; self.defaultValue = defaultValue
++         choices: [(String, String)], sources: [String], testDefault: String = "") {
++        self.key = key; self.title = title; self.kind = kind; self.defaultValue = defaultValue; self.testDefault = testDefault
+         self.category = category; self.note = note; self.sources = sources
+         self.choices = choices.map { Choice(value: $0.0, label: $0.1) }
+     }
+diff --git a/app/Madeira/MadeiraApp.swift b/app/Madeira/MadeiraApp.swift
+index fa2304d7..29bd41f5 100644
+--- a/app/Madeira/MadeiraApp.swift
++++ b/app/Madeira/MadeiraApp.swift
+@@ -24,6 +24,9 @@ struct MadeiraApp: App {
+     init() {
+         // (kill-list) switches the team turned off for this build, from the signed kept file; before anything reads a switch.
+         KillList.apply()
++        // (test-defaults) internal test builds (Info.plist MadeiraTestBuild = 1): queued fixes start ON, at the lowest
++        // priority (after the kill list; any config line wins). Public builds: nothing. TestDefaults.swift.
++        TestDefaults.apply()
+         // [big-map] log only: mappings of 64 MB or more at app start (env.MADEIRA_BIG_MAP = 0 = off); compare with the pool request.
+         StikJITHelper.logBigMappings("app start")
+         // (dock-eac-offline-2) the Dock "Steam starts" default for Easy Anti-Cheat games; off: env.MADEIRA_DOCK_START_EAC_OFFLINE = 0.
+diff --git a/app/Madeira/TestDefaults.swift b/app/Madeira/TestDefaults.swift
+new file mode 100644
+index 00000000..b828e4d3
+--- /dev/null
++++ b/app/Madeira/TestDefaults.swift
+@@ -0,0 +1,92 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright 2026 ft7t8drgwf-wq
++// Madeira Converter Exception: see LICENSE-EXCEPTION.md
++//
++//  (test-defaults) Cameron's standing rule, Dec 6 2026 (job L): in INTERNAL TEST builds every queued fix starts ON.
++//  Public builds keep the normal defaults.
++//
++//  The public-ID IPA is a restamp of the SAME binary (bundle id only), so the choice keys off a build stamp, not the
++//  code: Info.plist `MadeiraTestBuild` = 1 in the internal iPhone/iPad IPAs, 0 (or absent) in the public restamp
++//  (build/tools/set-test-build-stamp.sh, like MadeiraSharedConfigsKey). Absent = public = nothing changes.
++//
++//  Which switches: catalog options with a `testDefault` (build/tools/gen-config-catalog.py OVERLAY, rendered into
++//  ConfigCatalog.generated.swift). Only `env.NAME` options with MADEIRA_*/FEX_*/DXMT_* names, and only short plain
++//  values (1, 3, stub, a byte count): no spaces, no quotes, at most 16 characters.
++//
++//  How: at app start, right after KillList.apply and before anything reads a switch, each one is put in the process
++//  environment with setenv(NAME, value, overwrite = 0). That is the lowest priority there is:
++//    - a line in madeira.cfg (`env.NAME = 0`) wins: such a name is skipped here, and the cfg export overwrites anyway;
++//    - a line in a game's own config wins (exported with overwrite at launch);
++//    - the team's kill list wins (it ran first and set "0"; overwrite = 0 keeps it);
++//    - names the launch sets per game (WineProcessBridge per_launch) are never touched.
++//  Off: env.MADEIRA_TEST_DEFAULTS = 0 (madeira.cfg) makes a test build read the public defaults.
++//  Logs: [test-defaults] ...
++
++import Foundation
++
++enum TestDefaults {
++    /// Info.plist MadeiraTestBuild: 1 (string, number or bool) = internal test build. Anything else = public.
++    static func isTestStamp(_ info: [String: Any]?) -> Bool {
++        switch info?["MadeiraTestBuild"] {
++        case let s as String: return s.trimmingCharacters(in: .whitespaces) == "1"
++        case let n as NSNumber: return n.intValue == 1
++        case let b as Bool: return b
++        default: return false
++        }
++    }
++    static let isTestBuild = isTestStamp(Bundle.main.infoDictionary)
++    static var enabled: Bool { MadeiraConfig.flag("MADEIRA_TEST_DEFAULTS") }
++
++    /// Names the launch exports per game and WineProcessBridge.m treats "already set" as the game's own choice
++    /// (per_launch): a test default there would hide madeira.cfg's line. Never touched.
++    static let perLaunch: Set<String> = ["MADEIRA_DESKTOP", "MADEIRA_FASTSYNC", "MADEIRA_FASTSYNC_SEM", "MADEIRA_CPU_COUNT",
++        "DXMT_D9_ANISO_LIMIT", "FEX_X87REDUCEDPRECISION", "MADEIRA_VDCFG_PATH", "MADEIRA_DINPUT_PAD", "MADEIRA_FEX_AVX",
++        "MADEIRA_FRAMEGEN", "DXMT_ENABLE_NVEXT", "DXMT_WSI_MONITOR_IDENTITY", "DXMT_WSI_MODE_TABLE",
++        "MADEIRA_GPU_VENDOR", "MADEIRA_GPU_DEVICE", "MADEIRA_GPU_NAME"]
++    /// Plumbing a test default must never flip (same idea as KillList.neverKill).
++    static let never: Set<String> = ["MADEIRA_TEST_DEFAULTS", "MADEIRA_KILLLIST", "MADEIRA_ENV_LOCKED", "MADEIRA_CFG_GAME"]
++
++    /// A name this may set: MADEIRA_/FEX_/DXMT_ then capitals, digits and underscores; not plumbing, not per launch.
++    static func safeName(_ name: String) -> Bool {
++        guard ["MADEIRA_", "FEX_", "DXMT_"].contains(where: { name.hasPrefix($0) }), name.count <= 70,
++              !never.contains(name), !perLaunch.contains(name) else { return false }
++        return name.unicodeScalars.allSatisfy { ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "_" }
++    }
++
++    /// A value this may set: 1-16 of A-Z a-z 0-9 . _ -
++    static func safeValue(_ v: String) -> Bool {
++        (1...16).contains(v.count) && v.unicodeScalars.allSatisfy {
++            ("A"..."Z").contains($0) || ("a"..."z").contains($0) || ("0"..."9").contains($0) || ".-_".unicodeScalars.contains($0)
++        }
++    }
++
++    /// (NAME, value) for every catalog option with a test default.
++    static func wanted(_ options: [ConfigOption]) -> [(name: String, value: String)] {
++        options.compactMap { o in
++            guard !o.testDefault.isEmpty, o.key.hasPrefix("env.") else { return nil }
++            let name = String(o.key.dropFirst(4))
++            guard safeName(name), safeValue(o.testDefault) else { return nil }
++            return (name, o.testDefault)
++        }
++    }
++
++    /// Start of the app, after KillList.apply, before any switch is read. Writes to stderr (LogStore is not up yet).
++    static func apply(isTest: Bool = isTestBuild, enabled: @autoclosure () -> Bool = enabled,
++                      options: [ConfigOption] = ConfigCatalog.generated,
++                      cfgLine: (String) -> String? = { MadeiraConfig.get($0) },
++                      set: (String, String) -> Void = { setenv($0, $1, 0) }) {
++        guard isTest else { say("[test-defaults] public build (MadeiraTestBuild is not 1): normal defaults"); return }
++        guard enabled() else { say("[test-defaults] test build, but env.MADEIRA_TEST_DEFAULTS = 0: normal defaults"); return }
++        var on: [String] = []
++        for (name, value) in wanted(options) {
++            // The player's line in madeira.cfg wins; leave the environment alone so native readers see only it.
++            guard cfgLine("env." + name) == nil else { continue }
++            set(name, value)
++            on.append("\(name)=\(value)")
++        }
++        say("[test-defaults] test build: \(on.count) queued fix\(on.count == 1 ? "" : "es") ON unless a config line says otherwise: "
++            + on.joined(separator: " "))
++    }
++
++    private static func say(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
++}
+diff --git a/build/tools/build-notes-fixes.py b/build/tools/build-notes-fixes.py
+new file mode 100755
+index 00000000..a7858669
+--- /dev/null
++++ b/build/tools/build-notes-fixes.py
+@@ -0,0 +1,71 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""(test-defaults, job L) Build-notes list of fixes, so nothing is missed in a build report.
++
++    build/tools/build-notes-fixes.py [--steps build-0.2.NNN/steps.tsv] [--from N] [--markdown]
++
++Prints three lists:
++  1. NEW in this build: every step in steps.tsv (from step N on, default all) with its off line (column 4).
++  2. TEST BUILD defaults: every catalog switch with a testDefault (ON in internal test builds, MadeiraTestBuild = 1),
++     with its off line and, for ON-risky ones, why.
++  3. STILL DEFAULT-OFF: every fix or diagnostic in docs/test-defaults-inventory.tsv that is off by default and NOT
++     turned on in test builds (bypasses, pairings, per-game choices), with the reason.
++Data: build/tools/gen-config-catalog.py OVERLAY (testDefault, testRisk) and docs/test-defaults-inventory.tsv.
++"""
++import argparse, csv, importlib.util, os, sys
++
++ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
++ap = argparse.ArgumentParser()
++ap.add_argument('--steps'); ap.add_argument('--from', dest='first', type=int, default=0)
++ap.add_argument('--inventory', default=os.path.join(ROOT, 'docs/test-defaults-inventory.tsv'))
++a = ap.parse_args()
++
++spec = importlib.util.spec_from_file_location('gencat', os.path.join(ROOT, 'build/tools/gen-config-catalog.py'))
++gen = importlib.util.module_from_spec(spec); spec.loader.exec_module(gen)
++
++def off_line(key, on):
++    """The line that undoes a test default: = 0 for a switch, = 1 for one whose test value is 0, else a value of your own."""
++    if on == '0':
++        return f'{key} = 1'
++    if (on.isdigit() and len(on) == 1) or not on.isdigit():
++        return f'{key} = 0'
++    return f'{key} = <your own value> (or the normal default by removing MadeiraTestBuild)'
++
++out = []
++if a.steps:
++    out.append('## New in this build (steps, with their off line)')
++    with open(a.steps, encoding='utf-8') as f:
++        for row in csv.reader(f, delimiter='\t'):
++            if len(row) < 4 or not row[0].strip().isdigit() or int(row[0]) < a.first:
++                continue
++            name = row[2].split(' (')[0].split(':')[0].strip()
++            out.append(f'- {row[0]} {name}: off = {row[3].strip()}')
++    out.append('')
++
++tds = sorted((k, v) for k, v in gen.OVERLAY.items() if v.get('testDefault'))
++out.append(f'## Test build: {len(tds)} switches start ON (Info.plist MadeiraTestBuild = 1; public builds: normal defaults)')
++for k, v in tds:
++    risk = v.get('testRisk', '')
++    out.append(f'- {k} = {v["testDefault"]}; off: {off_line(k, v["testDefault"])}' + (f'  [ON-RISKY: {risk[6:].strip(" :")}]' if risk.startswith('risky') else ''))
++out.append('')
++
++on = {k for k, _ in tds}
++rest = []
++if os.path.exists(a.inventory):
++    with open(a.inventory, encoding='utf-8') as f:
++        for r in csv.DictReader(f, delimiter='\t'):
++            if r.get('default') == 'OFF' and r['key'] not in on and not r.get('test_build', '').startswith('via '):
++                rest.append(r)
++out.append(f'## Still default-off in test builds ({len(rest)}): not turned on, with the reason')
++for r in sorted(rest, key=lambda r: (r.get('class', ''), r['key'])):
++    out.append(f'- {r["key"]} [{r.get("class", "")}]: {r.get("test_build") or r.get("reason", "")}')
++pc = []
++if os.path.exists(a.inventory):
++    with open(a.inventory, encoding='utf-8') as f:
++        pc = [r for r in csv.DictReader(f, delimiter='\t') if r.get('class') == 'pc']
++if pc:
++    out.append('')
++    out.append('## Named fixes whose switch is not in this tree yet (add them to TEST_DEFAULTS)')
++    for r in pc:
++        out.append(f'- {r["key"]}: {r.get("test_build", "")}')
++print('\n'.join(out))
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index e59c6d45..858d02be 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -1858,6 +1858,49 @@ OVERLAY = {
+ }
+ 
+ 
++# (test-defaults, job L, Dec 6 2026) Cameron's standing rule: in INTERNAL TEST builds (Info.plist MadeiraTestBuild = 1,
++# build/tools/set-test-build-stamp.sh) every queued fix starts ON; public builds keep the defaults above. Each entry is
++# rendered as the option's testDefault (TestDefaults.swift sets it at app start with overwrite 0: any config line, a
++# game's own config line and the kill list win). testRisk "risky: why" goes into the build notes
++# (build/tools/build-notes-fixes.py). The full inventory with the switches left OFF, and why, is
++# docs/test-defaults-inventory.tsv. Never here: rule-15 bypasses (JIT_ALIAS_RELEASE, FEX_DECODE_PAST_CALL).
++TEST_DEFAULTS = {
++    # ON-safe
++    "env.MADEIRA_DBGCORE": ("stub", "safe"),                 # = the dbgcore key (WineProcessBridge.m reads this when madeira.cfg has no dbgcore line)
++    "env.MADEIRA_EC_VMETA_LOAD_FENCE": ("1", "safe"),
++    "env.MADEIRA_GNUTLS_NO_CHACHA20": ("1", "safe"),
++    "env.MADEIRA_D3D12_NEW_OPTIONS": ("1", "safe"),
++    "env.DXMT_D11_TEX_TRACE": ("1", "safe"),                 # log only, first 400 texture updates
++    "env.MADEIRA_NEEDLE_SCAN": ("1", "safe"),                # log only; one extra read of a big exe at start
++    "env.MADEIRA_FAULT_ADDR_LOG": ("1", "safe"),
++    "env.MADEIRA_FFS_WALK_TRACE": ("1", "safe"),             # x64-api-bodies' diagnostic partner
++    "env.MADEIRA_GUEST_REGMEM": ("1", "safe"),
++    "env.MADEIRA_KK_SHAPE_PROBE": ("1", "safe"),
++    "env.MADEIRA_GL_TRAP_MISSING": ("1", "safe"),
++    "env.MADEIRA_IMAGE_PATCH_TRACE": ("3", "safe"),          # image-patch-wide v2: widest trace, 160 lines
++    # ON-risky: still ON in test builds; the build notes name them
++    "env.MADEIRA_EC_KEEP_JIT_REGS": ("1", "risky: rewrites x13/x14/x23/x24/x28 on every EC context restore; unproven"),
++    "env.MADEIRA_EC_SMC_BLOCK": ("1", "risky: per-block SMC check can miss code that rewrites itself inside a block"),
++    "env.MADEIRA_WOW_JIT_INVAL": ("1", "risky: changes 32-bit code invalidation; was default off for its first test"),
++    "env.MADEIRA_WOW_PLACEHOLDER_KEEP": ("1", "risky: keeps a 32-bit window under band pressure; tuned for Steam Big Picture"),
++    "env.MADEIRA_EA_STEAM_SOURCE": ("1", "risky: Steam-bought EA games launch with the STEAM source; no gain seen on NFS Heat"),
++    "env.MADEIRA_APC_KEEP_INPROC": ("1", "risky: the Explorer desktop start hung with kept APCs (why it was opt-in)"),
++    "env.MADEIRA_X64_API_BODIES": ("1", "risky: patches the VirtualProtect thunk in every x64 game (Overwatch loader); ffs-walk-trace on with it"),
++    "env.MADEIRA_FEX_EXEC_TRACK": ("1", "risky: resumes execute faults instead of raising them; can change anti-tamper flow"),
++    "env.FEX_DISKCACHE": ("1", "risky: saved code goes stale after a game update (delete AppData/Local/fex-emu/DiskCache); refused in 32-bit and with the block ring"),
++    "env.FEX_DISKCACHEFILEMAPPING": ("0", "safe"),           # aot-diskcache: iOS has no file mapping; the README's test lines
++    "env.FEX_DISKCACHEMAXFILESIZE": ("268435456", "safe"),   # aot-diskcache: 256 MB cap per cache file
++    "env.MADEIRA_KK_METAL_ARCHIVE": ("1", "risky: keeps Apple's compiled shaders between runs (Detroit opt-in); kk-bg-compile needs it"),
++}
++OVERLAY.setdefault("env.FEX_DISKCACHEFILEMAPPING", {"category": "x86 emulation (FEX)", "title": "FEX: map the saved-code cache file", "kind": "bool", "default": "1",
++                   "note": "FEX's own option. iOS cannot map the file, so aot-diskcache runs with 0 (test builds start at 0)."})
++OVERLAY.setdefault("env.FEX_DISKCACHEMAXFILESIZE", {"category": "x86 emulation (FEX)", "title": "FEX: saved-code cache size cap (bytes)", "kind": "int", "default": "",
++                   "note": "FEX's own option: the largest a saved-code cache file grows (aot-diskcache counts it without file mapping). Test builds start at 268435456 (256 MB)."})
++OVERLAY.setdefault("env.MADEIRA_TEST_DEFAULTS", {"category": "App & front end", "title": "Test build: queued fixes start on", "kind": "bool", "default": "1",
++                   "note": "(test-defaults) Only in internal test builds (Info.plist MadeiraTestBuild = 1): the switches the build notes list start ON unless a config line sets them. 0: a test build reads the public defaults. Public builds: no effect."})
++for _k, (_v, _r) in TEST_DEFAULTS.items():
++    OVERLAY.setdefault(_k, {}).update({"testDefault": _v, "testRisk": _r})
++
+ def category(path):
+     p = path.replace("\\", "/")
+     rules = [
+@@ -1986,7 +2029,8 @@ def render(opts):
+         out.append(f'        ConfigOption(key: {swift_str(o["key"])}, title: {swift_str(o.get("title", ""))}, '
+                    f'kind: .{o["kind"]}, defaultValue: {swift_str(o["default"])}, '
+                    f'category: {swift_str(o["category"])}, note: {swift_str(o["note"])}, '
+-                   f'choices: [{choices}], sources: [{sources}]),')
++                   f'choices: [{choices}], sources: [{sources}]'
++                   + (f', testDefault: {swift_str(o["testDefault"])}' if o.get("testDefault") else "") + '),')
+     out += ["    ]", "}", ""]
+     return "\n".join(out)
+ 
+diff --git a/build/tools/set-test-build-stamp.sh b/build/tools/set-test-build-stamp.sh
+new file mode 100755
+index 00000000..02bb877a
+--- /dev/null
++++ b/build/tools/set-test-build-stamp.sh
+@@ -0,0 +1,38 @@
++#!/bin/bash
++# SPDX-License-Identifier: GPL-3.0-or-later
++# (test-defaults, job L) Stamp an app bundle as an internal test build (1) or a public build (0).
++#   build/tools/set-test-build-stamp.sh <Payload/Madeira.app | Info.plist> <0|1>
++# Run it with 1 on the internal iPhone/iPad IPAs and with 0 on the public-ID restamp (the same binary), BEFORE
++# signing, next to the MadeiraSharedConfigsKey / bundle-id steps. Writes Info.plist key MadeiraTestBuild (string).
++# With 1, the switches that have a testDefault in the settings catalog start ON (TestDefaults.swift); with 0 or no
++# key, the normal defaults. Every bundle Info.plist inside the app (extensions) gets the same value.
++set -eu
++target="${1:?usage: set-test-build-stamp.sh <app bundle or Info.plist> <0|1>}"
++value="${2:?usage: set-test-build-stamp.sh <app bundle or Info.plist> <0|1>}"
++case "$value" in 0|1) ;; *) echo "value must be 0 or 1" >&2; exit 2 ;; esac
++if [ -d "$target" ]; then
++    plists=$(find "$target" -name Info.plist -not -path '*/_CodeSignature/*' | sort)
++else
++    plists="$target"
++fi
++[ -n "$plists" ] || { echo "no Info.plist under $target" >&2; exit 1; }
++for p in $plists; do
++    if command -v /usr/libexec/PlistBuddy >/dev/null 2>&1; then
++        /usr/libexec/PlistBuddy -c "Delete :MadeiraTestBuild" "$p" >/dev/null 2>&1 || true
++        /usr/libexec/PlistBuddy -c "Add :MadeiraTestBuild string $value" "$p"
++    else
++        # Linux / CI without PlistBuddy: binary or XML plists through Python's plistlib.
++        python3 - "$p" "$value" <<'PY'
++import plistlib, sys
++path, value = sys.argv[1], sys.argv[2]
++with open(path, 'rb') as f:
++    data = f.read()
++fmt = plistlib.FMT_BINARY if data.startswith(b'bplist') else plistlib.FMT_XML
++d = plistlib.loads(data)
++d['MadeiraTestBuild'] = value
++with open(path, 'wb') as f:
++    plistlib.dump(d, f, fmt=fmt)
++PY
++    fi
++    echo "[test-defaults] $p: MadeiraTestBuild = $value"
++done
+diff --git a/docs/test-defaults-inventory.tsv b/docs/test-defaults-inventory.tsv
+new file mode 100644
+index 00000000..fef22c02
+--- /dev/null
++++ b/docs/test-defaults-inventory.tsv
+@@ -0,0 +1,187 @@
++key	default	class	risk	on_value	reason	where_read	test_build
++dbgcore	OFF	fix	ON-safe	stub	stub dbgcore.dll in x64 sessions; MiniDumpWriteDump fails cleanly (DR. MATBEN)	app/Madeira/WineProcessBridge.m:1460	via env.MADEIRA_DBGCORE = stub (same switch)
++env.MADEIRA_AUTO_FIX_BUTTON	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GetHelpView.swift:511	
++env.MADEIRA_AUTO_FIX_LEARN	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GetHelpView.swift:735	
++env.MADEIRA_AUTO_FIX_TWICE	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/AutoTune.swift:24	
++env.MADEIRA_BADGE_AFTER_STOP	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/RunStatus.swift:40	
++env.MADEIRA_COPY_SETTINGS_REAL	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/Library.swift:3953	
++env.MADEIRA_DBGCORE	OFF	pairing		stub	same switch as dbgcore (cfg key wins); set dbgcore = stub instead	app/Madeira/WineProcessBridge.m:1461	ON=stub
++env.MADEIRA_DELPHI_X87	ON				cfg value != "0": on unless 0 (catalog kind text, but a switch)	app/Madeira/Library.swift:979	
++env.MADEIRA_DOCK_EAC_ENTRY	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/MadeiraApp.swift:32	
++env.MADEIRA_EXTERNAL_LAUNCH_ASYNC	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/ExternalDrives.swift:156	
++env.MADEIRA_FIND_STEAM_KEEP_NAME	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/Library.swift:3978	
++env.MADEIRA_GET_HELP_FROZE_ROW	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GetHelpView.swift:56	
++env.MADEIRA_GET_HELP_REMOVE	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GetHelpView.swift:53	
++env.MADEIRA_GET_HELP_TIDY	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GetHelpView.swift:456	
++env.MADEIRA_INSTALL_CHECK	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/ContentView.swift:3005	
++env.MADEIRA_JIT_POOL_AUTO_RECORD	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/LibraryBCD.swift:358	
++env.MADEIRA_LIBRARY_SCROLL_SHADOW	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/NewLook.swift:1818	
++env.MADEIRA_LIBRARY_SELECT	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/NewLook.swift:1591	
++env.MADEIRA_MEM_SPLIT	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/LogTrail.swift:95	
++env.MADEIRA_METAL_GATE_SKIP_SYSTEM	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/BackgroundRun.swift:108	
++env.MADEIRA_QUIT_FORCE_EXIT	ON				cfg value != "0": on unless 0 (catalog kind text, but a switch)	app/Madeira/Library.swift:2424	
++env.MADEIRA_REACHED_GAMEPLAY	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/SavesAndShortcuts.swift:231	
++env.MADEIRA_REMOTE_RUN_STATUS	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/RemoteRunStatus.swift:25	
++env.MADEIRA_SHARED_SETUP_SHOW_ALL	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GameSetupShare.swift:250	
++env.MADEIRA_SIGNING_WARNING	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/SigningRefresh.swift:504	
++env.MADEIRA_STOPPED_OFFER_CHECKS	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GetHelpView.swift:635	
++env.MADEIRA_STOPPED_SMART	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GetHelpView.swift:50	
++env.MADEIRA_STORAGE_FILES_LINK	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/StorageManager.swift:39	
++env.MADEIRA_STORAGE_TRASH_ROWS	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/StorageManager.swift:43	
++env.MADEIRA_STORES_DESKTOP_BUTTON	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/NewLook.swift:2904	
++env.MADEIRA_STRIP_LAUNCHER_NOCOPY	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GameRecommendationsApply.swift:120	
++env.MADEIRA_THIS_DEVICE_NAME	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/ExternalDrives.swift:489	
++env.MADEIRA_UNITY_VDCFG	ON				cfg value != "0": on unless 0 (catalog kind text, but a switch)	app/Madeira/Library.swift:1007	
++env.MADEIRA_VERSION_IN_SETTINGS	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/VersionLine.swift:17	
++env.MADEIRA_PP_OFF	VALUE				list of fixes to turn OFF ("all" or names); never set in test builds	build/ntdll-unix/signal_arm64_ios.c:50 (+virtual_ios.c:136, audio_null_ios.c:48, message_ios.c:3458, fd_ios.c:3715, mmdevapi/client.c:1173)	
++d3d12-dual-source-fix	ON				mad_cfg_int_pe(...,1)	madeira-d3d12/src/pe/madeira_d3d12.c:19194	
++env.MADEIRA_D3D12_BARRIER_IN_PASS_LOG	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:2608	
++env.MADEIRA_D3D12_CHILD_DEVREF	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:1648	
++env.MADEIRA_D3D12_DEV_LEAK_ON_HANG	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:12519	
++env.MADEIRA_D3D12_DROP_LOG	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:651	
++env.MADEIRA_D3D12_INDIRECT_BOUNDS	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:21067	
++env.MADEIRA_D3D12_LAZY_FAIL_LOG	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:6421	
++env.MADEIRA_D3D12_MIP0_VIEW_NULL	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:13931	
++env.MADEIRA_D3D12_RENDER_PASS	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:21299	
++env.MADEIRA_D3D12_RS10_VOLATILE	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:23938	
++env.MADEIRA_D3D12_RS_HEAP_FLAGS	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:16199	
++env.MADEIRA_D3D12_RTV_FORMAT	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:16959	
++env.MADEIRA_D3D12_SAMPLER_CACHE_GROW	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:17252	
++env.MADEIRA_D3D12_SCISSOR_PASS_CLAMP	ON				(n==1 && s[0]=='0') ? 0 : 1	madeira-d3d12/src/pe/madeira_d3d12.c:8840	
++pso-dual-src-fallback	ON				mad_cfg_int_pe(...,1)	madeira-d3d12/src/pe/madeira_d3d12.c:6437	
++residency-noop	ON				mad_cfg_int_pe(...,1)	madeira-d3d12/src/pe/madeira_d3d12.c:21803	
++env.DXMT_D11_TEX_TRACE	OFF	diag	ON-safe	1	logs first 400 D3D11 texture updates, then stops	dxmt/src/d3d11/d3d11_context_impl.cpp:1437	ON=1
++env.MADEIRA_D9_SUBRECT_LAST_ROW	ON				on unless "0" (old behaviour)	dxmt/src/d3d9/d3d9_device.cpp:74	
++env.MADEIRA_D9_TEXMEM_FULL	ON				on unless "0" (old behaviour)	dxmt/src/d3d9/d3d9_device.cpp:1900	
++env.MADEIRA_DXGI_USAGE	ON				on unless "0" (old behaviour)	dxmt/src/d3d11/d3d11_resource.hpp:300	
++env.MADEIRA_DXMT_BG_NONFATAL	ON				on unless "0" (old behaviour)	dxmt/src/dxmt/dxmt_command_queue.cpp:211	
++env.MADEIRA_DXMT_CREATE_DRAIN	ON				on unless "0" (old behaviour)	dxmt/src/winemetal/unix/winemetal_unix.c:151	
++env.MADEIRA_DXMT_ENQUEUE_SETEVENT	ON				on unless "0" (old behaviour)	dxmt/src/d3d11/d3d11_device.cpp:1526	
++env.MADEIRA_DXMT_KEEP_CLEAR	ON				on unless "0" (old behaviour)	dxmt/src/dxmt/dxmt_context.cpp:1780	
++env.MADEIRA_DXMT_LISTENER_SAFE	ON				on unless "0" (old behaviour)	dxmt/src/winemetal/unix/winemetal_unix.c:6194	
++env.MADEIRA_DXMT_MAP_NULL_FAIL	ON				on unless "0" (old behaviour)	dxmt/src/d3d11/d3d11_context_imm.cpp:197	
++env.MADEIRA_DXMT_PRESENT_PSO_CHECK	ON				on unless "0" (old behaviour)	dxmt/src/dxmt/dxmt_presenter.cpp:22	
++env.MADEIRA_DXMT_SO_QUERY	ON				on unless "0" (old behaviour)	dxmt/src/d3d11/d3d11_device.cpp:1196	
++env.MADEIRA_PSO_ARCHIVE_PROMPT	ON				on unless "0" (old behaviour)	dxmt/src/winemetal/unix/winemetal_unix.c:1531	
++env.MADEIRA_UPLOAD_SKIP_LOG	ON				on unless "0" (old behaviour)	dxmt/src/winemetal/unix/winemetal_unix.c:1187	
++env.MADEIRA_BOOT_THREAD_END	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/thread_ios.c:2268	
++env.MADEIRA_EC_KEEP_JIT_REGS	OFF	fix	ON-risky	1	rewrites x13/x14/x23/x24/x28 on every EC context restore; unproven here	build/ntdll-unix/signal_arm64_ios.c:9380	ON=1 (ON-risky)
++env.MADEIRA_FAULT_SAFE_READS	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/signal_arm64_ios.c:2823	
++env.MADEIRA_HEAL_HOST_PAGE_PROT	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/signal_arm64_ios.c:16334	
++env.MADEIRA_KCB_TABLE_FIX	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/signal_arm64_ios.c:11749	
++env.MADEIRA_ODS_SAFE_READ	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/signal_arm64_ios.c:10221	
++env.MADEIRA_SEGV_LOOP_ADDR	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/signal_arm64_ios.c:367	
++env.MADEIRA_SPLIT_STORE_TRAP	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/signal_arm64_ios.c:2411	
++env.MADEIRA_STP_SD_EMUL	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/signal_arm64_ios.c:929	
++env.MADEIRA_THREAD_COUNT_PER_PROC	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/thread_ios.c:108	
++env.MADEIRA_ALIAS_REPLACE_ORDER	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:5839	
++env.MADEIRA_BIG_MAP	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/StikJITHelper.swift:14	
++env.MADEIRA_DONOR_UNZEROED_DROP	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:26037	
++env.MADEIRA_HEAL_ESCALATE_LOCK	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:6687	
++env.MADEIRA_IAT_SYNC_SLOT_CHECK	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:6418	
++env.MADEIRA_JIT_ALIAS_RELEASE	OFF	bypass		1	turns back on a release known to SIGBUS-loop Unity Mono games (0.2.183 off)	build/ntdll-unix/virtual_ios.c:6075	never: rule-15 bypass (re-enables a release that SIGBUS-loops Unity Mono games)
++env.MADEIRA_POOL_CHILD_RESERVE	VALUE				MB, default 8 (reserve already on)	build/ntdll-unix/virtual_ios.c:3137	
++env.MADEIRA_POOL_FULL_KEEP	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:621	
++env.MADEIRA_POOL_GRACE_SKIP_LOCKED	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:3175	
++env.MADEIRA_POOL_IMG_TOP	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:3934	
++env.MADEIRA_RELOC_BOUNDS	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:6167	
++env.MADEIRA_RWX_FAIL_HONEST	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:4083	
++env.MADEIRA_STALE_IMAGE_GIVE_BACK	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:17074	
++env.MADEIRA_WOW_PLACEHOLDER_KEEP	OFF	fix	ON-risky	1	keeps a 32-bit window under band pressure; tuned for Steam Big Picture only	build/ntdll-unix/virtual_ios.c:16891	ON=1 (ON-risky)
++oversize-pool-real-mb	VALUE				MB, default 1024	build/ntdll-unix/virtual_ios.c:28800	
++oversize-reserve-min-mb	VALUE				MB threshold, 0 = 33 GB rule; 1024-65536	build/ntdll-unix/virtual_ios.c:28785	
++oversize-reserve-top	OFF	fix	ON-risky	1	moves every oversize reserve to top of address space; changes memory layout	build/ntdll-unix/virtual_ios.c:35965	off: plain madeira.cfg key read in C at image load, before the app can set anything; moves every oversize reserve (memory layout). Needs a C-side test default (madeira_cfg.h) if wanted
++env.MADEIRA_CLOUD_PATTERN_FIX	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/SteamCloud.swift:488	
++env.MADEIRA_DOCK_CLIENT_RESEED	OFF	pref		1	only shows a "Repair Steam client" button in Dock view	app/Madeira/MadeiraDockView.swift:226	off: preference (only shows a Repair Steam client button); Cameron may turn it on
++env.MADEIRA_DOCK_OFFLINE_CELLULAR_WAIT	ON				SteamSignIn.flag default true: on unless 0	app/Madeira/MadeiraDock.swift:609	
++env.MADEIRA_DUAL_NETWORK_LOG	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/SwiftSteam/Content/DualNetworkDownload.swift:32	
++env.MADEIRA_FREE_GAME_SHEET	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/SteamGames.swift:517	
++env.MADEIRA_ONBOARDING_TRANSLATE	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/Onboarding.swift:323	
++env.MADEIRA_STEAM_LAYOUT_IMPORT	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/SteamLayoutImport.swift:12	
++env.MADEIRA_CHILD_FAIL_EXIT	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/process_ios.c:979	
++env.MADEIRA_LOADER_FATAL_EXIT	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/loader_ios.c:169	
++env.MADEIRA_LOG_LONG_LINES	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/server_ios.c:74	
++env.MADEIRA_RESPAWN_BUSYBOX	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/process_ios.c:832	
++env.MADEIRA_SLOT_REUSE	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/server_ios.c:5557	
++env.MADEIRA_STUCK_OWN_LOOP	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/server_ios.c:8089	
++env.MADEIRA_STUCK_SLOTS_BIG	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/server_ios.c:4149	
++env.MADEIRA_TS_CODE_BYTES	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/server_ios.c:1267	
++env.MADEIRA_XP_PE_SAFE	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/server_ios.c:2110	
++env.MADEIRA_HTTP_LOG	ON				!(e && e[0]=='0'): on unless 0	wine/dlls/winhttp/request.c:2948	
++env.MADEIRA_MINIDUMP_GATE	ON				!(e && e[0]=='0'): on unless 0	wine/dlls/dbghelp/minidump.c:1025	
++env.MADEIRA_NDR_PROBE	OFF	diag	ON-safe	1	noisy: up to 90 false "BAD" lines/process; turned off for that, skip	wine/dlls/rpcrt4/ndr_stubless.c:490	off: noisy, up to 90 false "BAD" lines per process (turned off for that before)
++env.MADEIRA_GETCTX_SAFE_WINDOW	ON				!(e && e[0]=='0'): on unless 0	build/wineserver/mach_ios.c:956	
++env.MADEIRA_SRV_QUEUES_ALL	ON				!(e && e[0]=='0'): on unless 0	build/wineserver/queue_ios.c:4373	
++env.MADEIRA_ATOMIC_BYTE	ON				!(e && e[0]=='0'): on unless 0	FEX/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp:1547	
++env.MADEIRA_EC_MONO_TEB_TSD	ON				1 or unset = TSD slot; "0" = old x18 read	FEX/Source/Windows/ARM64EC/Module.cpp:2028	
++env.MADEIRA_EC_SMC_BLOCK	OFF	fix	ON-risky	1	per-block SMC CRC misses code rewriting itself inside a block	FEX/Source/Windows/ARM64EC/Module.cpp:2015	ON=1 (ON-risky)
++env.MADEIRA_EC_TERM_KEEP	ON				on unless 0 (also off when MADEIRA_REAL_SUSPEND=1)	FEX/Source/Windows/ARM64EC/Module.cpp:3964	
++env.MADEIRA_EC_VMETA_LOAD_FENCE	OFF	fix	ON-safe	1	load fence before volatile-metadata TSO loads; small slowdown only	FEX/Source/Windows/ARM64EC/Module.cpp:2018	ON=1
++env.MADEIRA_FEX_CALLRET_LOG_ONCE	ON				!(e && e[0]=='0'): on unless 0	FEX/Source/Windows/Common/CallRetStack.h:224	
++env.MADEIRA_FEX_DECODE_PAST_CALL	OFF	bypass		1	=1 restores old decode-past-calls behaviour	FEX/FEXCore/Source/Interface/Core/IosMultiblock.h:21	never: bypass (=1 restores the old decode behaviour)
++env.MADEIRA_FEX_L1_NULL_GUARD	ON				!(e && e[0]=='0'): on unless 0	FEX/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp:46	
++env.MADEIRA_FEX_SMC_SIMD_DECLINE	ON				!(e && e[0]=='0'): on unless 0	FEX/Source/Windows/ARM64EC/Module.cpp:2211	
++env.MADEIRA_FEX_SPLIT_ATOMIC	ON				!(e && e[0]=='0'): on unless 0	FEX/FEXCore/Source/Interface/Core/JIT/JITClass.h:259	
++env.MADEIRA_FEX_TF_SYSCALL_L1	ON				!(e && e[0]=='0'): on unless 0	FEX/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp:57	
++env.MADEIRA_WOW_DR_HOST_ADDR	ON				!(e && e[0]=='0'): on unless 0	FEX/Source/Windows/WOW64/Module.cpp:583	
++env.MADEIRA_WOW_HOT_SMC_CHECK	ON				!(e && e[0]=='0'): on unless 0	FEX/Source/Windows/WOW64/Module.cpp:1496	
++env.MADEIRA_WOW_JIT_INVAL	OFF	fix	ON-risky	1	changes 32-bit code invalidation; "default off for first test"	FEX/Source/Windows/WOW64/Module.cpp:1535	ON=1 (ON-risky)
++env.MADEIRA_RELOC_IMAGEBASE	ON				on unless value "0"	wine/dlls/ntdll/loader.c:2896	
++env.MADEIRA_NEEDLE_SCAN	OFF	diag	ON-safe	1	log only; rereads first 16 MB+ exe once (BO3 check), slower start	wine/dlls/ntdll/unix/file.c:7572	ON=1
++env.MADEIRA_GAME_PAGE_FIX	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/Library.swift:7564	
++env.MADEIRA_STOPPED_FIX	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/GetHelpView.swift:511	
++env.MADEIRA_LOW_MEM_PILL	ON				SteamSignIn.flag default true: on unless 0	app/Madeira/FPSOverlay.swift:504	
++env.MADEIRA_EA_ANTICHEAT_WARNING	ON				SteamSignIn.flag default true: on unless 0	app/Madeira/EAGames.swift:34	
++env.MADEIRA_EA_STEAM_LINKED	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/EALibrary.swift:130	
++env.MADEIRA_EA_VERIFY_EXISTING	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/SwiftEA/EADownloader.swift:300	
++env.MADEIRA_EA_STEAM_SOURCE	OFF	fix	ON-risky	1	Steam-bought EA games launch with STEAM source; no gain on NFS Heat	app/Madeira/EALibrary.swift:506	ON=1 (ON-risky)
++env.MADEIRA_EAC_LINUX_SUGGEST	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/Library.swift:474	
++env.MADEIRA_REC_ROCKET_LEAGUE	ON				SteamSignIn.flag default true: on unless 0	app/Madeira/GameRecommendations.swift:1165	
++env.MADEIRA_STEAM_PIN_CLIENT	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/ContentView.swift:3327	
++env.MADEIRA_JIT_HELP	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/JITSetup.swift:823	
++env.MADEIRA_GAMEJOLT	ON				SteamSignIn.flag default true: on unless 0	app/Madeira/GameJoltLibrary.swift:31	
++env.MADEIRA_GRAPHICS_PRESETS	ON				cfg value != "0": on unless 0 (catalog kind text, but a switch)	app/Madeira/GraphicsPresets.swift:18	
++env.MADEIRA_GAME_ONLY_PROBES	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/LibraryBCD.swift:467	
++env.MADEIRA_JIT_POOL_AUTO_LAUNCHER	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/LibraryBCD.swift:350	
++env.MADEIRA_ALLOW_ARM64_ENTRIES	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/Library.swift:1901	
++env.MADEIRA_DOCK_GAME_ALIVE_GRACE	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/Library.swift:2231	
++env.MADEIRA_DOCK_INSTALL_DIR_SAMEFILE	ON				!(e && e[0]=='0'): on unless 0	build/dock-patches/0009-launch-accept-same-folder-install-dir.patch:15	
++env.MADEIRA_EMULATE_MRS	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/signal_arm64_ios.c:3310	
++env.MADEIRA_GEN_STORE	ON				!(e && e[0]=='0'): on unless 0	FEX/Source/Windows/ARM64EC/Module.cpp:1738 (+signal_arm64_ios.c:6681)	
++env.MADEIRA_CS2_VOLATILE_STRIP	ON				on unless "0"; only acts on cs2.exe	wine/dlls/ntdll/signal_arm64ec.c:3006	
++env.MADEIRA_FAULT_ADDR_LOG	OFF	diag	ON-safe	1	log only, capped 200 lines/process	build/ntdll-unix/signal_arm64_ios.c:10341	ON=1
++env.MADEIRA_APC_KEEP_INPROC	OFF	fix	ON-risky	1	Explorer desktop start hung with kept APCs; kept opt-in	wine/server/thread.c:1832	ON=1 (ON-risky)
++env.MADEIRA_FFS_WALK_TRACE	OFF	diag	ON-safe	1	log only on read AVs; capped 2048 scans/process	wine/dlls/ntdll/loader.c:6040	ON=1
++env.MADEIRA_X64_API_BODIES	OFF	fix	ON-risky	1	patches VirtualProtect thunk in every x64 game; Overwatch loader hack (2 = alt placement)	wine/dlls/ntdll/x64_api_bodies.c:201	ON=1 (ON-risky)
++env.MADEIRA_GUEST_REGMEM	OFF	diag	ON-safe	1	log only, first 2 faults in a PE image, reads only	build/ntdll-unix/signal_arm64_ios.c:13128	ON=1
++env.MADEIRA_FEX_EXEC_TRACK	OFF	fix	ON-risky	1	resumes execute AVs instead of raising; unproven, alters anti-tamper flow	FEX/Source/Windows/ARM64EC/Module.cpp:1380 (+Frontend.cpp:37)	ON=1 (ON-risky)
++env.FEX_DISKCACHE	OFF	fix	ON-risky	1	new code cache on disk; stale after updates, needs FEX_DISKCACHEFILEMAPPING=0 + size cap	FEX/FEXCore/Source/Interface/Core/DiskCache.h:245 (FEX config DiskCache, default false)	ON=1 (ON-risky)
++env.MADEIRA_D3D12_NEW_OPTIONS	OFF	fix	ON-safe	1	features 48/49/53 return S_OK "not supported" like Windows instead of E_INVALIDARG	madeira-d3d12/src/pe/madeira_d3d12.c:12427	ON=1
++env.MADEIRA_INT2D_LOG	ON				mode 2 (on) unless "0"	wine/dlls/ntdll/signal_arm64ec.c:7328	
++env.MADEIRA_KK_SHAPE_PROBE	OFF	diag	ON-safe	1	log only, one KosmicKrisp compile summary every 10 s	build/mesa-ios/patches/kosmickrisp-ios-0034-shape-probe.patch:60	ON=1
++env.MADEIRA_VULKAN_AARCH64	ON				!(e && e[0]=='0'): on unless 0	app/Madeira/WineProcessBridge.m:1648	
++env.MADEIRA_RAW_ABS_DELTA	OFF	fix	ON-risky	1	Batman hack; camera jumps on each tap in mouse-look games; needs TRACKPAD_CLICK_SYNC	app/Madeira/ContentView.swift:771	off: Batman-only input hack; camera jumps on every tap in mouse-look games; belongs in Batman's recommended list. Cameron to decide
++env.MADEIRA_GNUTLS_NO_CHACHA20	OFF	fix	ON-safe	1	drops ChaCha20 from TLS offer, servers pick AES-GCM like Windows	wine/dlls/secur32/schannel_gnutls.c:446	ON=1
++env.MADEIRA_POINTER_PREMOVE	ON				cfg value != "0": on unless 0 (catalog kind text, but a switch)	app/Madeira/ContentView.swift:500	
++env.MADEIRA_QUEUE_KEEP_UPS	ON				!(e && e[0]=='0'): on unless 0	app/Madeira/Winios/Winios.m:939	
++env.MADEIRA_FEX_REPNE_BSF	ON				!(e && e[0]=='0'): on unless 0	FEX/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp:4017	
++env.MADEIRA_FEX_PARTIAL_SIZE	ON				!(e && e[0]=='0'): on unless 0	FEX/FEXCore/Source/Interface/Core/Frontend.cpp:1150	
++env.MADEIRA_EXTERNAL_STAT_VALIDATE	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/ExternalDrives.swift:128	
++d3d11-package	VALUE				per-game imported DXVK package name	app/Madeira/WineProcessBridge.m:1690	
++d3d12-package	VALUE				per-game imported vkd3d-proton package name	app/Madeira/WineProcessBridge.m:1667	
++env.MADEIRA_WCP_IMPORT	ON				MadeiraConfig.flag fallback true: on unless 0	app/Madeira/WCPProfile.swift:28	
++env.MADEIRA_GL_TRAP_MISSING	OFF	diag	ON-safe	1	log only; one line per refused wglGetProcAddress, can be chatty in GL games	wine/dlls/opengl32/wgl.c:2342	ON=1
++pool-addr-probe	OFF	diag	ON-risky	1	test-only JIT/debugger probe before detach; meant for one launch (1 or 2)	app/Madeira/StikJITHelper.swift:1919	off: one-launch JIT/debugger test probe (plain madeira.cfg key)
++pool-b-hold	ON				madeira_cfg_bool(...,1); off only in global madeira.cfg	app/Madeira/JITAllocator.c:1159	
++pool-pair-below	OFF	pairing	ON-risky	1	needs pool-split; changes JIT pool layout, unproven on device	app/Madeira/StikJITHelper.swift:630	off: pairing, needs pool-split; plain madeira.cfg key read at image load (no env path yet)
++env.MADEIRA_CEF_REAP_BIG	ON				!(e && e[0]=='0'): on unless 0	build/ntdll-unix/virtual_ios.c:17317	
++env.MADEIRA_CEF_REAP_GRACE_MS	VALUE				ms, default 2000	build/ntdll-unix/virtual_ios.c:17337	
++env.MADEIRA_IMAGE_PATCH_TRACE	OFF	diag	ON-safe	3	image-patch-wide v1+v2 trace (steps 81, 85); log only, 160 lines	build/ntdll-unix/virtual_ios.c ios_trace_image_patch	ON=3
++env.MADEIRA_KK_METAL_ARCHIVE	OFF	fix	ON-risky	1	KosmicKrisp keeps Apple's compiled shaders between runs (Detroit opt-in); kk-bg-compile needs it	build/mesa-ios/patches/kosmickrisp-ios-0009-metal-archive.patch	ON=1 (ON-risky)
++env.FEX_DISKCACHEFILEMAPPING	ON	pairing		0	aot-diskcache: iOS has no file mapping	FEX config	ON=0
++env.FEX_DISKCACHEMAXFILESIZE	VALUE	pairing		268435456	aot-diskcache: 256 MB cap	FEX config	ON=268435456
++tls-alert-trace	?	pc			PC adds its catalog key to TEST_DEFAULTS in gen-config-catalog.py		not in the laptop tree
++vk-gpu-card	?	pc			PC adds its catalog key to TEST_DEFAULTS in gen-config-catalog.py		not in the laptop tree
++kk-bg-compile	?	pc			PC adds its catalog key to TEST_DEFAULTS in gen-config-catalog.py		not in the laptop tree (needs env.MADEIRA_KK_METAL_ARCHIVE, ON above)
++ec-native-nowrite	?	pc			PC adds its catalog key to TEST_DEFAULTS in gen-config-catalog.py		not in the laptop tree
++gl-backend wmgl	?	pc			PC adds its catalog key to TEST_DEFAULTS in gen-config-catalog.py		per-game choice (gl-backend = wmgl), not a flag
+diff --git a/tests/host/check-test-defaults.py b/tests/host/check-test-defaults.py
+new file mode 100644
+index 00000000..583a236b
+--- /dev/null
++++ b/tests/host/check-test-defaults.py
+@@ -0,0 +1,155 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""(test-defaults, job L) Internal test builds start every queued fix ON; public builds keep the normal defaults.
++
++Source checks (every host): TestDefaults.apply runs right after KillList.apply in MadeiraApp.init; ConfigOption has a
++testDefault with a default of "" (so the catalog compiles either way); the generator renders it; every catalog
++testDefault is an env. on/off switch with a digit value; WineProcessBridge's per_launch names match TestDefaults.perLaunch;
++the stamp script exists; the build-notes generator runs.
++Swift fixture (skipped without swiftc; --require-swift makes that a failure): TestDefaults.swift with ConfigOption's
++struct: stamp 0 / absent = nothing set (public defaults); stamp 1 = switches set; an explicit madeira.cfg line wins;
++the kill list's "0" stays (overwrite 0); env.MADEIRA_TEST_DEFAULTS = 0 = nothing; per-launch and plumbing names refused.
++"""
++from pathlib import Path
++import argparse, importlib.util, os, re, shutil, subprocess, sys, tempfile
++
++ap = argparse.ArgumentParser(); ap.add_argument('--require-swift', action='store_true'); args = ap.parse_args()
++root = Path(__file__).resolve().parents[2]
++app = root / 'app/Madeira'
++fails = 0
++def check(ok, what):
++    global fails
++    print(('PASS: ' if ok else 'FAIL: ') + what); fails += not ok
++
++td = (app / 'TestDefaults.swift').read_text(encoding='utf-8')
++cc = (app / 'ConfigCatalog.swift').read_text(encoding='utf-8')
++ma = (app / 'MadeiraApp.swift').read_text(encoding='utf-8')
++wb = (app / 'WineProcessBridge.m').read_text(encoding='utf-8')
++pbx = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text(encoding='utf-8')
++gen_src = (root / 'build/tools/gen-config-catalog.py').read_text(encoding='utf-8')
++
++check(sum('TestDefaults.swift' in l for l in pbx.splitlines()) == 4, 'TestDefaults.swift is in the app target')
++i = ma.index('KillList.apply()'); j = ma.index('TestDefaults.apply()')
++check(i < j and 'StikJITHelper' not in ma[i:j], 'TestDefaults.apply runs right after KillList.apply, before anything else')
++check('let testDefault: String' in cc and 'testDefault: String = "")' in cc, 'ConfigOption.testDefault, default "" (stale catalog still compiles)')
++check("testDefault: {swift_str(o[\"testDefault\"])}" in gen_src, 'generator renders testDefault')
++check('setenv($0, $1, 0)' in td, 'set with overwrite = 0 (kill list and config lines win)')
++
++spec = importlib.util.spec_from_file_location('gencat', root / 'build/tools/gen-config-catalog.py')
++gen = importlib.util.module_from_spec(spec); spec.loader.exec_module(gen)
++tds = {k: v for k, v in gen.OVERLAY.items() if v.get('testDefault')}
++bad = [k for k, v in tds.items() if not (k.startswith('env.') and re.fullmatch(r'[A-Za-z0-9._-]{1,16}', str(v['testDefault'])))]
++check(len(tds) > 0 and not bad, f'{len(tds)} catalog testDefaults, all env. options with a short plain value' + (f': bad {bad}' if bad else ''))
++never = {'env.MADEIRA_JIT_ALIAS_RELEASE', 'env.MADEIRA_FEX_DECODE_PAST_CALL'}
++check(not (never & set(tds)), 'no rule-15 bypass has a test default')
++inv = root / 'docs/test-defaults-inventory.tsv'
++inv_rows = [l.split('\t') for l in inv.read_text(encoding='utf-8').splitlines()[1:]] if inv.exists() else []
++miss = [r[0] for r in inv_rows if len(r) > 2 and r[1] == 'OFF' and r[2] in ('fix', 'diag') and r[0] not in tds and len(r) < 8]
++check(inv.exists() and not miss, 'inventory: every default-off fix/diag is ON in test builds or has a reason it is not' + (f': {miss}' if miss else ''))
++risky = [k for k, v in tds.items() if v.get('testRisk', '').startswith('risky') and len(v['testRisk']) < 12]
++check(not risky, 'every ON-risky test default says why')
++
++m = re.search(r'per_launch\[\] = \{(.*?)\};', wb, re.S)
++names = set(re.findall(r'"([A-Z0-9_]+)"', m.group(1))) if m else set()
++pl = set(re.findall(r'"([A-Z0-9_]+)"', td[td.index('static let perLaunch'):td.index('static let never')]))
++check(names and names == pl, 'TestDefaults.perLaunch = WineProcessBridge per_launch' + ('' if names == pl else f': diff {sorted(names ^ pl)}'))
++clash = sorted(k[4:] for k in tds if k[4:] in pl)
++check(not clash, 'no test default on a per-launch name' + (f': {clash}' if clash else ''))
++
++stamp = root / 'build/tools/set-test-build-stamp.sh'
++check(stamp.exists() and os.access(stamp, os.X_OK), 'stamp script build/tools/set-test-build-stamp.sh')
++with tempfile.TemporaryDirectory() as d:
++    import plistlib
++    p = Path(d) / 'Info.plist'; p.write_bytes(plistlib.dumps({'CFBundleIdentifier': 'x'}, fmt=plistlib.FMT_BINARY))
++    env = dict(os.environ, PATH='/usr/bin:/bin')
++    r1 = subprocess.run(['bash', str(stamp), str(p), '1'], capture_output=True, text=True, env=env)
++    v1 = plistlib.loads(p.read_bytes()).get('MadeiraTestBuild')
++    r0 = subprocess.run(['bash', str(stamp), str(p), '0'], capture_output=True, text=True, env=env)
++    v0 = plistlib.loads(p.read_bytes()).get('MadeiraTestBuild')
++    rb = subprocess.run(['bash', str(stamp), str(p), '2'], capture_output=True, text=True, env=env)
++    check(r1.returncode == 0 and v1 == '1' and r0.returncode == 0 and v0 == '0' and rb.returncode != 0 and
++          p.read_bytes().startswith(b'bplist'), 'stamp script writes 1 / 0, refuses 2, keeps a binary plist binary')
++
++notes = root / 'build/tools/build-notes-fixes.py'
++if notes.exists():
++    r = subprocess.run([sys.executable, str(notes), '--steps', str(root / 'build/tools/test-defaults-sample-steps.tsv')]
++                       if (root / 'build/tools/test-defaults-sample-steps.tsv').exists() else [sys.executable, str(notes)],
++                       capture_output=True, text=True)
++    check(r.returncode == 0 and 'test build' in r.stdout.lower(), 'build-notes generator runs')
++else:
++    check(False, 'build-notes generator build/tools/build-notes-fixes.py exists')
++
++struct = cc[cc.index('struct ConfigOption: Identifiable {'):cc.index('enum ConfigCatalog {')]
++stubs = r'''
++import Foundation
++enum MadeiraConfig {
++    static var cfg: [String: String] = [:]
++    static func get(_ k: String) -> String? { cfg[k] }
++    static func flag(_ name: String, fallback: Bool = true) -> Bool {
++        if let v = cfg["env." + name] { return !["0", "off", "no", "false"].contains(v.lowercased()) }
++        return getenv(name).map { !["0", "off", "no", "false"].contains(String(cString: $0).lowercased()) } ?? fallback
++    }
++}
++enum ConfigCatalog { static let generated: [ConfigOption] = [] }
++'''
++main = r'''
++import Foundation
++let opts = [
++    ConfigOption(key: "env.MADEIRA_TD_A", title: "", kind: .bool, defaultValue: "0", category: "", note: "", choices: [], sources: [], testDefault: "1"),
++    ConfigOption(key: "env.MADEIRA_TD_B", title: "", kind: .bool, defaultValue: "0", category: "", note: "", choices: [], sources: [], testDefault: "1"),
++    ConfigOption(key: "env.MADEIRA_TD_KILLED", title: "", kind: .bool, defaultValue: "0", category: "", note: "", choices: [], sources: [], testDefault: "1"),
++    ConfigOption(key: "env.MADEIRA_TD_THREE", title: "", kind: .bool, defaultValue: "0", category: "", note: "", choices: [], sources: [], testDefault: "3"),
++    ConfigOption(key: "env.MADEIRA_TD_NONE", title: "", kind: .bool, defaultValue: "0", category: "", note: "", choices: [], sources: []),
++    ConfigOption(key: "env.MADEIRA_FASTSYNC", title: "", kind: .bool, defaultValue: "0", category: "", note: "", choices: [], sources: [], testDefault: "1"),
++    ConfigOption(key: "env.MADEIRA_TEST_DEFAULTS", title: "", kind: .bool, defaultValue: "1", category: "", note: "", choices: [], sources: [], testDefault: "0"),
++    ConfigOption(key: "env.MADEIRA_TD_TEXT", title: "", kind: .text, defaultValue: "", category: "", note: "", choices: [], sources: [], testDefault: "1"),
++    ConfigOption(key: "plain-key", title: "", kind: .bool, defaultValue: "0", category: "", note: "", choices: [], sources: [], testDefault: "1"),
++    ConfigOption(key: "env.MADEIRA_TD_WORD", title: "", kind: .text, defaultValue: "", category: "", note: "", choices: [], sources: [], testDefault: "stub"),
++    ConfigOption(key: "env.MADEIRA_TD_BAD", title: "", kind: .text, defaultValue: "", category: "", note: "", choices: [], sources: [], testDefault: "a b;c"),
++]
++func run(_ label: String, info: [String: Any]?, cfg: [String: String], killed: Bool) {
++    for k in ["MADEIRA_TD_A", "MADEIRA_TD_B", "MADEIRA_TD_KILLED", "MADEIRA_TD_THREE", "MADEIRA_TD_NONE", "MADEIRA_FASTSYNC",
++              "MADEIRA_TEST_DEFAULTS", "MADEIRA_TD_TEXT", "MADEIRA_TD_WORD", "MADEIRA_TD_BAD"] { unsetenv(k) }
++    MadeiraConfig.cfg = cfg
++    if killed { setenv("MADEIRA_TD_KILLED", "0", 0) }
++    TestDefaults.apply(isTest: TestDefaults.isTestStamp(info), enabled: MadeiraConfig.flag("MADEIRA_TEST_DEFAULTS"), options: opts)
++    func g(_ k: String) -> String { getenv(k).map { String(cString: $0) } ?? "-" }
++    print("\(label)=" + ["MADEIRA_TD_A", "MADEIRA_TD_B", "MADEIRA_TD_KILLED", "MADEIRA_TD_THREE", "MADEIRA_TD_NONE",
++                          "MADEIRA_FASTSYNC", "MADEIRA_TEST_DEFAULTS", "MADEIRA_TD_TEXT", "MADEIRA_TD_WORD", "MADEIRA_TD_BAD"].map(g).joined(separator: ","))
++}
++run("absent", info: nil, cfg: [:], killed: false)
++run("public", info: ["MadeiraTestBuild": "0"], cfg: [:], killed: false)
++run("test", info: ["MadeiraTestBuild": "1"], cfg: [:], killed: false)
++print("flagB=\(MadeiraConfig.flag("MADEIRA_TD_A", fallback: false))")
++run("testnum", info: ["MadeiraTestBuild": NSNumber(value: 1)], cfg: [:], killed: false)
++run("explicit", info: ["MadeiraTestBuild": "1"], cfg: ["env.MADEIRA_TD_B": "0"], killed: true)
++run("off", info: ["MadeiraTestBuild": "1"], cfg: ["env.MADEIRA_TEST_DEFAULTS": "0"], killed: false)
++'''
++swiftc = shutil.which('swiftc')
++if not swiftc:
++    print('SKIP: no Swift compiler (fixture)'); fails += args.require_swift
++else:
++    with tempfile.TemporaryDirectory(prefix='madeira-td-') as d:
++        t = Path(d)
++        (t / 'Option.swift').write_text('import Foundation\n' + struct)
++        (t / 'Stubs.swift').write_text(stubs); (t / 'TestDefaults.swift').write_text(td); (t / 'main.swift').write_text(main)
++        r = subprocess.run([swiftc, '-swift-version', '5'] + [str(t / n) for n in ('Option.swift', 'Stubs.swift', 'TestDefaults.swift', 'main.swift')]
++                           + ['-o', str(t / 'td')], capture_output=True, text=True)
++        check(r.returncode == 0, 'fixture compiles' + ('' if r.returncode == 0 else ': ' + r.stderr[-600:]))
++        if r.returncode == 0:
++            run = subprocess.run([str(t / 'td')], capture_output=True, text=True, env={'PATH': '/usr/bin:/bin'})
++            out = dict(l.split('=', 1) for l in run.stdout.splitlines() if '=' in l)
++            # order: A, B, KILLED, THREE, NONE, FASTSYNC(per launch), TEST_DEFAULTS(plumbing), TEXT(text kind), WORD(stub), BAD(unsafe value)
++            check(out.get('absent') == '-,-,-,-,-,-,-,-,-,-' and out.get('public') == '-,-,-,-,-,-,-,-,-,-',
++                  f'public build (stamp 0 or no key): nothing set: {out.get("absent")} / {out.get("public")}')
++            check(out.get('test') == '1,1,1,3,-,-,-,1,stub,-' and out.get('testnum') == out.get('test'),
++                  f'test build: options set (values 3 and stub kept); per-launch, plumbing, unsafe value refused: {out.get("test")}')
++            check(out.get('explicit') == '1,-,0,3,-,-,-,1,stub,-',
++                  f'explicit madeira.cfg = 0 wins (env left alone), kill list "0" stays: {out.get("explicit")}')
++            check(out.get('off') == '-,-,-,-,-,-,-,-,-,-', f'env.MADEIRA_TEST_DEFAULTS = 0: nothing set: {out.get("off")}')
++            check(out.get('flagB') == 'true', 'MadeiraConfig.flag(fallback: false) reads the test default from the environment')
++            check('[test-defaults] public build' in run.stderr and '[test-defaults] test build: 6 queued fixes ON' in run.stderr,
++                  '[test-defaults] log lines')
++
++print('test-defaults: ' + ('PASS' if not fails else f'FAIL ({fails})'))
++sys.exit(1 if fails else 0)

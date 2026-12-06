@@ -1,0 +1,673 @@
+# commit | file inside Madeira.app | text that only this fix adds (checked in the packaged IPA)
+# Add a line for every fix that goes into a test build. PR threads: send me the text.
+2264e64 | Madeira | dispatching the protected page | ? | none
+c95e235 | arm64ec-windows/xtajit64.dll | [inval-own-mem] | ? | none
+791e2b4 | arm64ec-windows/ntdll.dll | tls-jit-sync | ? | none
+03bf8a7 | Madeira | the starting screen offers Close Madeira | ? | none
+9adb7af | Madeira | MADEIRA_TOUCH_KEY_MIN_HOLD_MS | ? | env.MADEIRA_TOUCH_KEY_MIN_HOLD_MS
+b1eb444 | Madeira | LogsView | ? | none
+# 1076467 / ea3031a markers retired: start-screen-stop-library 8050358 removes their strings.
+8050358 | Madeira | [frontend] Stop on the starting screen: closing the game, back to the library | ? | none
+9e57e97 | Madeira | the program reads mouse motion | ? | ?
+0968257 | Madeira | mouse kept off the game view: the program reads mouse motion ( | ? | none
+71d0a49 | Madeira | Unreal game: MADEIRA_VCRT_ARM64_KEY=1 | ? | env.MADEIRA_VCRT_ARM64_KEY
+1572ebe | Madeira | SteamUninstallSection | ? | none
+9db60b5 | Madeira | [audio-mix] mix with other apps= | ? | ?
+56d40bc | src:app/Madeira/ContentView.swift | MappingPanel.frame(control: m.controls[i], screen: screen) | ? | none
+56d40bc | src:app/Madeira/GestureZones.swift | static func column(zone: GestureZone, screen: CGSize) -> CGRect | ? | none
+56d40bc | src:app/Madeira | !editorPanelFrame | ? | none
+ce726fd | Madeira | [stale-heal] table %d slots hashed, probe %d, LRU eviction (stale-heal-table) | ? | none
+# 1db2233's "ec-exit-lean-v2" marker retired: fex-review-fixes 66ec86e replaces it with v3.
+66ec86e | arm64ec-windows/xtajit64.dll | ec-exit-lean-v3 madeira-bcd enabled={} afp={} (jit exit translates, in-pool fast-out, L1 all ways) | ? | none
+66ec86e | aarch64-windows/xtajit.dll | [wow-sweep] ml1430 syscall parking {} (MADEIRA_WOW_SYSCALL_SWEEP=0 disables), L1 all ways | ? | env.MADEIRA_WOW_SYSCALL_SWEEP
+6121206 | Madeira | [frontend] Quit game: back to the library; the game closes behind it | ? | none
+e48fe49 | Madeira | [session-once] the next app run starts the held game | ? | none
+9a687e1 | Madeira | pointer lock refused notice shown: iPadOS did not lock the pointer | ? | ?
+32e000d | Madeira | [jit-pool-auto] | ? | ?
+32e000d | Madeira | ran out of JIT memory, so Madeira gave it bigger JIT memory settings | ? | ?
+# resident-session test build only (branch test/resident):
+660343c | Madeira | [resident] the next game needs its own session: | ? | ?
+660343c | Madeira | [resident] the session's environment is noted | ? | ?
+660343c | Madeira | Keep Wine running between games | ? | ?
+660343c | arm64ec-windows/madeira-session-helper.exe | 0 ready | ? | ?
+edc742b | Madeira | [resident] the Dock game ended and Steam shut down; Wine stays up for the next game | ? | ?
+edc742b | Madeira | [resident] back to the library 5 s after the Dock game ended | ? | ?
+edc742b | Madeira | its install script's registry values were just written | ? | ?
+6d5dbf5 | Madeira | is no reason for a session of its own | ? | ?
+# re9 tester build only (branch test/re9, never the main waves):
+6ea472e | Madeira | [pc2fh-slot] trampoline %p for the ntdll copy at %p is in %s | pc2fh-trampoline-smc | env.MADEIRA_PC2FH_OWN_SLOT
+e48fe49 | Madeira | Madeira starts one game each time it is opened. Tap Close Madeira, then open Madeira again: %@ starts by itself. | ? | none
+b1cdc1d | arm64ec-windows/madeira_d3d12.dll | bc-footprint-align = %d (BC footprints %s) | upstream-585-588 | none
+831058e | arm64ec-windows/xtajit64.dll | rev=ml908-nick-2611 | ? | ?
+831058e | aarch64-windows/xtajit.dll | MADEIRA_ORDERED_PROFILE | ? | env.MADEIRA_ORDERED_PROFILE
+# Wave 7 (branch test/wave9):
+bb7a5f6 | src:build/tools/gen-config-catalog.py | "env.MADEIRA_DOCK_INSTALL_SEPARATE": {"category": "Steam & Dock" | ? | env.MADEIRA_DOCK_INSTALL_SEPARATE
+bb7a5f6 | src:app/Madeira/ConfigCatalog.generated.swift | MADEIRA_DOCK_INSTALL_SEPARATE | ? | env.MADEIRA_DOCK_INSTALL_SEPARATE
+c04b4b6 | Madeira | Wine's own DirectX is used | ? | env.MADEIRA_INSTALL_SKIP_DIRECTX
+3f9f638 | Madeira | MADEIRA_LIBRARY_COVER_CACHE | ? | env.MADEIRA_LIBRARY_COVER_CACHE
+4a97821 | Madeira | MADEIRA_LIBRARY_INFO | ? | none
+6dd2657b | src:tests/host/check-dock-installers.py | redist-name-exception-v2 | ? | none
+ceea00d | Madeira | Settings' status line, at its far right | ? | none
+fbc03565 | src:app/Madeira/LibraryCoverCache.swift | (cover-withdraw) | ? | none
+9f29b691 | src:app/Madeira/Library.swift | (other-games-last) | ? | none
+09936176 | Madeira | It works without the swap tier too | ? | donor-only
+09936176 | src:app/Madeira/Library.swift | (donor-alone) | ? | donor-only
+930022df | Madeira | [library-sidebar] shelf= | ? | none
+c47d806f | Madeira | Copy Compat Report | ? | env.MADEIRA_COMPAT_REPORT
+c47d806f | Madeira | [compat-report] copied for | ? | env.MADEIRA_COMPAT_REPORT
+c47d806f | src:app/Madeira/Library.swift | (compat-report) | ? | env.MADEIRA_COMPAT_REPORT
+b953873d | Madeira | Store sidebar lists your stores down the left | ? | none
+28672559 | Madeira | Display and Graphics | ? | none
+28672559 | src:app/Madeira/SettingsPages.swift | (display-graphics) | ? | none
+935a6d7 | Madeira | [resident-env] settings generation | ? | ?
+935a6d7 | Madeira | [resident] this game's own settings: | ? | ?
+ea918ff | Madeira | [resident] all differences: | ? | ?
+ea918ff | Madeira | [resident] left as the running session set them: | ? | ?
+935a6d7 | Madeira | !kept on from the first game's file | ? | ?
+ea8415e | Madeira | is met by the session's | ? | ?
+3b2506b | Madeira | is met by the session's | ? | ?
+f8bb343d | Madeira | [settings-split] page= | ? | none
+026db0f1 | Madeira | How games are drawn, and their frame rate on this screen. | ? | none
+0f016967 | src:app/Madeira/Library.swift | (game-actions-advanced) | ? | none
+29188f60 | Madeira | [menu-pad] connected | ? | none
+29188f60 | Madeira | [menu-pad] store= | ? | none
+b44c0a0 | Madeira | [resident] the last game's Dock watch ended for the next start | ? | ?
+7e9dfa5 | Madeira | [resident] the last game's Dock watch ended for the next start | ? | ?
+5f329ce0 | src:app/Madeira/SettingsPages.swift | withTransaction(instant) { tapped = page.key } | ? | none
+032ec85d | src:app/Madeira/Library.swift | .transition(.identity) | ? | none
+6843e74c | Madeira | [menu-pad] controller events claimed on the window | ? | none
+a1f75723 | Madeira | [menu-pad] details: stopped a page the controller did not open | ? | none
+a1f75723 | Madeira | [menu-pad] system focus moved to | ? | none
+03fcdf0f | Madeira | [log-trail] on: [pad] [focus] [screen] [tap] [app] [step] | ? | ?
+03fcdf0f | Madeira | [focus] system focus -> | ? | ?
+03fcdf0f | Madeira | [last-run] Madeira closed while | ? | ?
+03fcdf0f | Madeira | [log-repeat] repeated | ? | ?
+03fcdf0f | src:app/Madeira/WineProcessBridge.m | int wine_launched_exit_code(uint32_t *status) | ? | ?
+ef5a2d78 | src:app/Madeira/WineServerBridge.m | static volatile int g_wineserver_running = 0; | ? | none
+923131ff | src:build/ntdll-unix/virtual_ios.c | IOS_SCH302_THUNK | ? | none
+083331ce | Madeira | [pencil] the Apple Pencil is a mouse | ? | pencil-mouse
+46ffb750 | src:tests/host/check-vis-trace.py | Persona 3 Reload\'s lists only | ? | none
+cb920e55 | src:app/Madeira/LibrarySidebar.swift | private var animation: Animation? { nil } | ? | none
+cb920e55 | src:app/Madeira/Library.swift | withTransaction(instant) { path.append(page) } | ? | none
+dcfbe679 | Madeira | [menu-pad] details: A on | ? | none
+7bf30e3a | src:app/Madeira/SwiftEpic/EpicFormats.swift | let count: Int = try autoreleasepool { | ? | none
+7bf30e3a | src:app/Madeira/SwiftEA/EADownloader.swift | let count: Int = autoreleasepool { | ? | none
+ac20e910 | Madeira | [get-help] sent: | get-help-app | ?
+ac20e910 | Madeira | [get-help] offer: | get-help-app | ?
+ac20e910 | Madeira | [get-help] applied | get-help-app | ?
+8a3a697 | Madeira | [get-help] sent: | ? | ?
+8a3a697 | Madeira | [get-help] offer: | ? | ?
+8a3a697 | Madeira | [get-help] applied | ? | ?
+c22cda6 | src:app/Madeira/Library.swift | detailRow("help", last: true) { GetHelpRow { getHelp = true } | ? | none
+ec6a7542 | Madeira | [menu-pad] system focus held off the rows while the ring shows | get-help-app | ?
+ec6a7542 | Madeira | [settings-split] search kept closed: the controller's focus, not a tap or View | get-help-app | ?
+ec6a7542 | src:app/Madeira/Library.swift | Game details is Madeira's own page | get-help-app | ?
+31d4142 | Madeira | [menu-pad] system focus held off the rows while the ring shows | ? | none
+31d4142 | Madeira | [settings-split] search kept closed: the controller's focus, not a tap or View | ? | none
+31d4142 | src:app/Madeira/Library.swift | Game details is Madeira's own page | ? | none
+71e80c9b | Madeira | === Madeira log summary: what happened, then the full log below === | ? | env.MADEIRA_LOG_SUMMARY
+71e80c9b | Madeira | --- One game run: Madeira | ? | env.MADEIRA_LOG_SUMMARY
+71e80c9b | src:app/Madeira/LogTrail.swift | static func lastRunText(game: String? = nil, maxBytes: Int = 200_000 | ? | env.MADEIRA_LOG_SUMMARY
+e10f4930 | src:build/win32u-unix/sysparams_ios.c | [vdcfg] MADEIRA_VDCFG_PATH=1: DisplayConfigGetDeviceInfo type=%d answered for the | ? | env.MADEIRA_VDCFG_PATH
+e10f4930 | src:build/win32u-unix/sysparams_ios.c | static NTSTATUS ios_vdcfg_virtual_device_info( | ? | env.MADEIRA_VDCFG_PATH
+bb9851f | src:app/Madeira/Library.swift | Game details is Madeira's own page | upstream-585-588-on-bnet | none
+2c2bc6a6 | Madeira | [exe-window] end-parent armed | ? | env.MADEIRA_EXE_WINDOW_END_PARENT_MS
+a788669b | Madeira | users/Public/Downloads/Battle.net-Setup.exe | upstream-585-588-on-bnet | none
+3ffbd83e | Madeira | /usr/lib/libarchive.2.dylib | battle-net-on-mods | none
+3ffbd83e | Madeira | archive_read_support_format_rar5 | battle-net-on-mods | none
+3ffbd83e | Madeira | # Mods: BepInEx loads through the game's winhttp.dll (taken out when no BepInEx mod is on) | battle-net-on-mods | none
+3ffbd83e | Madeira | bInvalidateOlderFiles | battle-net-on-mods | none
+3ffbd83e | src:app/Madeira/Library.swift | case .mods: ModsPage(game: modGame) | battle-net-on-mods | none
+3ffbd83e | src:app/Madeira/ModsView.swift | .interactiveDismissDisabled(true) | battle-net-on-mods | none
+728826c9 | Madeira | registered builtin classes (with Message) for pid | ? | none
+728826c9 | src:build/win32u-unix/class_ios.c | register_builtin( &message_builtin_class ); | ? | none
+88204f41 | Madeira | [winios-gl] ml1340 32-bit GL | ? | none
+3fc36fec | Madeira | MADEIRA_DOCK_START_UNITY_DATA | ? | env.MADEIRA_DOCK_START_UNITY_DATA
+f0e4e244 | Madeira | (scanned off the caller's thread) | upstream-585-588-on-bnet | none
+f0e4e244 | Madeira | MadeiraDxilScan | upstream-585-588-on-bnet | none
+a6fdd2be | arm64ec-windows/madeira_d3d12.dll | [madeira-d3d12] sampler-cache: identical CreateSampler descriptions share one Metal sampler | upstream-585-588-on-bnet | none
+556968f7 | arm64ec-windows/madeira_d3d12.dll | [madeira-d3d12] cs-concurrent: compute encoders are concurrent between barriers | upstream-585-588-on-bnet | none
+14d64dae | Madeira | avicii-invector | upstream-585-588-on-bnet | none
+b73cc7cd | arm64ec-windows/d3d11.dll | MADEIRA_D3D11_NO_VIDEO_DEVICE | upstream-585-588-on-bnet | env.MADEIRA_D3D11_NO_VIDEO_DEVICE
+b73cc7cd | Madeira | env.MADEIRA_D3D11_NO_VIDEO_DEVICE = 1 | upstream-585-588-on-bnet | env.MADEIRA_D3D11_NO_VIDEO_DEVICE
+684b90f9 | Madeira | [sync-census] yield-depress = 0: NtYieldExecution gives up the core with thread_switch | upstream-585-588-on-bnet | none
+9a0f50c3 | src:app/Madeira/ConfigCatalog.generated.swift | ConfigOption(key: "yield-depress" | upstream-585-588-on-bnet | env.MADEIRA_BATTLE_NET
+efcb7ea6 | Madeira | MADEIRA_DOCK_PERSONA_STATE | steam-friends-on-next | none
+c8484c2d | Madeira | [dock-friends] command not written | steam-friends-on-next | none
+662e5350 | src:app/Madeira/DockFriends.swift | if send(.setStatus, id: UInt64(status.rawValue), now: now) { SteamOnlineStatus.current = status } | steam-friends-on-next | none
+0a2e5c3c | arm64ec-windows/dockhost.exe | friends-cmd-result | steam-friends-on-next | none
+f5ac1666 | Madeira | [ini-editor] imported | unity-rockstar-options | none
+f5ac1666 | Madeira | Settings folders for many games come from PCGamingWiki, through the Ludusavi list. | unity-rockstar-options | none
+f5ac1666 | Madeira | gmod_mcore_test | Multicore (Garry's Mod) | unity-rockstar-options | none
+f5ac1666 | game-config-folders.txt | subnautica2|subnautica 2 | unity-rockstar-options | none
+f5ac1666 | src:app/Madeira/GameIniFiles.swift | Label("Import settings file", systemImage: "square.and.arrow.down") | unity-rockstar-options | none
+4d025d6c | Madeira | [get-help] fix-check: will ask about | get-help-auto | none
+4d025d6c | Madeira | Did the fix work for %@? | get-help-auto | none
+4d025d6c | src:app/Madeira/LogTrail.swift | GetHelpCenter.gameFinished(windowsPath: windowsPath | get-help-auto | none
+# retired 2026-11-08: get-help-always-send removed this wording: 71e3d82a | Madeira | Madeira keeps this report for 30 days, with personal details taken out, to find fixes.
+71e3d82a | Madeira | get-help-consented-2 | ? | none
+2f436890 | src:app/Madeira/ClaudeHelp.swift | static let downloadedName = "claude-guide-newest.txt" | ? | none
+2f436890 | Madeira | [claude-help] newest guide: | ? | none
+2f436890 | Give-to-Claude-with-log-and-cfg.txt | Updated 2026-11-07. Madeira uses a newer copy from its help server | ? | none
+95cb6b34 | Madeira | We couldn't find a log of this game. Play it once until it goes wrong, then tap Get Help again. | get-help-keep-reports | none
+95cb6b34 | Madeira | 's last run.txt | get-help-keep-reports | none
+5901ee67 | Madeira | Looking closer at your game… | ? | none
+5901ee67 | Madeira | [get-help] looking closer: asked | ? | none
+f5488740 | Madeira | MADEIRA_STEAM_NEEDED_HINT | ? | env.MADEIRA_STEAM_NEEDED_HINT
+61f39c5f | src:tests/host/check-farm-names.py | all lowercase | ? | none
+c94df16d | Madeira | [get-help] auto-open: | ? | none
+c94df16d | Madeira | [get-help] closed on the starting screen: back to the library | ? | none
+c94df16d | Madeira | [get-help] play again: | ? | none
+# retired 2026-11-08: f4f737c7 removed this log line on purpose: c94df16d | Madeira | scrubbed report)
+c94df16d | src:app/Madeira/Library.swift | .modifier(GetHelpStartScreen()) | ? | none
+# retired 2026-11-08: get-help-discord-line changed this wording: 758cf09a | Madeira | Still stuck? Save copy for Discord
+758cf09a | Madeira | or tap Save copy for Discord. | ? | none
+758cf09a | src:app/Madeira/SettingsPages.swift | DiscordLogButton(entry: nil, row: true) | ? | none
+f5ac1666 | Madeira | Multicore (Garry's Mod) | unity-rockstar-options | none
+f5ac1666 | src:app/Madeira/game-config-folders.txt | <winLocalAppData>/Subnautica2/Saved/Config/Windows | unity-rockstar-options | none
+68012ef2 | Madeira | the starting screen says so now and offers Close Madeira | ? | env.MADEIRA_JIT_POOL_NOTICE_NOW
+68012ef2 | Madeira | ran out of JIT memory, so Madeira gave it bigger memory settings. Tap Close Madeira | ? | env.MADEIRA_JIT_POOL_NOTICE_NOW
+615e49df | Madeira | MADEIRA_JIT_SMALL_NOTICE | ? | env.MADEIRA_JIT_SMALL_NOTICE
+ddad9bac | src:app/Madeira/ExternalStorage.swift | static func staleParents(of paths: [String], in listed: [String]) | ? | ?
+ddad9bac | src:app/Madeira/ExternalDrives.swift | MADEIRA_EXTERNAL_STEAM_CONFIG_VDF | ? | env.MADEIRA_EXTERNAL_STEAM_CONFIG_VDF
+ddad9bac | src:app/Madeira/ConfigCatalog.generated.swift | env.MADEIRA_EXTERNAL_PRUNE_PARENT_LIBRARIES | ? | env.MADEIRA_EXTERNAL_PRUNE_PARENT_LIBRARIES
+ddad9bac | Madeira | MADEIRA_EXTERNAL_STEAM_CONFIG_VDF | ? | env.MADEIRA_EXTERNAL_STEAM_CONFIG_VDF
+747ca214 | Madeira | [unity-options] saved | unity-rockstar-options | none
+747ca214 | Madeira | Unity keeps these in the registry instead of a file. Close the game before saving. | unity-rockstar-options | none
+747ca214 | Madeira | Screenmanager Fullscreen mode | unity-rockstar-options | none
+747ca214 | src:app/Madeira/UnityPlayerPrefs.swift | struct UnityOptionsPage: View | unity-rockstar-options | none
+747ca214 | src:app/Madeira/GameIniFiles.swift | static func splitXML(_ raw: String) -> Parts? | unity-rockstar-options | none
+daccb740 | src:app/Madeira/GameIniFiles.swift | .focused($focused, equals: setting.line) | ini-editor-tap | none
+daccb740 | src:app/Madeira/UnityPlayerPrefs.swift | .focused($focused, equals: value.id) | ini-editor-tap | none
+4a8d6307 | src:app/Madeira/GameIniFiles.swift | .interactiveDismissDisabled(changed || focused != nil) | ini-editor-tap | none
+4a8d6307 | src:app/Madeira/UnityPlayerPrefs.swift | .interactiveDismissDisabled(!edits.isEmpty || focused != nil) | ini-editor-tap | none
+f4f737c7 | Madeira | personal details taken out) | sentry-full-log | none
+f4f737c7 | Madeira | (The start was cut to keep this file under 5 MB; the newest part is below.) | sentry-full-log | none
+# retired 2026-11-08: get-help-discord-line changed this wording: f4f737c7 | Madeira | Makes one text file with the whole log. Post it in the Madeira Discord.
+# retired 2026-11-08: get-help-upload-name changed this: cbbf6b03 | Madeira | get-help-upload.zip
+cbbf6b03 | Madeira | (The start of this log was cut to fit Sentry's upload limit.) | ? | none
+cbbf6b03 | Madeira | [get-help] upload: | ? | none
+fb91a238 | Madeira | bytes madeira-log.txt, scrubbed | ? | none
+999885fd | Madeira | Your logs go to Sentry, with all personal details taken out. | ? | none
+5558ae57 | src:app/Madeira/GameIniFiles.swift | [ini] opened | ? | none
+5558ae57 | src:app/Madeira/UnityPlayerPrefs.swift | [ini] Unity options: | ? | none
+12d6e687 | src:app/Madeira/GameIniFiles.swift | more settings are not shown | ? | none
+ddcba740 | src:app/Madeira/GetHelpView.swift | [get-help] works-now: | ? | none
+ddcba740 | src:app/Madeira/GetHelpView.swift | Does %@ work now? | ? | none
+ddcba740 | src:app/Madeira/GetHelpView.swift | Sent to the Madeira team. You don't need to send anything else. | ? | none
+ddcba740 | src:app/Madeira/GetHelpView.swift | [get-help] not what you saw: | ? | none
+ddcba740 | src:app/Madeira/Library.swift | GetHelpWorksSection(entry: entry) | ? | none
+ddcba740 | src:app/Madeira/Library.swift | texts.append(L("Works now?")) | ? | none
+fe8eddf0 | Madeira | quit-ends-children: Quit was asked | ? | none
+78b352a1 | Madeira | Want to talk about it? Save copy for Discord | ? | none
+e2b6175a | src:app/Madeira/GetHelpView.swift | ("earlier-run.txt", earlier) | black-ops-1-fresh-prefix | none
+668e705d | src:app/Madeira/GetHelpView.swift | get-help-upload-\(UUID().uuidString).zip | ? | none
+# beamng-cef + old-line-lists (claude/old-line-lists-w23, hashes of that branch; re-key if the build thread re-stages them with git am)
+412bb419 | Madeira | [sc-cef] env.MADEIRA_CEF_PA_EXES: %s gets SocialClubHelper.exe's CEF address space | beamng-cef | env.MADEIRA_CEF_PA_EXES
+95a2385d | Madeira | [cef-cmdline] %s: libcef.dll at %p: cef_initialize (rva 0x%x) now goes through rva | beamng-cef | ?
+021acced | Madeira | libcef.dll at %p not patched: %s (rva 0x%x: %02x | beamng-cef | ?
+920cad82 | src:build/ntdll-unix/virtual_ios.c | static void ios_cef_cmdline_grow_section( | beamng-cef | ?
+3f8ecb4d | src:build/ntdll-unix/virtual_ios.c | (void)mapped; | beamng-cef | ?
+eb4dcb48 | Madeira | env.MADEIRA_CHILD_ARGS = BeamNG.drive.x64.exe --single-process | old-line-lists | env.MADEIRA_CHILD_ARGS
+575f038a | Madeira | Madeira's recommended settings for Grounded. | old-line-lists | ?
+5153b341 | Madeira | env.WINEDLLOVERRIDES = dxcore=;video64= | old-line-lists | ?
+# black-ops-1-fresh-prefix: these are WINE submodule commits (branch claude/black-ops-1-fresh-prefix on ddf92babc5, or ...-on-b78 on b78cb7f6). fix-markers.sh skips a hash that is not in the Madeira repo, so re-key each line to the superproject commit that bumps the wine pin to them.
+59131fc4 | Madeira | [apc-requeue] busy queue %s (MADEIRA_APC_BUSY_QUEUE=0 drops an async I/O APC | black-ops-1-fresh-prefix | env.MADEIRA_APC_BUSY_QUEUE
+bf958673 | Madeira | MADEIRA_DIR_INFO_CACHE_MS | black-ops-1-fresh-prefix | env.MADEIRA_DIR_INFO_CACHE_MS
+58c38cb6 | src:wine/dlls/wow64/file.c | static OBJECT_ATTRIBUTES *objattr_32to64_file( | black-ops-1-fresh-prefix | ?
+5f75dae7 | Madeira | [stale-image] #%d %s: the view %p+0x%lx can no longer be read | stale-image-read | env.MADEIRA_SAFE_IMAGE_READ
+ed60a597 | arm64ec-windows/ntdll.dll | [map-exec-view] #%d base=%p size=%p prot=%x | wow-child-window | none
+2e515f85 | Madeira | [wow-window] child-own-slot: this thread matched B=%p | wow-child-window | env.MADEIRA_WOW_CHILD_WINDOW
+36064279 | Madeira | [x64-ntdll-file] #%d %s -> %s | x64-child-no-window | none
+09fa1c645d1139284e6f9100ad5e47c91b7969a3 | Madeira | [wow-window] x64-child-outside: 64-bit child thread matched B=%p | x64-child-no-window | env.MADEIRA_X64_CHILD_NO_WINDOW
+5607849bc647e9d194a5b9b1f86881b434abd170 | Madeira | [x64-ntdll-file] #%d attr %s -> %s | x64-system32-files | none
+7a7d38fd02e220c01a412d71bb3f5adc320f4705 | Madeira | [pool-tail-for-head] #%d took carve off=0x%lx size=0x%lx for want=0x%lx | pool-tail-for-head | ?
+ab39217ac6abd83cd7d890d64f570c9d1006ba10 | Madeira | [kuser-version] %u.%u build %u | fex-allocwatch-tls | env.MADEIRA_KUSER_VERSION
+74d89050cb6b4af01df6af0dad12efe29952b337 | src:FEX/FEXCore/Source/Utils/AllocWatch.cpp | if (!LiveWatches.load(std::memory_order_relaxed)) { | fex-allocwatch-tls | none
+e3ec269b7950a82eafe02f0bf8503a67d221423d | arm64ec-windows/xtajit64.dll | [tf-diag] raise code={:#x} rip={:#x} ctxTF={} ctxSS={} liveTF={} n={} | jit-mappings-2048 | none
+e3ec269b7950a82eafe02f0bf8503a67d221423d | arm64ec-windows/xtajit64.dll | [tf-diag] resume rip={:#x} TF={} n={} | jit-mappings-2048 | none
+e3ec269b7950a82eafe02f0bf8503a67d221423d | arm64ec-windows/xtajit64.dll | [tf-diag] step-clear rip={:#x} n={} | jit-mappings-2048 | none
+# new look stage 1 (Test 2)
+525ac56a | Madeira | [pad-highlight] on | get-help-auto | env.MADEIRA_NEW_LOOK_PAD
+525ac56a | Madeira | [pad-highlight] layer | get-help-auto | env.MADEIRA_NEW_LOOK_PAD
+525ac56a | Madeira | Waiting for its window… | get-help-auto | env.MADEIRA_NEW_LOOK_PAD
+525ac56a | MadeiraIsland.png | IHDR | get-help-auto | env.MADEIRA_NEW_LOOK_PAD
+525ac56a | src:app/Madeira/Library.swift | if NewLook.enabled { newLookLaunch(entry, geometry: geo) } else { launchView(entry, geometry: geo) } | get-help-auto | env.MADEIRA_NEW_LOOK_PAD
+525ac56a | src:app/Madeira/MenuPad.swift | static var enabled: Bool { !NewLook.enabled && MadeiraConfig.flag("MADEIRA_MENU_CONTROLLER") } | get-help-auto | env.MADEIRA_NEW_LOOK_PAD
+525ac56a | src:app/Madeira/PadHighlight.swift | if command == "accept", let accept = top.accept | get-help-auto | env.MADEIRA_NEW_LOOK_PAD
+65ecfa9f | Madeira | [jit-map] high-water %d/%d | thread-start-pe-va | none
+9154a013 | Madeira | [thread-start] pool %p -> image %p | thread-start-pe-va | env.MADEIRA_THREAD_START_PE_VA
+# new look stages 2, 3 (Test 3)
+eb08d396 | Madeira | [new-look] downloads: remove | ? | none
+eb08d396 | Madeira | [new-look] store icon: | ? | none
+eb08d396 | src:app/Madeira/NewLook.swift | .padLayer("remove", start: "rm-keep", back: close) | ? | none
+eb08d396 | src:app/Madeira/MenuPad.swift | else if PadHighlight.enabled { padItem(id, cornerRadius: cornerRadius, press: action) } | ? | none
+0c6506be | Madeira | [new-look] search: opened | ? | none
+0c6506be | src:app/Madeira/SettingsPages.swift | .modifier(NewLookSettingsChrome()) | ? | none
+0c6506be | src:app/Madeira/Library.swift | .navigationDestination(item: $lookSettingsPage) { page in SettingsPageView(page: page, startDock: startDock) } | ? | none
+62285b94 | Madeira | [new-look] cover size | ? | none
+62285b94 | src:app/Madeira/Library.swift | .padLayer("game-\(page)", back: { lookBack() }) | ? | none
+62285b94 | src:app/Madeira/NewLook.swift | .padItem("status", when: !on, capsule: true) { enableJIT() } | ? | none
+62285b94 | src:app/Madeira/PadHighlight.swift | if let back = top.back { back() } else if layers.count == 1 { rootBack?() } | ? | none
+# new look 0040-0044 (Test 4)
+3f471cf5 | src:app/Madeira/PadHighlight.swift | if let back, items[back] == nil { move(to: back, scroll: false); pending = back; return } | ? | none
+3f471cf5 | src:app/Madeira/Library.swift | .padScrollFollow(reader, toTop: ["gp-play"]) | ? | none
+3f471cf5 | src:app/Madeira/NewLook.swift | .onChanged { value in pinch = value.magnification } | ? | none
+0e37c88f | src:app/Madeira/PadHighlight.swift | RoundedRectangle(cornerRadius: max(0, cornerRadius - inset), style: .continuous) | ? | none
+0e37c88f | src:app/Madeira/NewLook.swift | content.glassEffect(.regular.interactive(), in: Capsule()) | ? | none
+0e37c88f | src:app/Madeira/NewLook.swift | NewLookSection(title: L("Now")) { nowCard(now) } | ? | none
+0e37c88f | src:app/Madeira/Library.swift | lookLabel(L(item.title), item.blurb) | ? | none
+1c9785df | src:app/Madeira/NewLook.swift | NewLookBanner(game: last, wide: width >= 600, play: { play(last.entry) }, open: { open(last.entry) }) | debug-logging | none
+# new look 0045-0047 (Test 5)
+9fbf7d52 | src:app/Madeira/Library.swift | .navigationDestination(for: NewLookRoute.self) { lookRoute($0) } | ? | none
+9fbf7d52 | src:app/Madeira/PadHighlight.swift | guard pressed.0 == id, last.visible else { return } | ? | none
+9fbf7d52 | src:app/Madeira/ContentView.swift | ContentNavigation(stack: !(library.enabled && library.current == nil && NewLook.allowed && newLookOn)) | ? | none
+8f8b1ef1 | Madeira | [pad-highlight] re-homed from a gone item | ? | none
+944bcac7 | src:app/Madeira/Library.swift | Tab(value: NewLookTab.search, role: .search) { lookStack(.search) } | ? | none
+944bcac7 | src:app/Madeira/NewLook.swift | ContentUnavailableView.search(text: query) | ? | none
+# new look 0048-0050 (Test 6)
+697e8563 | src:app/Madeira/NewLook.swift | .padding(.horizontal, 24) | ? | none
+1eb80397 | Madeira | [new-look] game page pushed: | ? | none
+1eb80397 | src:app/Madeira/Library.swift | LibraryDetailNavigation(own: stack == nil, path: $path) | ? | none
+1c000de9 | src:app/Madeira/NewLook.swift | @MainActor final class NewLookGames: ObservableObject | ? | none
+1c000de9 | Madeira | [new-look] library: loading again after a slow read | ? | none
+1c000de9 | Madeira | is no longer in the list | ? | none
+# new look 0051-0056 (Test 7)
+cf2149e6 | src:app/Madeira/Library.swift | .searchable(text: $lookSearch, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(L("Games, stores and settings"))) | ? | none
+63ee4acc | src:app/Madeira/NewLook.swift | let states: [AnyPublisher<[String: String], Never>] = [ | ? | none
+8e500365 | src:app/Madeira/Library.swift | Int32(value) * sign > (held & mask != 0 ? 10000 : 16000) | ? | none
+2f776f93 | src:app/Madeira/Library.swift | .padItem("gd-resolution", cornerRadius: 12, inset: -6) | ? | none
+c876f136 | src:app/Madeira/NewLook.swift | struct NewLookStoreGameArt: View | ? | none
+f276835c | src:app/Madeira/NewLook.swift | struct NewLookDownloadSpeed: View | ? | none
+# Test 8 additions (cherry-picked onto the merge; hashes are test/test8-check)
+922360a9 | src:app/Madeira/GameRecommendations.swift | id: "beamng-drive", title: "BeamNG.drive", version: 2, | ? | none
+0923b2fc | Madeira | MADEIRA_CEF_PA_EXES | ? | env.MADEIRA_CEF_PA_EXES
+ca9b7296 | Madeira | MADEIRA_X64_RWX_PLAIN | ? | env.MADEIRA_X64_RWX_PLAIN
+a7964992 | src:app/Madeira/GameRecommendations.swift | static let grounded = GameRecommendation( | ? | none
+f25d8bae | src:app/Madeira/GameRecommendations.swift | id: "gta5e-other", title: "GTA V Enhanced (outside Steam)", version: 11, | ? | none
+e2474b66 | src:app/Madeira/GameProfiles.swift | static let testBundleID = "com.willfaust.madeora.test" | ? | ?
+aec5da80 | src:app/Madeira/GameProfiles.swift | static func stamp(windowsPath: String) -> String? { | ? | none
+ceda0777 | src:app/Madeira/GameProfiles.swift | static func shareZip(title: String, windowsPath: String) -> URL? { | ? | none
+4f1159ef | src:app/Madeira/GameProfiles.swift | static func cleaned(_ text: String, getHelpAdded: [String]) -> String { | ? | none
+6f275131 | src:app/Madeira/GameProfiles.swift | static func debugInfo(title: String, windowsPath: String, recommended: String? = nil) -> String { | ? | none
+a2899bde | src:app/Madeira/GetHelpView.swift | while LogTrail.isRunning(title), waited < waitForEnd { Thread.sleep(forTimeInterval: 5); waited += 5 } | ? | ?
+2c29de48 | src:app/Madeira/EAGames.swift | @AppStorage("madeiraNewLookEAShowInstalled") private var showInstalled = false | ? | none
+b2cc674e | src:app/Madeira/GameRecommendations.swift | id: "innerspace", title: "InnerSpace", version: 1, | ? | none
+f075b09d | src:app/Madeira/Library.swift | case .mods: return L("Mods for this game.") | ? | none
+# Test 10 additions (hashes are test/test10)
+c7fb939b | src:app/Madeira/GameRecommendations.swift | id: "satisfactory-steam", title: "Satisfactory (Steam)" | ? | none
+040ce8ac | src:app/Madeira/GameRecommendations.swift | [melonloader] A game modded with MelonLoader 0.7 | ? | none
+# Test 11 additions (hashes are test/test11)
+06703403 | src:app/Madeira/CrashReports.swift | GetHelpCore.urlRequest("crash", key: key, body: body) | ? | none
+06703403 | src:app/Madeira/CrashReportsCore.swift | static let minHangSeconds = 3.0 | ? | none
+06703403 | src:app/Madeira/LogsView.swift | CrashReportsSection()   // (crash-reports) Send crash reports, CrashReports.swift | ? | none
+06703403 | src:app/Madeira/MadeiraApp.swift | CrashReports.start() | ? | none
+6f3f160a | src:app/Madeira/GetHelpView.swift | LogStore.shared.log("[get-help] upload kept for next open") | ? | none
+6f3f160a | src:app/Madeira/GetHelpView.swift | static func resendLate() { _ = resendOnce } | ? | none
+6f3f160a | src:app/Madeira/GetHelp.swift | static let folderName = "get-help-pending" | ? | none
+6f3f160a | src:app/Madeira/MadeiraApp.swift | GetHelpUpload.resendLate() | ? | none
+7328c52d | Madeira | [syscall-guard] a guard page at 0x%llx was hit inside a system call with a __TRY | ? | env.MADEIRA_GUARD_SYSCALL_FAULT
+e1aa0771 | src:build/wine-pe/farm-modules.txt | sapi msttsengine | ? | none
+7b8ddc21 | arm64ec-windows/msttsengine.dll | no voice yet, speaking silently | ? | none
+7b8ddc21 | src:wine/dlls/sapi/token.c | madeira_complete_default_voice | ? | none
+# Test 11 round 2 (hashes are test/test11)
+92c5b004 | Madeira | [apc-requeue] busy queue %s (MADEIRA_APC_BUSY_QUEUE=0 drops an async I/O APC | ? | env.MADEIRA_APC_BUSY_QUEUE
+92c5b004 | Madeira | MADEIRA_DIR_INFO_CACHE_MS | ? | env.MADEIRA_DIR_INFO_CACHE_MS
+92c5b004 | src:wine/dlls/wow64/file.c | static OBJECT_ATTRIBUTES *objattr_32to64_file( | ? | none
+92c5b004 | arm64ec-windows/wined3d.dll | [hlsl-index] | ? | none
+9f778e80 | Madeira | [guest-data] | ? | none
+75f90c4c | src:build/dxvk/patches/PATCHES.md | singleton | ? | none
+# Test 12 additions (hashes are test/test12)
+927c85a4 | src:app/Madeira/StikJITHelper.swift | [pool-window-guard] the executable window is not held | ? | none
+bc2bbd97 | src:app/Madeira/SwiftSteam/Content/DepotDownloader.swift | [steam-depot] speed app= | ? | none
+ed25041f | arm64ec-windows/xtajit64.dll | MADEIRA_FLUSH_OWN_LOCK | ? | env.MADEIRA_FLUSH_OWN_LOCK
+4e4f784b | arm64ec-windows/madeira_d3d12.dll | indirect draw split per frame | ? | none
+# Test 13 additions (hashes are test/test13)
+4861b286 | src:app/Madeira/GameRecommendations.swift | id: "slay-the-spire-2" | ? | none
+9beb3cd1 | src:app/Madeira/MadeiraConfig.swift | if let hit = cache.value, now - cache.checkedAt < 1.0 | ? | none
+9beb3cd1 | Madeira | [cfg-calls] madeira.cfg read | ? | none
+feb31035 | src:app/Madeira/Library.swift | .onChange(of: entry.arguments) { _, _ in model.save(entry) } | ? | none
+3ba7af66 | src:app/Madeira/SteamOwnedLibrary.swift | [restart-hint] a download started after a game | ? | none
+# Test 13: willfaust #614 and #594 Desktop keys (hashes are test/test13)
+f561530b | src:FEX/FEXCore/Source/Interface/IR/Passes/x87StackOptimizationPass.cpp | PopContainer(TopInt64Cache); | ? | none
+f561530b | src:wine/dlls/ntdll/unix/sync.c | __atomic_compare_exchange_n( &ios_ydepress | ? | none
+f561530b | src:build/gnutls-ios/src/SHA256SUMS | gnutls-3.8.13 | ? | none
+f561530b | src:build/ffmpeg/src/SHA256SUMS | ffmpeg-7.1.5 | ? | none
+f561530b | arm64ec-windows/madeira_d3d12.dll | sampler-cache: identical CreateSampler descriptions share one Metal sampler | ? | none
+102ace27 | src:app/Madeira/DesktopKeys.swift | enum DesktopKeys { | session-tabs | none
+# Test 13: willfaust #609 #611 #610 #596 (hashes are test/test13)
+d3c7abe9 | src:build/ntdll-unix/server_ios.c | __sync_bool_compare_and_swap( &ios_proc_sockets[idx].peb, NULL, IOS_PROC_SLOT_CLAIMED ) | ? | none
+c834909f | src:build/ntdll-unix/env_ios.c | could not be allocated | ? | none
+bf7f5fa1 | src:app/Madeira/Winios/Winios.m | getenv("MADEIRA_DESKTOP_TREE_DUMP") | ? | env.MADEIRA_DESKTOP_TREE_DUMP
+73f2bc0c | src:app/Madeira/GameRecommendations.swift | id: "final-fantasy-resonance" | ? | none
+# Test 13: crash fixes (hashes are test/test13)
+65553b06 | Madeira | [small-map] the address map ends at %p (no extended VA) | ? | env.MADEIRA_SMALL_MAP_FIX
+65553b06 | src:build/ntdll-unix/signal_arm64_ios.c | p >= ios_guest_band_pc_lo && p < ios_guest_band_hi | ? | env.MADEIRA_SMALL_MAP_FIX
+540dc82c | src:app/Madeira/SwiftSteam/Core/SteamConnection.swift | let once = PingResumeOnce() | ? | none
+59b722fb | src:app/Madeira/JITAllocator.c | if (!madeira_early_pool_size && madeira_cfg_bool("early-pool-above", 1)) | battlenet-lock-diag | early-pool-above
+9cd1e7ee | src:build/ntdll-unix/signal_arm64_ios.c | [lock-diag] tid=%04x waits addr=%p kind=%s owner=%s owner-state=%s | battlenet-lock-diag | ?
+# Test 14 additions (hashes are test/test14)
+4bd522a9 | Madeira | [va-limit] using the probed top %p: the walk %p over-reads the map | ? | env.MADEIRA_SMALL_MAP_FIX
+f13322ab | src:app/Madeira/LogTrail.swift | static func text(_ date: Date, utc: Bool, withDate: Bool) -> String { | ? | env.MADEIRA_PLAIN_TIME
+06ab8ccf | src:app/Madeira/MadeiraDock.swift | Steam's saved sign-in has expired on this device. | ? | none
+7d691708 | src:app/Madeira/GameRecommendations.swift | id: "metaphor-refantazio" | ? | none
+ea0fa1ce | src:build/fex-patches/0004-windows-ios-mono-miss-store-outside-the-invalidation-lock.patch | MonoBackpatcherWrite | ? | env.MADEIRA_MONO_MISS_UNLOCKED
+5f6d2317 | Madeira | [init-fault] armed for the first process start | ios26-init-fault | env.MADEIRA_INIT_FAULT_DIAG
+b0565cd7 | src:build/ntdll-unix/server_ios.c | if (__builtin_available( iOS 27.0, * )) | ? | none
+6b4c1d0c | src:app/Madeira/LogTrail.swift | madeira_child_report( | ? | env.MADEIRA_GAME_CHILD_EXIT
+d3f25c64 | src:app/Madeira/GetHelpView.swift | [get-help] applied Steam starts = | get-help-steam-starts | none
+8a23a1dc | src:build/ntdll-unix/signal_arm64_ios.c | [lock-diag] tid=%04x waits addr=%p kind=%s owner=%s owner-state=%s | ? | ?
+# Test 15 additions (hashes are test/test15)
+7daa59e3 | src:app/Madeira/GameRecommendations.swift | id: "dying-light-2" | ? | none
+7daa59e3 | src:app/Madeira/GameRecommendations.swift | id: "baldurs-gate-3" | ? | none
+3512afed | src:app/Madeira/SteamOwnedLibrary.swift | func addFreeGame(_ text: String) async -> String | ? | none
+b038e327 | src:app/Madeira/SettingsPages.swift | struct DefaultResolutionSection: View | default-resolution | desktop-size
+63284867 | src:app/Madeira/TouchControlPresets.swift | static let wasdID = "builtin.wasd" | ? | none
+620b148f | src:app/Madeira/MadeiraApp.swift | MADEIRA_EXTERNAL_DISPLAY_FIX | ? | env.MADEIRA_EXTERNAL_DISPLAY_FIX
+0b2ae9f7 | src:app/Madeira/SwiftSteam/Content/DepotDownloader.swift | MADEIRA_STEAM_CELL_ID | steam-cell-id | env.MADEIRA_STEAM_CELL_ID
+b8d9f9ed | src:app/Madeira/SharedConfigs.swift | madeira-shared-configs | ? | ?
+# Test 16 (hashes are test/test16)
+26aa4d51 | src:app/Madeira/Library.swift | @ViewBuilder private var touchLookRows: some View { | ? | none
+01e33111 | src:app/Madeira/Info.plist | UIWindowSceneSessionRoleExternalDisplayNonInteractive | ? | none
+9971d4c7 | src:app/Madeira/SteamOwnedLibrary.swift | private static var freeAppsURL: URL | ? | none
+e3175d96 | src:app/Madeira/SharedConfigs.swift | MadeiraSharedConfigsKey | ? | none
+86a0f5ae | src:app/Madeira/MadeiraApp.swift | enum GameOrientation { | ? | env.MADEIRA_LANDSCAPE_ON_START
+449b8cab | src:app/Madeira/HardwareInput.swift | struct MouseTuning | ? | ?
+6a3d0898 | src:app/Madeira/SwiftSteam/Core/SteamCMSession.swift | func addGrantedLicenses(_ packageIDs: [UInt32]) | ? | none
+# BattleNet Test 2 (hash is test/bnet2)
+cd62fd1c | src:build/wineserver/fd_ios.c | [io-stuck] (LOG ONLY) -- is input sitting ready that nobody was woken for? | ? | ?
+# Test 17 (hashes are test/test17)
+9db59b26 | src:app/Madeira/ContentView.swift | Applies next time the game starts | ? | none
+d3b14d1d | src:app/Madeira/SettingsPages.swift | case .displayGraphics: return true | ? | none
+382c8932 | src:app/Madeira/Library.swift | private var sessionSlide: Animation? | ? | none
+201c89da | src:app/Madeira/MadeiraApp.swift | UIScene.didActivateNotification | ? | none
+0ec6ebda | src:app/Madeira/MadeiraApp.swift | @MainActor static func registerAccessory(in scene: UIWindowScene) { | ? | none
+# BattleNet Test 3 (hash is test/bnet3)
+df447728 | src:build/wineserver/fd_ios.c | rev=io-stuck-2 | ? | ?
+# BattleNet Test 4 (hash is test/bnet4)
+1aa93ef7 | src:build/wineserver/fd_ios.c | unwatched-files-skipped=%d rev=io-stuck-3 | ? | ?
+# Test 18 (hashes are test/test18)
+e7f9496e | src:app/Madeira/Library.swift | @State private var sessionSliding = false | ? | none
+1f421bac | src:app/Madeira/MadeiraApp.swift | winios_compositor_set_host(Unmanaged.passUnretained(view).toOpaque(), 1) | ? | none
+ff068bbf | src:build/ntdll-unix/virtual_ios.c | static unsigned int ios_va_scan_below_floor; | ? | ?
+b3ae1869 | src:app/Madeira/SteamOwnedLibrary.swift | MADEIRA_STEAM_CDN_ROTATE | ? | env.MADEIRA_STEAM_CDN_ROTATE
+# BattleNet Test 5 (hashes are test/bnet5)
+a8ef0cd7 | src:build/wineserver/build.sh | "named_pipe:$WINE_SRC/server/named_pipe.c:named_pipe.o" | ? | ?
+a8ef0cd7 | src:wine/server/named_pipe.c | static void ios_pipe_census_del( struct pipe_end *end ); | ? | ?
+# Test 19 (hashes are test/test19)
+fdedd421 | src:app/Madeira/Library.swift | private static let sessionCardFloor: CGFloat = 220 | ? | none
+06c91754 | src:app/Madeira/MadeiraDockView.swift | [madeira-dock] no host report 120 s after the one-time installs step | ? | none
+# BattleNet Test 6 (hash is test/bnet6)
+f18fb797 | src:build/wineserver/build.sh | "sock:sock_census_ios.c:sock.o" | ? | ?
+74618909 | src:app/Madeira/StikJITHelper.swift | [pool-split-auto] pool-split is not set: on for this launch | ? | pool-split
+54c18e66 | src:build/ntdll-unix/virtual_ios.c | long long gb = madeira_cfg_int( "oversize-reserve-min-gb", 64 ); | ? | oversize-reserve-min-gb
+c71cd47b | src:build/ntdll-unix/process_ios.c | * the app (ImageIO, libxml2, ...) would then walk freed memory.  setenv() | ios-winedebug-env | none
+68c9e2b9 | src:app/Madeira/GameRecommendations.swift | id: "blue-prince", title: "Blue Prince", version: 1, | ? | none
+8b3285fe | arm64ec-windows/ntdll.dll | [ldr-order] ntdll heads InInitializationOrderModuleList (MADEIRA_LDR_WINDOWS_ORDER) | ? | none
+dfd1768d | src:dxmt/src/airconv/dxbc_signature.cpp | case microsoft::D3D11_SB_OPERAND_TYPE_INPUT_GS_INSTANCE_ID: | ? | none
+# BattleNet Test 7 (hash is test/bnet7)
+73d17c37 | src:wine/dlls/ntdll/sync.c | WritePointerRelease( (void * volatile *)&entry->addr, NULL ); | ? | ?
+# BattleNet Test 8 (hash is test/bnet8)
+0ed3099a | src:build/wineserver/build.sh | "file:$WINE_SRC/server/file.c:file.o" | ? | ?
+0ed3099a | src:wine/server/file.c | set_xattr_sd | ? | ?
+# Test 20 (hashes are test/test20)
+54a50c55 | src:wine/dlls/ntdll/sync.c | WritePointerRelease( (void * volatile *)&entry->addr, NULL ); | ? | none
+7a51ee3f | arm64ec-windows/d3d9.dll | DXMT_D9_TEX_TRACE | ? | env.DXMT_D9_TEX_TRACE
+# Test 21 (hashes are test/test21)
+894b5876 | src:app/Madeira/ContentView.swift | host.overrideUserInterfaceStyle = .dark | ? | none
+4c09d844 | src:app/Madeira/PadOutput.h | void madeira_pad_output_session_end(void); | ? | env.MADEIRA_PAD_OUTPUT_END
+b5477b36 | src:build/wineserver/window_ios.c | static void ios_claim_input_desktop( struct desktop *desktop ) | ? | env.MADEIRA_KEEP_INPUT_DESKTOP
+# BattleNet Test 9 (hash is test/bnet9)
+fe1d9c73 | src:build/ntdll-unix/virtual_ios.c | env.MADEIRA_DECOMMIT_ZERO_PROT=0 turns it off. | ? | env.MADEIRA_DECOMMIT_ZERO_PROT
+# Test 22 (hashes are test/test22)
+1b213e41 | src:app/Madeira/JITAllocator.c | [main-stack-move] OFF unless madeira.cfg says | ? | main-stack-move
+77b678db | src:build/ntdll-unix/virtual_ios.c | env.MADEIRA_DECOMMIT_ZERO_PROT=0 turns it off. | ? | env.MADEIRA_DECOMMIT_ZERO_PROT
+6c0f3ea4 | src:app/Madeira/GetHelpView.swift | "Stuck loading", "Graphics look wrong", "Low FPS" | ? | none
+b90f96d4 | src:app/Madeira/TouchControlPresets.swift | Text("Touch layout").foregroundStyle(.primary) | ? | none
+# Test 23 (hashes are test/test23)
+b546c177 | src:app/Madeira/ContentView.swift | [exe-window-auto] A library launch (not Dock) measures the game's own fixed-base | ? | none
+b0948276 | src:build/ntdll-unix/virtual_ios.c | ml1310 [jumbo-limits]: a failed big reserve names who capped it | ? | none
+# 0.2.24 / Test 24 (hashes are test/test24)
+3055f486 | src:app/Madeira/GameRecommendationsApply.swift | only Get Help's or Madeira's own lines in the config | ? | none
+37fd0505 | src:build/ntdll-unix/virtual_ios.c | [kusd-fill] TickCountMultiplier was 0: filling the static KUSER_SHARED_DATA fields | dockhost-wow-hold | env.MADEIRA_KUSD_FILL
+bb9f0a78 | src:app/Madeira/VCRedist.swift | 053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b | ? | none
+# bnettest10 (hashes are test/bnet10)
+2e2fd3f8 | src:build/wineserver/fd_ios.c | unwatched-files-skipped=%d rev=io-stuck-3 | ? | none
+8fdbf5ec | src:build/wineserver/build.sh | "file:$WINE_SRC/server/file.c:file.o" | ? | none
+8fdbf5ec | src:wine/server/file.c | set_xattr_sd | ? | none
+df58fdeb | src:build/wineserver/build.sh | "sock:sock_census_ios.c:sock.o" | ? | env.MADEIRA_SOCK_CENSUS
+8db1a03d | src:app/Madeira/GameRecommendations.swift | --disable-remote-fonts | ? | none
+# 0.2.25 / Test 25 (hashes are test/test25)
+e20b1a14 | arm64ec-windows/wined3d.dll | [hlsl-no-compatible] | ? | none
+e20b1a14 | i386-windows/wined3d.dll | [hlsl-no-compatible] | ? | none
+db26fbca | src:build/ntdll-unix/virtual_ios.c | [kusd-fill] after the fill: TickCountMultiplier=0x%x | ? | none
+981f402e | src:app/Madeira/JITAllocator.c | [win-occupants] | ? | none
+2125f5eb | src:app/Madeira/JITAllocator.c | [main-stack-move] crash guard | ? | ?
+2995420f | src:app/Madeira/GameRecommendations.swift | --disable-remote-fonts | ? | none
+# bnettest11 (hash is test/bnet11)
+dbddf986 | src:build/ntdll-unix/server_ios.c | [wow-stack-cand] | ? | env.MADEIRA_WOW_STACK
+# 0.2.25 retry (hashes are test/test25)
+cd1c7a22 | src:build/win32u-unix/vulkan_ios.c | [vk-bc-probe] vkCreateInstance failed | ? | env.MADEIRA_VK_BC_PROBE
+14f7cb7f | src:build/ntdll-unix/process_ios.c | [child-end] %s status=0x%x | ? | none
+be185c1f | src:app/Madeira/Library.swift | no fixed Steam identity (env.MADEIRA_STEAM_FIXED_IDENTITY = 0) | ? | env.MADEIRA_STEAM_FIXED_IDENTITY
+2005c958 | src:app/Madeira/GameRecommendations.swift | exe-window-mb = 336 | ? | none
+b8ec0be5 | src:build/ntdll-unix/env_ios.c | static char progname[256]; | ? | none
+50a2ef20 | src:build/ntdll-unix/signal_arm64_ios.c | ios_store_imm9_writeback | ? | none
+8fa2208f | src:app/Madeira/SettingsPages.swift | MadeiraCredit(name: "camhawk", handle: "insertfloppy" | ? | none
+cf37391c | src:build/wineserver/queue_ios.c | MADEIRA_STUCK_WAIT_ONCE | ? | env.MADEIRA_STUCK_WAIT_ONCE
+5574b9ae | src:build/wineserver/queue_ios.c | bnet-waitreg-claim: must match server_ios.c | ? | env.MADEIRA_WAITREG_CLAIM
+# 0.2.26 (hashes are test/test26)
+af54aff7 | src:app/Madeira/LibraryCoverCache.swift | [cover-decode-big-stack] | ? | none
+1ffa52db | src:app/Madeira/MadeiraConfig.swift | [cfg-lossy-decode] | ? | none
+1ffa52db | src:app/Madeira/GameIniFiles.swift | [ini-utf16] | ? | none
+c8d696a4 | src:build/tools/gen-config-catalog.py | "Default on. A code page table that is not in the app's nls folder | d3d12-root-params-64 | ?
+daf1dc2b | arm64ec-windows/ntdll.dll | rev=bnet-woa-recheck | ? | none
+# 0.2.27 (hashes are test/test27)
+258b0214 | src:madeira-d3d12/src/pe/madeira_d3d12.c | [d3d12-root-params-64] | d3d12-root-params-64 | none
+fd540b27 | src:build/ntdll-unix/virtual_ios.c | rev=img-protect-probe | img-protect-probe | env.MADEIRA_IMG_PROTECT_PROBE
+56717d34 | src:app/Madeira/ContentView.swift | [exe-window-auto] skipped: | ? | none
+0739c103 | src:build/ntdll-unix/virtual_ios.c | rev=kusd-active-cpu-count | kusd-active-cpu-count | env.MADEIRA_KUSD_CPU_COUNT
+630c90d0 | arm64ec-windows/d3d9.dll | DXMT_D9_DRAW_TRACE | ? | env.DXMT_D9_DRAW_TRACE
+# 0.2.28 (hashes are test/test28)
+7ed5e05b | src:app/Madeira/GameRecommendations.swift | id: "witcher-3" | witcher3-avx-recommendation | none
+10a501af | src:app/Madeira/DockStartProgram.swift | static let recommended: [Int: String] = [252490: "RustClient.exe", 244210: "acs.exe"] | dock-start-recommended-programs | none
+c78a630d | src:app/Madeira/GameRecommendations.swift | id: "the-forest" | forest-pool-leak | none
+f759cf02 | src:app/Madeira/GameRecommendations.swift | id: "steep" | steep-epic-launcher-wait | none
+8719d7a3 | src:build/ntdll-unix/virtual_ios.c | rev=wow-image-anywindow | ow2-shared-section | env.MADEIRA_GUEST_IMAGE_ANYWIN
+# 0.2.29 (hashes are test/test29)
+bbc156e3 | src:app/Madeira/VCRedist.swift | DotNet10SettingsSection | ? | env.MADEIRA_DOTNET10
+269f2873 | src:build/wineserver/window_ios.c | MADEIRA_INPUT_DESKTOP_LOG | ? | env.MADEIRA_INPUT_DESKTOP_LOG
+a01a64de | src:build/ntdll-unix/virtual_ios.c | MADEIRA_GUEST_IMAGE_ANYWIN | wow-image-anywindow | env.MADEIRA_GUEST_IMAGE_ANYWIN
+63192916 | arm64ec-windows/ntdll.dll | rev=bnet-woa-recheck | ? | none
+a27a18b6 | src:app/Madeira/GameRecommendations.swift | id: "just-cause-2" | ? | none
+a27a18b6 | src:app/Madeira/GameRecommendations.swift | !id: "witcher-3" | ? | none
+ee6dd042 | src:app/Madeira/GameRecommendations.swift | env.MADEIRA_ALERT_RECHECK_MS = 200 | ? | env.MADEIRA_ALERT_RECHECK_MS
+1077ce3e | src:app/Madeira/GameRecommendations.swift | env.MADEIRA_STORED_ACLS = 1 | ? | env.MADEIRA_STORED_ACLS
+1077ce3e | src:build/wineserver/build.sh | "change:$WINE_SRC/server/change.c:change.o" | ? | none
+1077ce3e | Madeira | off (default; MADEIRA_STORED_ACLS=1 turns it on) | ? | env.MADEIRA_STORED_ACLS
+81f24472 | src:app/Madeira/LibraryBCD.swift | enum ShortMap { | ? | env.MADEIRA_SHORT_MAP_NOTICE
+e4123302 | src:build/ntdll-unix/virtual_ios.c | MADEIRA_X64_IMAGE_NOCOPY_AUTO | ? | env.MADEIRA_X64_IMAGE_NOCOPY_AUTO
+e4123302 | src:build/ntdll-unix/virtual_ios.c | MADEIRA_SHORT_MAP_ARENA_3GB | ? | env.MADEIRA_SHORT_MAP_ARENA_3GB
+8cb4931e | src:app/Madeira/ClaudeHelp.swift | What the game launched with is the [game-cfg] line | ? | none
+4f98d0e2 | src:build/ntdll-unix/signal_arm64_ios.c | rev=illegal-insn-words | ? | env.MADEIRA_ILLEGAL_INSN_WORDS
+4f534e2a | arm64ec-windows/dockhost.exe | launch-discovery-publish-step | dock-code42-log | none
+2b7ba07f | src:build/wineserver/window_ios.c | static timeout_t keep_checked_at; | ? | none
+f7164c16 | src:build/ntdll-unix/process_ios.c | static int ios_respawn_is_system( const char *p ) | ? | none
+f682f8f1 | src:app/Madeira/LibraryBCD.swift | enum RespawnGuard { | ? | env.MADEIRA_RESPAWN_GUARD
+809faa87 | src:app/Madeira/GameRecommendations.swift | id: "sonic-generations" | ? | none
+809faa87 | src:app/Madeira/GameRecommendations.swift | id: "detroit-become-human" | ? | none
+809faa87 | src:app/Madeira/GameRecommendations.swift | id: "hades-ii" | ? | none
+809faa87 | src:app/Madeira/GameRecommendations.swift | id: "la-noire" | ? | none
+fc15a6e3 | src:app/Madeira/ExternalDrives.swift | [move] check failed for | ? | ?
+fc15a6e3 | src:app/Madeira/ExternalDrives.swift | MADEIRA_EXTERNAL_NESTED_LOG | ? | env.MADEIRA_EXTERNAL_NESTED_LOG
+a463c9c2 | arm64ec-windows/kernelbase.dll | IsDeveloperModeEnabled | ? | none
+ea90e249 | src:app/Madeira/GameRecommendations.swift | env.MADEIRA_SHARED_SECTION_EXEC = 1 | ow2-shared-section | env.MADEIRA_SHARED_SECTION_EXEC
+7409483e | src:app/Madeira/LogTrail.swift | static let tapDiag = MadeiraConfig.flag("MADEIRA_TAP_DIAG") | ? | env.MADEIRA_TAP_DIAG
+7409483e | src:app/Madeira/LogTrail.swift | write(.tapDiag, "[tap-diag] window | ? | ?
+f8e1d82d | src:app/Madeira/ClaudeHelp.swift | if MadeiraConfig.flag("MADEIRA_REPORT_GAME_FIELDS") { | ? | env.MADEIRA_REPORT_GAME_FIELDS
+f8e1d82d | src:app/Madeira/ClaudeHelp.swift | static func gameID(_ entry: LibraryEntry) -> String { | ? | ?
+5ba9cdd7 | src:app/Madeira/LogTrail.swift | MadeiraConfig.flag("MADEIRA_RUN_LEDGER") | ? | env.MADEIRA_RUN_LEDGER
+5ba9cdd7 | src:app/Madeira/LogTrail.swift | MadeiraConfig.flag("MADEIRA_KEEP_LASTGOOD") | ? | env.MADEIRA_KEEP_LASTGOOD
+5ba9cdd7 | src:app/Madeira/GetHelpView.swift | previousLaunchRun | ? | ?
+b664f223 | src:app/Madeira/KillList.swift | static let enabled = MadeiraConfig.flag("MADEIRA_KILLLIST") | ? | env.MADEIRA_KILLLIST
+b664f223 | src:app/Madeira/MadeiraApp.swift | KillList.apply() | ? | ?
+e324d2f4 | src:app/Madeira/BulkGameActions.swift | static var enabled: Bool { MadeiraConfig.flag("MADEIRA_BULK_ACTIONS") } | ? | env.MADEIRA_BULK_ACTIONS
+e324d2f4 | src:app/Madeira/SettingsPages.swift | BulkGameActionsSection() | ? | ?
+5eddccdc | src:app/Madeira/GameProfiles.swift | case .crash: return [("env.WINEDEBUG", "err+all,err-virtual,fixme-d3dcompiler,trace+loaddll,trace+seh")] | ? | ?
+9c53084b | Madeira | [crash-report] | ? | ?
+4a5eebcd | Madeira | [crash-report] | ? | ?
+08dc3db2 | src:app/Madeira/GameRecommendations.swift | env.DOTNET_GCRegionRange = 400000000 | ? | ?
+08dc3db2 | src:app/Madeira/GameRecommendations.swift | static let goals = GameRecommendation( | ? | ?
+214ed468 | src:app/Madeira/GameRecommendations.swift | static let portal = GameRecommendation( | ? | ?
+ee12e525 | src:app/Madeira/HelpReport.swift | MADEIRA_REPORT_CRASH_BLOCK | ? | env.MADEIRA_REPORT_CRASH_BLOCK
+8cee111e | src:app/Madeira/WineProcessBridge.m | void wine_open_link_requested(const char *url) { | ? | ?
+8cee111e | Madeira | [open-link] winebrowser.exe asks to open | ? | ?
+9ea43d08 | src:app/Madeira/Library.swift | Toggle(isOn: crashDebug) { Text(verbatim: "Crash debug") } | ? | none
+9ea43d08 | src:app/Madeira/GameProfiles.swift | case .crash: return [("env.WINEDEBUG", "err+all,err-virtual,fixme-d3dcompiler,trace+loaddll,trace+seh")] | ? | none
+049c1b33 | src:app/Madeira/Library.swift | MadeiraConfig.flag("MADEIRA_SHOWN_STEP_DIRECT") | ? | env.MADEIRA_SHOWN_STEP_DIRECT
+435b0e9c | src:app/Madeira/LogTrail.swift | GetHelpCenter.ratePrompt(title: title, windowsPath: windowsPath, seconds: total) | ? | env.MADEIRA_RATE_PROMPT
+f9b7fba4 | src:app/Madeira/GameRecommendationsApply.swift | return RemoteRecs.replacement(base: base, steamAppID: steamAppID) ?? base | ? | ?
+f9b7fba4 | src:app/Madeira/MadeiraApp.swift | RemoteRecs.refresh() | ? | ?
+92410069 | src:app/Madeira/GameRecommendations.swift | static let dotnetLargeHeap = GameRecommendation( | ? | none
+a7b7b79e | src:build/ntdll-unix/signal_arm64_ios.c | rev=illegal-x64-bytes | ? | env.MADEIRA_ILLEGAL_X64_BYTES
+a7b7b79e | Madeira | [illegal-x64] c000001d state.rip= | ? | env.MADEIRA_ILLEGAL_X64_BYTES
+69ee6fb9 | src:app/Madeira/WineProcessBridge.m | const BOOL skip_aa64_d3dc = !use_arm64ec && | ? | env.MADEIRA_AARCH64_D3DCOMPILER
+7b35ce56 | src:app/Madeira/GetHelp.swift | MadeiraConfig.flag("MADEIRA_PLAYER_ID") | hide-store-remove-button | env.MADEIRA_PLAYER_ID
+7b35ce56 | src:app/Madeira/GetHelpView.swift | static var playerIDOn: Bool { MadeiraConfig.flag("MADEIRA_PLAYER_ID") } | hide-store-remove-button | env.MADEIRA_PLAYER_ID
+b1010121 | src:app/Madeira/GameRecommendationsApply.swift | static func enginePreset(windowsPath: String, fileExists: (String) -> Bool) -> GameRecommendation? { | ? | ?
+f740e783 | src:app/Madeira/GameRecommendations.swift | id: "dotnet-large-heap", title: ".NET program", version: 2, | ? | ?
+70501501 | Madeira | [bepinex-auto] BepInEx folder (%s): WINEDLLOVERRIDES= | bepinex-auto | env.MADEIRA_BEPINEX_AUTO
+888d8723 | src:app/Madeira/JITSetup.swift | [jit-port-probe] port %d: %@ in %.0f ms (%@); helper said: %@ | jit-port-probe | ?
+0309f79d | src:app/Madeira/JITSetup.swift | problem = probe.reachable ? nil : .device | jit-port-probe | ?
+# 0.2.97 (test/wine-1198 9c573421): ring-follow-3, ptr-origin-1, cfg-lossy-env, KosmicKrisp Mesa 26.3.1
+9c573421 | Madeira | rev=ring-follow-3 | bo3-ring-follow-3 | env.MADEIRA_RING_FOLLOW_DEREF_OFF
+9c573421 | Madeira | MADEIRA_RING_FOLLOW_DEREF_OFF | bo3-ring-follow-3 | env.MADEIRA_RING_FOLLOW_DEREF_OFF
+9c573421 | arm64ec-windows/ntdll.dll | [ptr-origin] rev=ptr-origin-1 | bo3-ring-follow-3 | env.MADEIRA_RING_FOLLOW_DEREF_OFF
+9c573421 | Madeira | [cfg-lossy-env] | bo3-ring-follow-3 | env.MADEIRA_RING_FOLLOW_DEREF_OFF
+9c573421 | src:app/Madeira/GetHelpView.swift | [cfg-lossy-help] | bo3-ring-follow-3 | env.MADEIRA_RING_FOLLOW_DEREF_OFF
+9c573421 | src:app/Madeira/ClaudeHelp.swift | [cfg-lossy-help] | bo3-ring-follow-3 | env.MADEIRA_RING_FOLLOW_DEREF_OFF
+9c573421 | gl/libvulkan_kosmickrisp.version | mesa-26.3.1 | bo3-ring-follow-3 | env.MADEIRA_RING_FOLLOW_DEREF_OFF
+9c573421 | gl/libvulkan_kosmickrisp.dylib | MADEIRA_KK_LAYER_RESIDENCY | bo3-ring-follow-3 | env.MADEIRA_RING_FOLLOW_DEREF_OFF
+9c573421 | gl/libvulkan_kosmickrisp-26.2.4.dylib | MADEIRA_KK_TS_HEAP_SPLIT | bo3-ring-follow-3 | env.MADEIRA_RING_FOLLOW_DEREF_OFF
+# 0.2.98 (test/wine-1199 61c927bc): pc-header-dyntable-2, l4d2-start-scan, BG3 roll-forward, KK LINKEDIT align + disk cache
+61c927bc | arm64ec-windows/ntdll.dll | [pc-header-dyntable] rev=pc-header-dyntable-2 on | pc-header-dyntable | env.MADEIRA_PC_HEADER_DYNTABLE
+61c927bc | Madeira | MADEIRA_START_SCAN_BG | pc-header-dyntable | env.MADEIRA_START_SCAN_BG
+61c927bc | src:app/Madeira/StikJITHelper.swift | static func fixedBaseWindowWalk(in folder: URL, limited: Bool) | pc-header-dyntable | env.MADEIRA_PC_HEADER_DYNTABLE
+61c927bc | src:app/Madeira/GameRecommendations.swift | env.DOTNET_ROLL_FORWARD = LatestMajor | pc-header-dyntable | env.MADEIRA_PC_HEADER_DYNTABLE
+61c927bc | src:build/mesa-ios/check-linkedit-align.py | LINKEDIT not 8-aligned | pc-header-dyntable | env.MADEIRA_PC_HEADER_DYNTABLE
+61c927bc | gl/libvulkan_kosmickrisp.dylib | MADEIRA_KK_DISK_CACHE | pc-header-dyntable | env.MADEIRA_KK_DISK_CACHE
+61c927bc | gl/libvulkan_kosmickrisp.dylib | [kk-disk-cache] | pc-header-dyntable | env.MADEIRA_PC_HEADER_DYNTABLE
+# 0.2.98 phase 2 (test/wine-1199 9976e299): gdip-probe-2, raft-tls-probe-2, dock-physx-libraries-2
+9976e299 | arm64ec-windows/gdiplus.dll | [gdip-probe] rev=gdip-probe-2 on | gdip-probe-batman-launcher | ?
+9976e299 | i386-windows/gdiplus.dll | [gdip-probe] rev=gdip-probe-2 on | gdip-probe-batman-launcher | ?
+9976e299 | src:build/ntdll-unix/virtual_ios.c | rev=ml-tls-probe | gdip-probe-batman-launcher | ?
+9976e299 | Madeira | rev=ml-tls-probe | gdip-probe-batman-launcher | ?
+9976e299 | Madeira | MADEIRA_TLS_PROBE | gdip-probe-batman-launcher | env.MADEIRA_TLS_PROBE
+9976e299 | Madeira | MADEIRA_INSTALL_ALL_LIBRARIES | gdip-probe-batman-launcher | env.MADEIRA_INSTALL_ALL_LIBRARIES
+9976e299 | Madeira | MADEIRA_INSTALL_DRIVE_LINKS | gdip-probe-batman-launcher | env.MADEIRA_INSTALL_DRIVE_LINKS
+9976e299 | src:app/Madeira/DockInstallers.swift | if index >= 2, earlier.contains(process.run) { continue } | gdip-probe-batman-launcher | ?
+# 0.2.99 (test/wine-1200 ca1408db): ring-follow-4-2, trackpad-click-sync, tap-click-hold, sc2-pa16, raft-tls-probe-3, BG3 v3, kk-compile-timing
+ca1408db | src:build/ntdll-unix/server_ios.c | rev=ring-follow-4-2 | steam-direct-user-args | ?
+ca1408db | Madeira | rev=ring-follow-4-2 | steam-direct-user-args | ?
+ca1408db | Madeira | MADEIRA_RING_FOLLOW_BIG_OFF | steam-direct-user-args | env.MADEIRA_RING_FOLLOW_BIG_OFF
+ca1408db | src:app/Madeira/ContentView.swift | [trackpad-click-sync] press at cursor | steam-direct-user-args | ?
+ca1408db | Madeira | MADEIRA_TRACKPAD_CLICK_SYNC | steam-direct-user-args | env.MADEIRA_TRACKPAD_CLICK_SYNC
+ca1408db | src:app/Madeira/ContentView.swift | [tap-click-hold] release after | steam-direct-user-args | ?
+ca1408db | src:app/Madeira/ContentView.swift | flushTapUp()   // tap-click-hold: a new finger never moves a held click | steam-direct-user-args | ?
+ca1408db | Madeira | MADEIRA_TAP_CLICK_HOLD | steam-direct-user-args | env.MADEIRA_TAP_CLICK_HOLD
+ca1408db | src:build/ntdll-unix/virtual_ios.c | rev=sc2-pa16 | steam-direct-user-args | ?
+ca1408db | Madeira | rev=sc2-pa16 | steam-direct-user-args | ?
+ca1408db | Madeira | MADEIRA_SC2_PA16 | steam-direct-user-args | env.MADEIRA_SC2_PA16
+ca1408db | src:build/ntdll-unix/signal_arm64_ios.c | rev=ml-tls-probe-3 | steam-direct-user-args | ?
+ca1408db | Madeira | rev=ml-tls-probe-3 | steam-direct-user-args | ?
+ca1408db | src:app/Madeira/GameRecommendations.swift | id: "baldurs-gate-3", title: "Baldur's Gate 3", version: 3, | steam-direct-user-args | ?
+ca1408db | src:app/Madeira/GameRecommendations.swift | env.DOTNET_GCRegionRange = 80000000 | steam-direct-user-args | ?
+ca1408db | gl/libvulkan_kosmickrisp.dylib | MADEIRA_KK_COMPILE_TIMING | steam-direct-user-args | env.MADEIRA_KK_COMPILE_TIMING
+ca1408db | gl/libvulkan_kosmickrisp.dylib | [kk-compile] | steam-direct-user-args | ?
+# 0.2.100 (test/wine-1201 c0a60ea6): stock-apple-stage4 + pad-focus-hold, lock-slow-retry, steam-direct-user-args, kk-metal-archive, direct-relative-touch, rawinput-probe, raft-tls-probe-4, sc2-pa16-2/-3, bo3-search-stop
+c0a60ea6 | src:app/Madeira/PadHighlight.swift | static let stage4 = on && MadeiraConfig.flag("MADEIRA_STOCK_APPLE_4") | steam-direct-user-args | env.MADEIRA_STOCK_APPLE_4
+c0a60ea6 | src:app/Madeira/PadHighlight.swift | static let on = MadeiraConfig.flag("MADEIRA_PAD_FOCUS_HOLD") | steam-direct-user-args | env.MADEIRA_PAD_FOCUS_HOLD
+c0a60ea6 | Madeira | MADEIRA_STOCK_APPLE_4 | steam-direct-user-args | env.MADEIRA_STOCK_APPLE_4
+c0a60ea6 | Madeira | MADEIRA_PAD_FOCUS_HOLD | steam-direct-user-args | env.MADEIRA_PAD_FOCUS_HOLD
+c0a60ea6 | Madeira | [pad-highlight] system focus held off the rows while the highlight shows | steam-direct-user-args | ?
+c0a60ea6 | src:app/Madeira/HardwareInput.swift | slowRetry()   // lock-slow-retry: keep asking quietly | steam-direct-user-args | ?
+c0a60ea6 | Madeira | MADEIRA_LOCK_SLOW_RETRY | steam-direct-user-args | env.MADEIRA_LOCK_SLOW_RETRY
+c0a60ea6 | src:app/Madeira/Library.swift | if startsSteamGameDirectly, MadeiraConfig.flag("MADEIRA_STEAM_DIRECT_USER_ARGS") { | steam-direct-user-args | env.MADEIRA_STEAM_DIRECT_USER_ARGS
+c0a60ea6 | Madeira | MADEIRA_STEAM_DIRECT_USER_ARGS | steam-direct-user-args | env.MADEIRA_STEAM_DIRECT_USER_ARGS
+c0a60ea6 | gl/libvulkan_kosmickrisp.dylib | MADEIRA_KK_METAL_ARCHIVE | steam-direct-user-args | env.MADEIRA_KK_METAL_ARCHIVE
+c0a60ea6 | gl/libvulkan_kosmickrisp.dylib | [kk-archive] | steam-direct-user-args | ?
+c0a60ea6 | src:app/Madeira/ContentView.swift | [direct-relative-touch] deltas scaled by sensRel | direct-relative-touch | ?
+c0a60ea6 | Madeira | MADEIRA_DIRECT_RELATIVE_TOUCH | steam-direct-user-args | env.MADEIRA_DIRECT_RELATIVE_TOUCH
+c0a60ea6 | src:build/win32u-unix/message_ios.c | [rawinput-probe] mouse packet #%d | rawinput-probe | env.MADEIRA_RAWINPUT_PROBE
+c0a60ea6 | src:build/ntdll-unix/signal_arm64_ios.c | [tls-probe-4] saved reg at rsp+%#x | steam-direct-user-args | ?
+c0a60ea6 | src:build/ntdll-unix/virtual_ios.c | static int ios_sc2_pa16_is_guard( uint64_t size, uint64_t hint ) | steam-direct-user-args | ?
+c0a60ea6 | src:build/ntdll-unix/virtual_ios.c | if (real) base = real;   /* sc2-pa16-3: a guard-form grant: free its real view, not the reported address */ | steam-direct-user-args | ?
+c0a60ea6 | src:build/ntdll-unix/server_ios.c | [search-stop] rev=search-stop-1 | steam-direct-user-args | ?
+c0a60ea6 | Madeira | rev=ring-follow-5 | steam-direct-user-args | ?
+c0a60ea6 | Madeira | MADEIRA_RING_FOLLOW_STOP_OFF | steam-direct-user-args | env.MADEIRA_RING_FOLLOW_STOP_OFF
+# 0.2.101 (test/wine-1202 9a7a2481): pad-claim-recheck, tap-premove, l4d2-workshop-sync, dock-launch-fallback, mouse-stick, stick-threshold, gyro-buttons, button-latch, button-style, vcrt-parents, sc2-pa16-4
+9a7a2481 | src:app/Madeira/PadHighlight.swift | static let on = MadeiraConfig.flag("MADEIRA_PAD_CLAIM_RECHECK") | ? | env.MADEIRA_PAD_CLAIM_RECHECK
+9a7a2481 | Madeira | MADEIRA_PAD_CLAIM_RECHECK | ? | env.MADEIRA_PAD_CLAIM_RECHECK
+9a7a2481 | Madeira | [pad-claim] claimed controller events on the key window | ? | ?
+9a7a2481 | src:app/Madeira/ContentView.swift | MadeiraConfig.gameValue("env.MADEIRA_TAP_PREMOVE_MS") | ? | env.MADEIRA_TAP_PREMOVE_MS
+9a7a2481 | Madeira | [tap-premove] move first, press after | ? | ?
+9a7a2481 | src:app/Madeira/ContentView.swift | if game.id == 550, MadeiraConfig.flag("MADEIRA_L4D2_WORKSHOP_SYNC") { | ? | env.MADEIRA_L4D2_WORKSHOP_SYNC
+9a7a2481 | Madeira | [l4d2-workshop-sync] workshop content folder | ? | ?
+9a7a2481 | src:app/Madeira/ContentView.swift | if chosen == nil, MadeiraConfig.flag("MADEIRA_DOCK_LAUNCH_FALLBACK"), | ? | env.MADEIRA_DOCK_LAUNCH_FALLBACK
+9a7a2481 | Madeira | [dock-launch-fallback] app= | ? | ?
+9a7a2481 | src:app/Madeira/GestureZones.swift | static let mouseStickEnabled = getenv("MADEIRA_MOUSE_STICK") | ? | env.MADEIRA_MOUSE_STICK
+9a7a2481 | Madeira | [ctl-mouse-stick] on speed= | ? | ?
+9a7a2481 | src:app/Madeira/GestureZones.swift | static var thresholdEnabled: Bool { MadeiraConfig.flag("MADEIRA_STICK_THRESHOLD") } | ? | env.MADEIRA_STICK_THRESHOLD
+9a7a2481 | Madeira | [ctl-threshold] on action= | ? | ?
+9a7a2481 | src:app/Madeira/PadAssist.swift | GyroTouchGate | ? | ?
+9a7a2481 | Madeira | [ctl-gyro-button] | ? | ?
+9a7a2481 | Madeira | MADEIRA_GYRO_BUTTONS | ? | env.MADEIRA_GYRO_BUTTONS
+9a7a2481 | src:app/Madeira/ContentView.swift | static var latchEnabled: Bool { MadeiraConfig.flag("MADEIRA_BUTTON_LATCH") } | ? | env.MADEIRA_BUTTON_LATCH
+9a7a2481 | Madeira | [ctl-latch] off (released) action= | ? | ?
+9a7a2481 | src:app/Madeira/ContentView.swift | enum ButtonStyleOptions { | ? | ?
+9a7a2481 | Madeira | MADEIRA_BUTTON_STYLE | ? | env.MADEIRA_BUTTON_STYLE
+9a7a2481 | src:build/ntdll-unix/server_ios.c | missing parent keys %s (env.MADEIRA_VCRT_PARENTS = 0: volatile too) | ? | env.MADEIRA_VCRT_PARENTS
+9a7a2481 | Madeira | MADEIRA_VCRT_PARENTS | ? | env.MADEIRA_VCRT_PARENTS
+9a7a2481 | src:build/ntdll-unix/virtual_ios.c | if (held & (1u << IOS_SC2_OILPAN)) return IOS_SC2_OILPAN; | ? | ?
+# 0.2.180
+6749eeed | Madeira | MADEIRA_LIST_DIRECT_INSTALL | ? | env.MADEIRA_LIST_DIRECT_INSTALL
+6749eeed | Madeira | MADEIRA_SHEET_UPDATE | ? | env.MADEIRA_SHEET_UPDATE
+6749eeed | Madeira | MADEIRA_WHY_SHEET_TOP | ? | env.MADEIRA_WHY_SHEET_TOP
+6749eeed | Madeira | MADEIRA_BG_EXPIRY_FALLBACK | ? | env.MADEIRA_BG_EXPIRY_FALLBACK
+9c62e063 | Madeira | MADEIRA_REMOVE_DIALOG_HERE | ? | env.MADEIRA_REMOVE_DIALOG_HERE
+703b4e4e | Madeira | MADEIRA_STORAGE_SCREEN | ? | env.MADEIRA_STORAGE_SCREEN
+703b4e4e | Madeira | MADEIRA_STORAGE_DELETE | ? | env.MADEIRA_STORAGE_DELETE
+703b4e4e | Madeira | MADEIRA_REMOVE_FILES_TOGGLE | ? | env.MADEIRA_REMOVE_FILES_TOGGLE
+703b4e4e | Madeira | MADEIRA_STORAGE_ORPHAN_DELETE | ? | env.MADEIRA_STORAGE_ORPHAN_DELETE
+4522a6f7 | Madeira | MADEIRA_DOWNLOAD_REGION_PICKER | ? | env.MADEIRA_DOWNLOAD_REGION_PICKER
+a8cf8911 | Madeira | MADEIRA_RES_SETTINGS_LABEL | ? | env.MADEIRA_RES_SETTINGS_LABEL
+a98a19a5 | Madeira | MADEIRA_OVERLAY_FOLLOW_SCENE | ? | env.MADEIRA_OVERLAY_FOLLOW_SCENE
+e94b1f4c | Madeira | MADEIRA_PAD_FACE_SWAP | ? | env.MADEIRA_PAD_FACE_SWAP
+61ed98ba | Madeira | MADEIRA_XINPUT_ACTIVE_SYNC | ? | env.MADEIRA_XINPUT_ACTIVE_SYNC
+112eb85f | Madeira | RHI.TransientAllocator.MinimumHeapSize=256 | ? | none
+57a135d7 | Madeira | MADEIRA_VERSION_LINE | ? | env.MADEIRA_VERSION_LINE
+57a135d7 | Madeira | MADEIRA_UPDATE_CHECK | ? | env.MADEIRA_UPDATE_CHECK
+308d8f97 | Madeira | MADEIRA_IPAD_TEST_HOOKS | ? | env.MADEIRA_IPAD_TEST_HOOKS
+5b734db2 | Madeira | MADEIRA_ROCKSTAR_PIPE_TIMEOUT | ? | env.MADEIRA_ROCKSTAR_PIPE_TIMEOUT
+c88d3588 | Madeira | MADEIRA_FONT_ALIAS_ENUM | ? | env.MADEIRA_FONT_ALIAS_ENUM
+c88d3588 | Madeira | MADEIRA_PLAIN_DIR_LINKS | ? | env.MADEIRA_PLAIN_DIR_LINKS
+c88d3588 | arm64ec-windows/d3d11.dll | MADEIRA_PRESENT_PROBE | ? | env.MADEIRA_PRESENT_PROBE
+c88d3588 | aarch64-windows/d3d11.dll | MADEIRA_PRESENT_PROBE | ? | env.MADEIRA_PRESENT_PROBE
+4ce3d606 | arm64ec-windows/dockhost.exe | launch-install-directory-attempts | ? | env.MADEIRA_DOCK_INSTALL_DIR_WAIT
+4f01d7f6 | Madeira | MADEIRA_DOCK_START_DLL_LINKS | ? | env.MADEIRA_DOCK_START_DLL_LINKS
+f8e1f7ae | Madeira | MADEIRA_DOCK_START_EAC_OFFLINE | ? | env.MADEIRA_DOCK_START_EAC_OFFLINE
+8857dc91 | arm64ec-windows/xtajit64.dll | MADEIRA_HALO_EXIT_RING | ? | env.MADEIRA_HALO_EXIT_RING
+0b07376f | arm64ec-windows/xtajit64.dll | rev=sigbus-diag-1 | ? | ?
+0b07376f | arm64ec-windows/xtajit64.dll | MADEIRA_SIGBUS_DIAG | ? | env.MADEIRA_SIGBUS_DIAG
+3b6f1a7a | Madeira | rev=sigbus-diag-1 | ? | env.MADEIRA_SIGBUS_DIAG
+01a2bd35 | Madeira | [pool-occupants] | ? | env.MADEIRA_POOL_OCCUPANTS
+2c13087d | arm64ec-windows/xtajit64.dll | MADEIRA_ALIAS_TABLE_MAX | ? | env.MADEIRA_ALIAS_TABLE_MAX
+8ab3c5fc | Madeira | MADEIRA_REC_STEAM_DIRECT | ? | env.MADEIRA_REC_STEAM_DIRECT
+8ab3c5fc | Madeira | Maine/Binaries/Win64/Maine-Win64-Shipping.exe | ? | ?
+8ab3c5fc | Madeira | bin/bg3_dx11.exe | ? | ?
+6b7c5407 | Madeira | MADEIRA_VCRT_X64_KEY | ? | env.MADEIRA_VCRT_X64_KEY
+6b7c5407 | Madeira | MADEIRA_VCRT_X64_AUTO | ? | env.MADEIRA_VCRT_X64_AUTO
+63767224 | Madeira | MADEIRA_ARIAL_FONT | arial-font | env.MADEIRA_ARIAL_FONT
+63767224 | Madeira | [arial-font] | arial-font | env.MADEIRA_ARIAL_FONT
+97fb464f | src:app/Madeira/GestureZones.swift | mouseStickEnabled | ? | env.MADEIRA_MOUSE_STICK
+1f11d087 | src:app/Madeira/GameRecommendations.swift | id: "resident-evil-requiem", title: "Resident Evil Requiem", version: 2, | ? | none

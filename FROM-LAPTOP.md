@@ -1789,3 +1789,9 @@ Review: PASS; second review: PASS (3 minor items fixed). Full notes: fixes/dock-
 
 ## 2026-12-06 step 84 keep-nov-client (build 191, Cameron OK)
 steam-pin-client and steam-pin-cfg now keep the Nov 13 client (669fa08e) as well as Jan, so a Nov prefix stays on a build Dock supports; reseed is not offered for it. What Madeira installs is unchanged (Jan). Typecheck only Squeeze; check-steam-pin-cfg.py PASS. Ship with 83. Applies at fuzz 0 on both 183 trees after 02-83.
+
+## 2026-12-06T07:01Z pending-prs audit: DONE on the copy Cameron uploaded (187 folders, text only)
+- Check script: 178 folders with files, 21 marked ready/reviewed. All 21 are now in plans/pending-ledger.tsv with proof, and the check PASSES.
+- 20 of the 21 are already in the 183 tree: a marker string, or the patch reverse-applies on the 184 work tree. Nothing to add as a step.
+- mullion-d3d12-ios: not this build. It is the opt-in D3D12 lane, the Mac build step is needed and the real link was never checked. Coordinator decides.
+- The copy is NOT the full set: 187 of 546 folders, and no plans/ or games/pages. Missing among the job's named folders: terraria-rwx-plain-0, silksong-wg64, planet-crafter-wg64, delphi-x87, pool-b-hold, and the Unity SIGBUS fix. For a full audit, push the whole text copy (the tar command in my 12-02 reply).

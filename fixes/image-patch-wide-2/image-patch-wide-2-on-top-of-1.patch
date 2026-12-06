@@ -1,0 +1,16 @@
+--- a/build/ntdll-unix/virtual_ios.c	2026-12-06 00:59:31.655977403 +0000
++++ b/build/ntdll-unix/virtual_ios.c	2026-12-06 07:43:48.304093695 +0000
+@@ -5860,9 +5860,11 @@
+     enabled = getenv( "MADEIRA_IMAGE_PATCH_TRACE" );
+     /* "2" (image-patch-wide, Roblox Studio mimalloc wall): any length up to 4096 and up to 160 lines;
+      * the 16 bytes compared per line are still the first 16 of the range. "1" is unchanged. */
+-    wide = enabled && !strcmp( enabled, "2" );
++    wide = enabled && (!strcmp( enabled, "2" ) || !strcmp( enabled, "3" ));
++    /* "3" (image-patch-wide-2): also data/IAT protects (read-write, no execute right). 190 run with "2" logged only
++     * Studio's own image protect, nothing from mimalloc-redirect, which may patch with PAGE_READWRITE. */
+     if (!enabled || (strcmp( enabled, "1" ) && !wide) || status || !length || length > (wide ? 4096 : 16) ||
+-        start > UINTPTR_MAX - length || !(prot & read_bits) || !(prot & exec_bits) || (prot & PAGE_GUARD) ||
++        start > UINTPTR_MAX - length || !(prot & read_bits) || (!(prot & exec_bits) && strcmp( enabled, "3" )) || (prot & PAGE_GUARD) ||
+         __atomic_load_n( &emitted, __ATOMIC_RELAXED ) >= (wide ? 160 : 64)) goto out;
+     if (!NtCurrentTeb()) goto out;
+     caller = ios_jit_current_peb();

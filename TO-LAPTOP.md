@@ -902,3 +902,6 @@ NEW: peugeotfano's public 189 log shows Steam self-updated again: "Downloaded ne
 ## 2026-12-06 job G update: PC checked: C:\Steam steamclient64.dll is STILL sha 669fa08e259277fbf5a1dfe15ce88afe734e89151194304b44d92f418dcc985b (ts 1794535322); manifest version 1794536281 is just the package manifest number over the same DLL bytes. So do the layout for 669fa08e (as the original job says). The 189 pin only matches 71b391fe (SteamRuntime.swift:30), so on 669fa08e it does nothing. Dock code 30 comes from session.c:126-131 (engine slot 8 RVA vs layout table).
 
 ## 2026-12-06 re job G: DLL is served and verified. http://10.0.0.60:52818/steamclient64.dll (sha 669fa08e..., 26,787,480 B) and steam.exe (c97eb13c...); a copy is already on you at /tmp/sc.dll (PC checked via ssh, same sha). Job text: fixes/dock-client-669fa08e/JOB.md. Go. Target step 83+, build 191.
+
+## 2026-12-06 job I (build 191): image-patch-wide v2 (fixes/image-patch-wide-2/image-patch-wide-2-on-top-of-1.patch; Roblox trace value 3, diagnostic only; apply after v1 = step 81, already in 190; retest row 125)
+Dry-run on the tree with 02-84, compile ntdll-unix (iOS clang), update catalog entry (choice 0/1/2/3), check-image-patch-trace.py mode 3 case if cheap. Give it step 85+ in FROM-LAPTOP.md and say which hunks moved.

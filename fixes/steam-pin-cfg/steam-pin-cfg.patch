@@ -1,0 +1,48 @@
+diff -ru a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
+--- a/app/Madeira/ContentView.swift	2026-12-06 01:05:22.880564932 +0000
++++ b/app/Madeira/ContentView.swift	2026-12-06 01:05:22.941496512 +0000
+@@ -3075,6 +3075,10 @@
+         /* ml1095: one config file. Written once from any legacy madeira-*.txt. */
+         MadeiraConfig.migrateLegacy { self.logStore.log($0) }
+         MadeiraConfig.deleteLegacyFiles { self.logStore.log($0) }   /* ml1096: the old files go once the cfg exists */
++        /* (steam-pin-cfg) before any steam.exe starts: env.MADEIRA_STEAM_PIN_CLIENT = 0 turns it off. */
++        SteamRuntimeFiles.syncPinCfg(prefix: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!.appendingPathComponent("wine").path,
++                                     enabled: MadeiraConfig.flag("MADEIRA_STEAM_PIN_CLIENT", fallback: true),
++                                     log: { self.logStore.log($0) })
+         /* ml2100: XInput (default) or the HID controller; before the wineserver starts. */
+         GamepadInput.sessionGameFolder = profile.flatMap {
+             GamepadInput.gameFolder(relativePath: $0.relativePath, startsDirectly: $0.startsSteamGameDirectly, drive: LibraryModel.drive)
+diff -ru a/app/Madeira/SteamRuntime.swift b/app/Madeira/SteamRuntime.swift
+--- a/app/Madeira/SteamRuntime.swift	2026-12-06 01:05:22.881555034 +0000
++++ b/app/Madeira/SteamRuntime.swift	2026-12-06 01:05:22.937878863 +0000
+@@ -153,6 +153,30 @@
+         #endif
+     }
+ 
++    /// (steam-pin-cfg) Valve's bootstrapper reads steam.cfg in the Steam folder on EVERY start of
++    /// steam.exe, however it was started (generated bat, Desktop, Start menu). While steamclient64.dll
++    /// is exactly the pinned build, `BootStrapperInhibitAll=Enable` stops it moving the client to a
++    /// newer build Dock refuses (code 30). Only a steam.cfg Madeira wrote itself is ever removed.
++    static let pinCfgText = "BootStrapperInhibitAll=Enable\nBootStrapperForceSelfUpdate=False\n"
++    static func syncPinCfg(prefix: String, enabled: Bool, log: (String) -> Void) {
++        let fm = FileManager.default
++        for dir in ["\(prefix)/drive_c/Program Files (x86)/Steam", "\(prefix)/drive_c/Program Files/Steam"] {
++            let cfg = "\(dir)/steam.cfg"
++            let mine = (try? String(contentsOfFile: cfg, encoding: .utf8)) == pinCfgText
++            guard fm.fileExists(atPath: "\(dir)/steamclient64.dll") else { continue }
++            if enabled && isPinnedClient(atPath: "\(dir)/steamclient64.dll") {
++                if !fm.fileExists(atPath: cfg) {
++                    do { try pinCfgText.write(toFile: cfg, atomically: true, encoding: .utf8)
++                         log("[steam-pin-cfg] wrote steam.cfg: the pinned Steam client is kept, whichever way steam.exe is started") }
++                    catch { log("[steam-pin-cfg] could not write steam.cfg: \(error.localizedDescription)") }
++                }
++            } else if mine {
++                try? fm.removeItem(atPath: cfg)
++                log("[steam-pin-cfg] removed Madeira's steam.cfg (switch off, or the client is not the pinned build)")
++            }
++        }
++    }
++
+     /// The registry value or file that stopped the last setup, for the log.
+     nonisolated(unsafe) static var lastConflict: String?
+ 

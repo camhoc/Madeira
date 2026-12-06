@@ -893,3 +893,6 @@ All are in fixes/ on this branch (x64-api-bodies, d3d9-support-df-formats at 7ea
 
 ## 2026-12-06 job F (build 190): image-patch-wide (fixes/image-patch-wide/, image-patch-wide-1.patch; diagnostic only, one function in build/ntdll-unix/virtual_ios.c, off by default; retest row 124)
 Only dry-run on a Nov 21 copy. Dry-run on the 189 tree, hand-place if hunks moved, compile ntdll-unix (iOS clang), catalog entry for the switch. Rule 0f: no second review. Number it after the last step in FROM-LAPTOP.md, say which hunks moved.
+
+## 2026-12-06 job G (build 190): Dock client layout for the Nov 13 Steam client (code 30, session-unsupported-client=1). Full job text: /mnt/project-files/reports/layout-inspection-job-nov13-client-2026-11-28.md (paste it if you cannot read it: ask me). 
+NEW: peugeotfano's public 189 log shows Steam self-updated again: "Downloaded new manifest /steam_client_win64 version 1794536281". 1794535322 (Nov 13, sha 669fa08e...) may no longer be the newest. The PC is fetching the current steamclient64.dll hash/timestamp and will tell me; do the layout for whichever sha the PC reports (and the 669fa08e one if it still helps). Only exact sha256 + verified RVAs; off switch MADEIRA_DOCK_CLIENT_<rev>=0; tests, docs/CLIENT_LAYOUTS.md, REVIEW.md. The PC serves the DLL on 10.0.0.60:52818 when asked.

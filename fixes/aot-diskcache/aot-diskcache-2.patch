@@ -1,6 +1,6 @@
 diff -ru a/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp
 --- a/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp	2026-12-06 07:42:37.057353527 +0000
-+++ b/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp	2026-12-06 07:42:56.789515419 +0000
++++ b/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp	2026-12-06 08:12:09.017653904 +0000
 @@ -21,6 +21,13 @@
  #include <cstdint>
  #include <cstring>
@@ -59,7 +59,7 @@ diff -ru a/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEX/FEXCore/Source/
  
      return true;
    }
-@@ -400,7 +427,57 @@
+@@ -400,7 +427,69 @@
        return;
      }
  
@@ -76,6 +76,18 @@ diff -ru a/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEX/FEXCore/Source/
 +#endif
 +      if (RingOn) {
 +        LogMan::Msg::IFmt("[disk-cache] rev=aot-diskcache-1 OFF: block ring is on (MADEIRA_BLOCK_RING); cached code would hold stale addresses");
++        return;
++      }
++    }
++    /* (1b) rev=aot-diskcache-2: never in 32-bit (WoW64) processes. Dec 6 2026, build 190 iPhone, BeamNG.drive: with FEX_DISKCACHE = 1
++     *     the 32-bit launcher BeamNG.drive.exe died 3 of 3 times right after its "Disk Cache features" line, also with
++     *     DISKCACHEVALIDATION = 1 (so not from running cached code): "[mach_exc] UNHANDLED #1 pc=0x155616bb0 addr=0xfff80470"
++     *     (logs/aot-diskcache/). Without the cache it started BeamNG.drive.x64.exe normally. Upstream's WoW64 cache path has open
++     *     fixes too (FEX-Emu/FEX#6072). 64-bit (ARM64EC) processes keep the cache. */
++    {
++      FEX_CONFIG_OPT(Is64BitMode, IS64BIT_MODE);
++      if (!Is64BitMode()) {
++        LogMan::Msg::IFmt("[disk-cache] rev=aot-diskcache-2 OFF: 32-bit (WoW64) process");
 +        return;
 +      }
 +    }
@@ -117,12 +129,12 @@ diff -ru a/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEX/FEXCore/Source/
  
      const auto HostFeatureHash = CTX->HostFeatures.HashForCaching();
  
-@@ -477,6 +554,12 @@
+@@ -477,6 +566,12 @@
  
      WritingDiskCache = (bool)RWCacheDB;
      ReadingDiskCache = !ROCacheDBs.empty() || RWCacheDB != nullptr;
 +#ifdef FEX_IOS_HOST
-+    LogMan::Msg::IFmt("[disk-cache] rev=aot-diskcache-1 init reading={} writing={} validate={} entries={} file_bytes={} cap_bytes={} mapped={} "
++    LogMan::Msg::IFmt("[disk-cache] rev=aot-diskcache-2 init reading={} writing={} validate={} entries={} file_bytes={} cap_bytes={} mapped={} "
 +                      "path={}",
 +                      ReadingDiskCache, WritingDiskCache, IsValidating(), Index.size(), RWCacheDB ? RWCacheDB->GetCacheFileSize() : 0,
 +                      static_cast<uint64_t>(RWCacheDB ? RWCacheDB->GetMaxFileSize() : 0), FileMapper != nullptr, RWDBBasePath);
@@ -132,7 +144,7 @@ diff -ru a/FEX/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEX/FEXCore/Source/
        FEXCore::Threads::Flags WriterThreadFlags = {.LowPriority = true, .Internal = true};
 diff -ru a/FEX/FEXCore/Source/Interface/Core/DiskCache.h b/FEX/FEXCore/Source/Interface/Core/DiskCache.h
 --- a/FEX/FEXCore/Source/Interface/Core/DiskCache.h	2026-12-06 07:42:37.057400600 +0000
-+++ b/FEX/FEXCore/Source/Interface/Core/DiskCache.h	2026-12-06 07:42:56.789696841 +0000
++++ b/FEX/FEXCore/Source/Interface/Core/DiskCache.h	2026-12-06 08:12:09.017889998 +0000
 @@ -171,6 +171,15 @@
      bool Full() const {
        return MaxSizeReached;

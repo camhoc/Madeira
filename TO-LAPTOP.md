@@ -913,3 +913,5 @@ Author's checks: applies on the 190 FEX tree; clang -fsyntax-only in 3 configs. 
 (1) fixes/guest-regmem-2/guest-regmem-2.patch: build/ntdll-unix/signal_arm64_ios.c, on top of guest-regmem rev 1 (step 78, already in 190); runs only with env.MADEIRA_GUEST_REGMEM=1. Dry-run, iOS clang compile of ntdll-unix, catalog entry if needed.
 (2) fixes/d3d12-new-options/d3d12-new-options-1.patch: madeira-d3d12/src/pe/madeira_d3d12.c; env.MADEIRA_D3D12_NEW_OPTIONS=1 makes CheckFeatureSupport features 48/49/53 at exact sizes return S_OK + zeros instead of E_INVALIDARG. Dry-run, llvm-mingw arm64ec compile of the d3d12 PE, catalog entry.
 Authors: dry-run on 190 source zip OK, ASan/UBSan vs stubs only. Step numbers in FROM-LAPTOP.md.
+
+## 2026-12-06 job J update: use fixes/aot-diskcache/aot-diskcache-2.patch (rev 2; rev 1 removed). Rev 2 refuses the disk cache in 32-bit WoW64 processes (log "[disk-cache] rev=aot-diskcache-2 OFF: 32-bit (WoW64) process"; BeamNG's 32-bit launcher crashed 3/3 on 190 with the cache on). Same switch (FEX_DISKCACHE=0 default), same files.

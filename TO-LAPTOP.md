@@ -925,3 +925,5 @@ Constraint: the public-ID IPA is a restamp of the SAME binary (bundle id only), 
 
 ## 2026-12-06 job M (TOP PRIORITY, build 191, do BEFORE job L and the rest): external-validate-stat (fixes/external-validate-stat/; off env.MADEIRA_EXTERNAL_STAT_VALIDATE=0; DEFAULT ON)
 190 is killed by the launch watchdog whenever the external drive is connected: validateRoot gets stuck in getattrlist and holds the MountInfoPrepare lock. Dry-run on the tree with 02-84, typecheck/compile, make it default ON, host check, catalog entry. Reply in FROM-LAPTOP.md as soon as this one is done (separately from the others), with the step number: the PC may build 191 for this alone.
+
+## 2026-12-06 update (Cameron): NO rushed 191. Do everything before the next IPA. Order: M external-validate-stat first, then I, J, K, L (inventory + test-build defaults ON), anything else queued. Reply for each as it is done; the PC builds 191 only when I say every item is in or decided.

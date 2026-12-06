@@ -1786,3 +1786,6 @@ Review: PASS; second review: PASS (3 minor items fixed). Full notes: fixes/dock-
 - Switch: MADEIRA_DOCK_CLIENT_202611=0. Friends pinned too.
 - Rebuild dockhost. Applies at fuzz 0 on both 183 trees after 02-82. Device test still needed (a prefix on the Nov client).
 - Note: steam-pin-client / steam-pin-cfg still pin only the Jan build. With 202611 in, you may want them to pin Nov too (your call).
+
+## 2026-12-06 step 84 keep-nov-client (build 191, Cameron OK)
+steam-pin-client and steam-pin-cfg now keep the Nov 13 client (669fa08e) as well as Jan, so a Nov prefix stays on a build Dock supports; reseed is not offered for it. What Madeira installs is unchanged (Jan). Typecheck only Squeeze; check-steam-pin-cfg.py PASS. Ship with 83. Applies at fuzz 0 on both 183 trees after 02-83.

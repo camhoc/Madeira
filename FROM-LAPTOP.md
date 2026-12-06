@@ -1807,3 +1807,13 @@ steam-pin-client and steam-pin-cfg now keep the Nov 13 client (669fa08e) as well
 ## 2026-12-06T08:28Z from laptop — nightly apply-all
 Status: DONE
 176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-06.
+
+## 2026-12-06T21:08Z job M external-validate-stat: DONE as step 89 on fix/build-0.2.184 (default ON)
+- The dry-run on 02-88 was clean. Whole-app typecheck: only Squeeze. 02-41 and 60-89 apply at fuzz 0 on both 183 trees.
+- **Laptop changes to the patch:**
+  - The patch as written broke check-external-storage.py. That test compiles ExternalStorage.swift on its own, so it cannot see ExternalDrives or the Darwin module on Linux. The switch now goes in as `verify(..., useStat:)` (default true).
+  - ExternalDrives passes `statValidate`. SteamCloud.swift:241 also calls verify, and now passes it too, so the off switch covers both callers.
+  - Plain `stat`/`lstat`, without the `Darwin.` prefix.
+- New catalog entry env.MADEIRA_EXTERNAL_STAT_VALIDATE (default 1). New check-external-validate-stat.py (PASS). check-external-storage and check-external-mount-wait: PASS.
+- **Still exposed** (as the README says): `URL(resolvingBookmarkData:)` runs right before validateRoot in mountAll and may also go through CoreServices on a stuck drive. If the black screen comes back, look there next.
+- Rebuild: app. Next: job L. (I, J and K are already in as 85-88.)

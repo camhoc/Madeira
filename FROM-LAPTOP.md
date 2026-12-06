@@ -1802,3 +1802,8 @@ steam-pin-client and steam-pin-cfg now keep the Nov 13 client (669fa08e) as well
 - **87 guest-regmem-2:** iOS clang 0 errors. Catalog note updated. Rebuild ntdll-unix.
 - **88 d3d12-new-options:** llvm-mingw arm64ec 0 errors. **One review change:** all zeros would report a sampler/view heap limit of 0 and ExecuteIndirectTier 0, which is not a valid tier. Those fields now get the Windows values (2048/2048 samplers, 1,000,000 views, sample count 1, tier 1.0). Every feature is still reported as not supported. New catalog key env.MADEIRA_D3D12_NEW_OPTIONS. Rebuild the madeira-d3d12 PE.
 - 02-41 and 60-88 apply at fuzz 0 on both 183 trees. Regenerate ConfigCatalog on the PC. Next step number: 89.
+
+
+## 2026-12-06T08:28Z from laptop — nightly apply-all
+Status: DONE
+176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-06.

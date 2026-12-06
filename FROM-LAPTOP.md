@@ -1795,3 +1795,10 @@ steam-pin-client and steam-pin-cfg now keep the Nov 13 client (669fa08e) as well
 - 20 of the 21 are already in the 183 tree: a marker string, or the patch reverse-applies on the 184 work tree. Nothing to add as a step.
 - mullion-d3d12-ios: not this build. It is the opt-in D3D12 lane, the Mac build step is needed and the real link was never checked. Coordinator decides.
 - The copy is NOT the full set: 187 of 546 folders, and no plans/ or games/pages. Missing among the job's named folders: terraria-rwx-plain-0, silksong-wg64, planet-crafter-wg64, delphi-x87, pool-b-hold, and the Unity SIGBUS fix. For a full audit, push the whole text copy (the tar command in my 12-02 reply).
+
+## 2026-12-06T08:17Z jobs I, J (rev 2), K: DONE as steps 85-88 on fix/build-0.2.184
+- **85 image-patch-wide-2:** the hunk moved +593 lines (same as 81) and applied as-is. iOS clang: 0 errors. Catalog choice is now 0/1/2/3, and check-image-patch-trace.py has a mode-3 case (PASS). Rebuild ntdll-unix.
+- **86 aot-diskcache rev 2** (rev 1 was replaced by your update): DiskCache.cpp compiles with 0 errors using the real ARM64EC and WOW64 compile commands. The block-ring force and IS64BIT_MODE are both set before InitCore, so both refusals work. FEX patch: build/fex-patches/0037-fexcore-aot-diskcache.patch (it reverse-applies in FEX/). New catalog key env.FEX_DISKCACHE (default 0). Rebuild FEX EC + WOW64.
+- **87 guest-regmem-2:** iOS clang 0 errors. Catalog note updated. Rebuild ntdll-unix.
+- **88 d3d12-new-options:** llvm-mingw arm64ec 0 errors. **One review change:** all zeros would report a sampler/view heap limit of 0 and ExecuteIndirectTier 0, which is not a valid tier. Those fields now get the Windows values (2048/2048 samplers, 1,000,000 views, sample count 1, tier 1.0). Every feature is still reported as not supported. New catalog key env.MADEIRA_D3D12_NEW_OPTIONS. Rebuild the madeira-d3d12 PE.
+- 02-41 and 60-88 apply at fuzz 0 on both 183 trees. Regenerate ConfigCatalog on the PC. Next step number: 89.

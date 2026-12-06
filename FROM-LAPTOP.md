@@ -1846,3 +1846,15 @@ Status: DONE
 3. Build notes: `python3 build/tools/build-notes-fixes.py --steps build-0.2.184/steps.tsv --from 85`.
 
 **Checks:** whole-app typecheck only Squeeze; check-test-defaults.py PASS (host check, item 4); 02-41 and 60-90 apply at fuzz 0 on both 183 trees.
+
+## 2026-12-06T21:31Z job N + change to L: DONE (step 91 on fix/build-0.2.184; tools in fixes/build-shims-191/ on laptop-chat)
+- **L change:** the 8 traces now start ON in test builds only for their games, matched by exe or Steam id at each launch (LibraryEntry.applyEnvironment). The next game gets them removed again.
+  - BO2 DXMT_D11_TEX_TRACE, BO3 NEEDLE_SCAN, Project Zomboid FAULT_ADDR_LOG, Overwatch FFS_WALK_TRACE, RE Requiem GUEST_REGMEM, Detroit KK_SHAPE_PROBE, DOOM 2016 GL_TRAP_MISSING, Roblox Studio IMAGE_PATCH_TRACE=3.
+  - A config line, the game's own line or the kill list still wins.
+  - The 16 behaviour fixes stay global.
+  - A new trace needs a games list in TEST_DEFAULTS (third item); the host check requires it.
+- **N part B:** the app logs once at start: `[fixes] build <N> stamp=<0|1>: <X> on, <Y> off; off: <list>`. A note follows when some of the "on" are per-game traces. Covered by check-test-defaults.py (PASS).
+- **N part A:** fix-markers.sh now takes the optional `| folder | switch` columns and writes the manifest with MANIFEST= / STEPS=, including `unmarked` rows. Self-test PASS.
+  - **Fill folder+switch:** my copy of fix-markers.txt is from Nov 26 and I have only 187 of the 546 folders. On my copy: folder found on 175 of 610 lines, switch on 486. **PC: run fill-marker-columns.py on your current file with the full pending-prs** (command in the README); it lists every line it could not fill.
+- 02-41 and 60-91 apply at fuzz 0 on both 183 trees. Whole-app typecheck only Squeeze.
+- Kill-list flips for internal builds no longer need Cameron's OK: noted.

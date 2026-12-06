@@ -1,0 +1,55 @@
+diff --git a/app/Madeira/SteamRuntime.swift b/app/Madeira/SteamRuntime.swift
+index 2271eb82..e15aea7b 100644
+--- a/app/Madeira/SteamRuntime.swift
++++ b/app/Madeira/SteamRuntime.swift
+@@ -28,6 +28,11 @@ enum SteamRuntimeFiles {
+                 sha256: "1369615c795b60de822876b4dc4042186cf58d0dc8f63ea1371167f667e16925")
+     ]
+     static let clientSHA256 = "71b391fe9f3e2006cbc81a5c75eef3eb4186012deabfdb2c8b7e8d4850ecf640"
++    /// (keep-nov-client) Client builds Dock supports and Madeira keeps from self-updating
++    /// (steam-pin-client, steam-pin-cfg; no reseed offered): the January build Madeira installs,
++    /// and the Nov 13 2026 build (Dock adapter 202611, madeira-dock/docs/CLIENT_LAYOUTS.md).
++    static let keptClientSHA256: Set<String> = [clientSHA256,
++        "669fa08e259277fbf5a1dfe15ce88afe734e89151194304b44d92f418dcc985b"]
+     static let relativeRoot = "Program Files (x86)/Steam"
+     static let windowsRoot = "C:\\Program Files (x86)\\Steam"
+ 
+@@ -143,11 +148,11 @@ enum SteamRuntimeFiles {
+         try need(cursor == end)
+     }
+ 
+-    /// (steam-pin-client) Whether the file at `path` is exactly the pinned client build.
++    /// (steam-pin-client) Whether the file at `path` is exactly one of the kept client builds (keep-nov-client).
+     static func isPinnedClient(atPath path: String) -> Bool {
+         #if canImport(CryptoKit)
+         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return false }
+-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == clientSHA256
++        return keptClientSHA256.contains(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+         #else
+         return false
+         #endif
+diff --git a/tests/host/check-steam-pin-cfg.py b/tests/host/check-steam-pin-cfg.py
+index 75208d80..03542f2a 100644
+--- a/tests/host/check-steam-pin-cfg.py
++++ b/tests/host/check-steam-pin-cfg.py
+@@ -32,6 +32,11 @@ cv = (app / 'ContentView.swift').read_text(encoding='utf-8')
+ catalog = (root / 'build/tools/gen-config-catalog.py').read_text(encoding='utf-8')
+ check('static func syncPinCfg(prefix: String, enabled: Bool, log: (String) -> Void)' in sr, 'SteamRuntimeFiles.syncPinCfg exists')
+ check('BootStrapperInhibitAll=Enable' in sr, 'steam.cfg text inhibits the bootstrapper')
++check('keptClientSHA256.contains(' in sr and '"669fa08e259277fbf5a1dfe15ce88afe734e89151194304b44d92f418dcc985b"' in sr
++      and '[clientSHA256,' in sr, 'kept builds: January (installed) and Nov 13 2026 (Dock adapter 202611)')
++dock = (root / 'madeira-dock/src/client_layout.c').read_text(encoding='utf-8')
++check(all(h in dock for h in re.findall(r'"([0-9a-f]{64})"', sr[sr.index('keptClientSHA256'):sr.index('keptClientSHA256') + 400])),
++      'every kept build has a Dock layout')
+ call = cv.find('SteamRuntimeFiles.syncPinCfg(')
+ check(call > 0 and 'MadeiraConfig.flag("MADEIRA_STEAM_PIN_CLIENT", fallback: true)' in cv[call:call + 400],
+       'session start calls it with env.MADEIRA_STEAM_PIN_CLIENT (default on)')
+@@ -54,7 +59,7 @@ var lines: [String] = []
+ func rd() -> String { (try? String(contentsOfFile: cfg, encoding: .utf8)) ?? "<none>" }
+ SteamRuntimeFiles.syncPinCfg(prefix: p, enabled: true, log: { lines.append($0) })
+ print("noDll=\\(rd() == "<none>")")
+-FileManager.default.createFile(atPath: d + "/steamclient64.dll", contents: Data([1]))
++_ = FileManager.default.createFile(atPath: d + "/steamclient64.dll", contents: Data([1]))
+ SteamRuntimeFiles.syncPinCfg(prefix: p, enabled: true, log: { lines.append($0) })
+ print("wrote=\\(rd() == SteamRuntimeFiles.pinCfgText)")
+ SteamRuntimeFiles.syncPinCfg(prefix: p, enabled: true, log: { lines.append($0) })

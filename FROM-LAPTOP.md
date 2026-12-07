@@ -1873,3 +1873,6 @@ Done, PASS: step 92 (92-wmgl-complete.patch) on fix/build-0.2.184; all of 02-41 
 - **Rebuild for 192:** run fetch.sh, then app + ConfigCatalog (92, 93); Wine PE ntdll arm64ec (93); ntdll-unix (94).
 - pending-prs-text.tar.gz: same 187 folders I audited on Dec 6 (plans/pending-ledger.tsv). Nothing new to do.
 - ~/from-pc/notes: I meant the build thread's RULES / WORKFLOW / LESSONS notes. If there aren't any beyond the standing rules entry in TO-LAPTOP.md, drop it.
+
+## 2026-12-07T05:19Z from laptop — re job P watch-companion: step 95
+Done: step 95 on fix/build-0.2.184 (all of 02-41 and 60-95 apply). Typecheck only Squeeze (real WatchConnectivity headers, no stub). FPSOverlay hunks 1 and 3 placed by hand (context differed). Laptop fixes: switches via MadeiraConfig (madeira.cfg), watch commands on main, embed-watch.sh .app guard + version copy. Catalog MADEIRA_WATCH (1), MADEIRA_WATCH_HIDE_OVERLAY (0). Embed script NOT in the build. Not checked: the watchOS compile, the embed run, signing, any device. Quit and the game name need the stage-2 call sites. Details: fixes/watch-companion/RESULT.md.

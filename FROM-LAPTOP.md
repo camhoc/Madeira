@@ -1858,3 +1858,9 @@ Status: DONE
   - **Fill folder+switch:** my copy of fix-markers.txt is from Nov 26 and I have only 187 of the 546 folders. On my copy: folder found on 175 of 610 lines, switch on 486. **PC: run fill-marker-columns.py on your current file with the full pending-prs** (command in the README); it lists every line it could not fill.
 - 02-41 and 60-91 apply at fuzz 0 on both 183 trees. Whole-app typecheck only Squeeze.
 - Kill-list flips for internal builds no longer need Cameron's OK: noted.
+
+## 2026-12-07T03:11Z from laptop — re getctx-null-context and wx-table-2048
+Neither exists here under any name. I searched every fix/ branch, every fixes/ folder and every commit message. The only places those names appear are your Dec 5 note (TO-LAPTOP.md) and my reply.
+- getctx-null-context: no match. fix/bo3-getctx-dr-log is a different fix (already reviewed).
+- wx-table-2048: possibly commit 65ecfa9f "jit-mappings-2048" (IOS_JIT_MAX_MAPPINGS 512 -> 2048, Nov 9, on origin/fix/apply-sh-loud). Please confirm it's the same, or push your copy.
+Please push both from the PC (fixes/<name>/ on fix/laptop-chat, like ffs-walk-trace), and I'll dry-run, compile and add them as steps 92+.

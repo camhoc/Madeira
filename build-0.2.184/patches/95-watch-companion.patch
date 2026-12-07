@@ -1,0 +1,334 @@
+diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/project.pbxproj
+index ad510a92..f9730f85 100644
+--- a/app/Madeira.xcodeproj/project.pbxproj
++++ b/app/Madeira.xcodeproj/project.pbxproj
+@@ -85,6 +85,7 @@
+ 		A1DN0001 /* DualNetworkDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2DN0001 /* DualNetworkDownload.swift */; };
+ 		A1GP0001 /* GraphicsPresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2GP0001 /* GraphicsPresets.swift */; };
+ 		A1TD0001 /* TestDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2TD0001 /* TestDefaults.swift */; };
++		A1WB0001 /* WatchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2WB0001 /* WatchBridge.swift */; };
+ 		A100060A /* SwiftSteam/Content/DepotDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060A /* DepotDownloader.swift */; };
+ 		A1000B01 /* SwiftSteam/Content/SteamDownloadRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000B01 /* SteamDownloadRegion.swift */; };
+ 		A1000660 /* SwiftSteam/Content/SteamLANPeer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000660 /* SteamLANPeer.swift */; };
+@@ -415,6 +416,7 @@
+ 		A2DN0001 /* DualNetworkDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/DualNetworkDownload.swift"; sourceTree = "<group>"; };
+ 		A2GP0001 /* GraphicsPresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GraphicsPresets.swift"; sourceTree = "<group>"; };
+ 		A2TD0001 /* TestDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TestDefaults.swift"; sourceTree = "<group>"; };
++		A2WB0001 /* WatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WatchBridge.swift"; sourceTree = "<group>"; };
+ 		A200060A /* DepotDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/DepotDownloader.swift"; sourceTree = "<group>"; };
+ 		A2000B01 /* SteamDownloadRegion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/SteamDownloadRegion.swift"; sourceTree = "<group>"; };
+ 		A2000660 /* SteamLANPeer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/SteamLANPeer.swift"; sourceTree = "<group>"; };
+@@ -793,6 +795,7 @@
+ 				A2DN0001 /* DualNetworkDownload.swift */,
+ 				A2GP0001 /* GraphicsPresets.swift */,
+ 				A2TD0001 /* TestDefaults.swift */,
++				A2WB0001 /* WatchBridge.swift */,
+ 				A200060A /* DepotDownloader.swift */,
+ 				A2000660 /* SteamLANPeer.swift */,
+ 				A2000B01 /* SteamDownloadRegion.swift */,
+@@ -1329,6 +1332,7 @@
+ 				A1DN0001 /* DualNetworkDownload.swift in Sources */,
+ 				A1GP0001 /* GraphicsPresets.swift in Sources */,
+ 				A1TD0001 /* TestDefaults.swift in Sources */,
++				A1WB0001 /* WatchBridge.swift in Sources */,
+ 				A100060A /* SwiftSteam/Content/DepotDownloader.swift in Sources */,
+ 				A1000660 /* SwiftSteam/Content/SteamLANPeer.swift in Sources */,
+ 				A1000B01 /* SwiftSteam/Content/SteamDownloadRegion.swift in Sources */,
+diff --git a/app/Madeira/FPSOverlay.swift b/app/Madeira/FPSOverlay.swift
+index d56b7b47..21fca1cd 100644
+--- a/app/Madeira/FPSOverlay.swift
++++ b/app/Madeira/FPSOverlay.swift
+@@ -280,6 +280,8 @@ struct FPSOverlay: View {
+     private let bufferCapacity = 50  // 5s @ 100ms
+     /// ml606: live phys_footprint in MB, refreshed on the 250ms display tick.
+     @State private var memMB: Int = 0
++    /// watch-companion: on-screen overlay hidden (env.MADEIRA_WATCH_HIDE_OVERLAY = 1 or the watch's toggle); stats still run.
++    @State private var overlayHidden = WatchBridge.hideOverlay
+     @State private var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+     /// iOS sent a memory warning (UIApplication.didReceiveMemoryWarningNotification) in the last
+     /// 10 s: memoryWarningUntil is when it stops counting, checked on the 250ms display tick.
+@@ -372,6 +374,8 @@ struct FPSOverlay: View {
+                     .frame(width: 12, height: 12)
+             }
+         }
++        .opacity(overlayHidden ? 0 : 1)
++        .allowsHitTesting(!overlayHidden)
+         .onTapGesture { visible.toggle() }
+         .onAppear { startTimers() }
+         .onDisappear { stopTimers() }
+@@ -572,6 +576,9 @@ struct FPSOverlay: View {
+             // task_info per 250ms and no additional SwiftUI invalidation.
+             memMB = readFootprintMB()
+             thermalState = ProcessInfo.processInfo.thermalState
++            // watch-companion: 1/s stats to the watch; follows the watch's overlay toggle.
++            WatchBridge.stats(fps: fps, memMB: memMB, limitMB: Self.jetsamLimitMB, thermal: thermalState)
++            overlayHidden = WatchBridge.hideOverlay
+             if memoryWarning && CFAbsoluteTimeGetCurrent() > memoryWarningUntil { memoryWarning = false }
+         }
+     }
+diff --git a/app/Madeira/WatchBridge.swift b/app/Madeira/WatchBridge.swift
+new file mode 100644
+index 00000000..3a81b24d
+--- /dev/null
++++ b/app/Madeira/WatchBridge.swift
+@@ -0,0 +1,71 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Madeira watch companion, iPhone side. Off with env.MADEIRA_WATCH = 0.
++// Laptop review (job P): switches read through MadeiraConfig (madeira.cfg first, then the environment), and the
++// watch's commands run on the main thread (game / hideOverlay are read and written there).
++import Foundation
++#if canImport(WatchConnectivity)
++import WatchConnectivity
++
++final class WatchBridge: NSObject, WCSessionDelegate {
++    static let shared = WatchBridge()
++    fileprivate static let enabled = MadeiraConfig.flag("MADEIRA_WATCH")
++    private var game = ""
++    private var lastStats: CFAbsoluteTime = 0
++    /// On-screen overlay hidden: env.MADEIRA_WATCH_HIDE_OVERLAY = 1, or toggled from the watch. Stats keep flowing.
++    static var hideOverlay = MadeiraConfig.flag("MADEIRA_WATCH_HIDE_OVERLAY", fallback: false)
++
++    /// Called from the overlay's 250 ms tick; sends at most once a second.
++    static func stats(fps: Double, memMB: Int, limitMB: Int, thermal: ProcessInfo.ThermalState) {
++        let now = CFAbsoluteTimeGetCurrent()
++        guard enabled, now - shared.lastStats >= 1 else { return }
++        shared.lastStats = now
++        let t = ["Cool", "Warm", "Hot", "Critical"][min(max(thermal.rawValue, 0), 3)]
++        shared.push(["fps": Int(fps.rounded()), "mem": memMB, "memLimit": limitMB, "thermal": t, "overlayHidden": hideOverlay])
++    }
++
++    private func start() {
++        guard Self.enabled, WCSession.isSupported() else { return }
++        let s = WCSession.default
++        if s.delegate == nil { s.delegate = self; s.activate() }
++    }
++    private func push(_ extra: [String: Any]) {
++        start()
++        guard Self.enabled, WCSession.isSupported(), WCSession.default.activationState == .activated,
++              WCSession.default.isPaired, WCSession.default.isWatchAppInstalled else { return }
++        let build = (Bundle.main.object(forInfoDictionaryKey: "MadeiraBuild") as? String)
++            ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? ""
++        var m: [String: Any] = ["game": game, "build": build]
++        extra.forEach { m[$0.key] = $0.value }
++        try? WCSession.default.updateApplicationContext(m)
++        if WCSession.default.isReachable { WCSession.default.sendMessage(m, replyHandler: nil, errorHandler: nil) }
++    }
++
++    static func gameStarted(name: String) { shared.game = name; shared.push([:]) }
++    static func gameEnded(crashed: Bool) {
++        let n = shared.game; shared.game = ""
++        shared.push(crashed ? ["event": "\(n) crashed"] : [:])
++    }
++    static func downloadFinished(name: String) { shared.push(["event": "\(name) download finished"]) }
++
++    func session(_ s: WCSession, activationDidCompleteWith st: WCSessionActivationState, error: Error?) {}
++    func sessionDidBecomeInactive(_ s: WCSession) {}
++    func sessionDidDeactivate(_ s: WCSession) { s.activate() }
++    func session(_ s: WCSession, didReceiveMessage m: [String: Any]) {
++        guard Self.enabled else { return }
++        let cmd = m["cmd"] as? String
++        DispatchQueue.main.async {
++            if cmd == "overlay" { Self.hideOverlay.toggle(); self.push([:]); return }
++            guard cmd == "quit", !self.game.isEmpty else { return }
++            exit(0)   // same exit the app already uses for Quit (ContentView Close Madeira)
++        }
++    }
++}
++#else
++enum WatchBridge {
++    static var hideOverlay: Bool { false }
++    static func stats(fps: Double, memMB: Int, limitMB: Int, thermal: ProcessInfo.ThermalState) {}
++    static func gameStarted(name: String) {}
++    static func gameEnded(crashed: Bool) {}
++    static func downloadFinished(name: String) {}
++}
++#endif
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index 71c19765..c4c43a1c 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -818,6 +818,11 @@ OVERLAY = {
+     # (wmgl-complete) app/Madeira/Library.swift GraphicsSettings: BOR1NG's (aaf2tbz) OpenGL picker, camhoc/Madeira PR 8.
+     "env.MADEIRA_GL_PICKER": {"category": "Graphics", "title": "Settings: show the OpenGL backend picker", "kind": "bool", "default": "1",
+                 "note": "[wmgl-complete] On (default): Settings > Display and Graphics has an OpenGL picker (Automatic, Zink on MoltenVK, WineMetalGL on Metal (experimental), OpenGL ES; only the backends this build has). It writes gl-backend to madeira.cfg, and Reset to defaults clears it too. 0: no picker, and gl-backend is set in All settings as before. Read at app start. UI only; the default backend does not change."},
++    # (watch-companion) app/Madeira/WatchBridge.swift + FPSOverlay.swift; watch app only with build/watch-companion/embed-watch.sh.
++    "env.MADEIRA_WATCH": {"category": "App & front end", "title": "Apple Watch companion: send game, FPS and alerts to the watch", "kind": "bool", "default": "1",
++                "note": "[watch-companion] On (default), but it only does something when the IPA has the watch app (build/watch-companion/embed-watch.sh, not part of the normal build) and a paired watch has it installed: while the FPS overlay runs, FPS, memory and thermal state go to the watch once a second; the watch can hide the overlay or quit Madeira. 0: nothing is sent and watch commands are ignored. Read at app start."},
++    "env.MADEIRA_WATCH_HIDE_OVERLAY": {"category": "App & front end", "title": "Hide the on-screen FPS overlay (stats keep running for the watch)", "kind": "bool", "default": "0",
++                "note": "[watch-companion] Off (default). 1: the FPS overlay is invisible and does not take taps; its timers keep running, so the watch still gets the numbers. The watch's toggle switches it too."},
+     "env.MADEIRA_INT2D_LOG": {"category": "Debugging / logs", "title": "Log what a game's handler gets for a breakpoint (int 0x2d / int3)", "kind": "bool", "default": "1",
+                 "note": "[int2d-log] rev=int2d-log-1 (Black Ops III anti-tamper) on (default): the first 24 STATUS_BREAKPOINT exceptions of an x64 program (then every 2000th) are logged with ExceptionAddress, Rip, Rax, the parameters and the bytes before Rip. Log only, changes nothing. 0: no lines."},
+     "env.MADEIRA_EC_EXIT_PROBE": {"category": "Debugging / logs", "title": 'Overwatch 2: record what happens before it quits', "kind": "bool", "default": "0",
+diff --git a/build/watch-companion/Sources/MadeiraWatchApp.swift b/build/watch-companion/Sources/MadeiraWatchApp.swift
+new file mode 100644
+index 00000000..79a8c8b3
+--- /dev/null
++++ b/build/watch-companion/Sources/MadeiraWatchApp.swift
+@@ -0,0 +1,88 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++import SwiftUI
++import WatchConnectivity
++import UserNotifications
++
++@main
++struct MadeiraWatchApp: App {
++    @StateObject private var link = WatchLink.shared
++    var body: some Scene {
++        WindowGroup { ContentView().environmentObject(link) }
++    }
++}
++
++struct ContentView: View {
++    @EnvironmentObject var link: WatchLink
++    @State private var confirmQuit = false
++    var body: some View {
++        ScrollView {
++            VStack(spacing: 8) {
++                Text("Madeira").font(.headline)
++                Text(link.game.isEmpty ? "No game running" : link.game)
++                    .font(.title3).multilineTextAlignment(.center)
++                if !link.build.isEmpty { Text("Build \(link.build)").font(.caption).foregroundStyle(.secondary) }
++                if !link.game.isEmpty {
++                    Text("\(link.fps) FPS").font(.title2).monospacedDigit()
++                    Text("\(link.mem) / \(link.memLimit) MB").font(.caption).foregroundStyle(link.memLimit - link.mem < 384 ? .red : .green)
++                    if !link.thermal.isEmpty { Text(link.thermal).font(.caption2).foregroundStyle(link.thermal == "Cool" ? Color.secondary : Color.orange) }
++                    Toggle("Hide on-screen overlay", isOn: Binding(get: { link.overlayHidden }, set: { _ in link.toggleOverlay() })).font(.caption2)
++                }
++                if !link.event.isEmpty { Text(link.event).font(.footnote).foregroundStyle(.orange) }
++                if !link.reachable { Text("iPhone not reachable").font(.caption2).foregroundStyle(.red) }
++                Button("Quit game", role: .destructive) { confirmQuit = true }
++                    .disabled(link.game.isEmpty || !link.reachable)
++            }
++        }
++        .confirmationDialog("Quit the running game?", isPresented: $confirmQuit) {
++            Button("Quit", role: .destructive) { link.sendQuit() }
++        }
++    }
++}
++
++final class WatchLink: NSObject, ObservableObject, WCSessionDelegate {
++    static let shared = WatchLink()
++    @Published var game = ""
++    @Published var build = ""
++    @Published var event = ""
++    @Published var reachable = false
++    @Published var fps = 0
++    @Published var mem = 0
++    @Published var memLimit = 4096
++    @Published var thermal = ""
++    @Published var overlayHidden = false
++    func toggleOverlay() { WCSession.default.sendMessage(["cmd": "overlay"], replyHandler: nil, errorHandler: nil) }
++
++    override init() {
++        super.init()
++        guard WCSession.isSupported() else { return }
++        WCSession.default.delegate = self
++        WCSession.default.activate()
++        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
++    }
++
++    func sendQuit() { WCSession.default.sendMessage(["cmd": "quit"], replyHandler: nil, errorHandler: nil) }
++
++    private func apply(_ m: [String: Any]) {
++        DispatchQueue.main.async {
++            if let g = m["game"] as? String { self.game = g }
++            if let b = m["build"] as? String { self.build = b }
++            if let v = m["fps"] as? Int { self.fps = v }
++            if let v = m["mem"] as? Int { self.mem = v }
++            if let v = m["memLimit"] as? Int { self.memLimit = v }
++            if let v = m["thermal"] as? String { self.thermal = v }
++            if let v = m["overlayHidden"] as? Bool { self.overlayHidden = v }
++            if let e = m["event"] as? String {
++                self.event = e
++                let c = UNMutableNotificationContent(); c.title = "Madeira"; c.body = e; c.sound = .default
++                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
++            }
++        }
++    }
++    func session(_ s: WCSession, activationDidCompleteWith st: WCSessionActivationState, error: Error?) {
++        DispatchQueue.main.async { self.reachable = s.isReachable }
++        apply(s.receivedApplicationContext)
++    }
++    func sessionReachabilityDidChange(_ s: WCSession) { DispatchQueue.main.async { self.reachable = s.isReachable } }
++    func session(_ s: WCSession, didReceiveApplicationContext c: [String: Any]) { apply(c) }
++    func session(_ s: WCSession, didReceiveMessage m: [String: Any]) { apply(m) }
++}
+diff --git a/build/watch-companion/embed-watch.sh b/build/watch-companion/embed-watch.sh
+new file mode 100755
+index 00000000..68621349
+--- /dev/null
++++ b/build/watch-companion/embed-watch.sh
+@@ -0,0 +1,34 @@
++#!/usr/bin/env bash
++# Usage: embed-watch.sh <Madeira.app> <iphone-bundle-id>   (macOS + Xcode; run before signing/zipping the IPA)
++# Skip this script = no watch app. Needs watchOS SDK.
++set -euo pipefail
++APP="$1"; BID="$2"; HERE="$(cd "$(dirname "$0")" && pwd)"
++# Laptop review (job P): refuse anything but an .app folder (rm -rf below), and give the watch app the iPhone
++# app's version numbers (Apple's tools expect the companion's CFBundleShortVersionString/CFBundleVersion to match).
++case "$APP" in *.app|*.app/) ;; *) echo "embed-watch.sh: $APP is not an .app folder" >&2; exit 2;; esac
++[ -f "$APP/Info.plist" ] && [ -n "$BID" ] || { echo "embed-watch.sh: need <Madeira.app> with Info.plist and <iphone-bundle-id>" >&2; exit 2; }
++SV=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" 2>/dev/null || echo 1.0)
++BV=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" 2>/dev/null || echo 1)
++W="$APP/Watch/MadeiraWatch.app"; rm -rf "$APP/Watch"; mkdir -p "$W"
++SDK=$(xcrun --sdk watchos --show-sdk-path)
++for T in arm64_32-apple-watchos10.0 arm64-apple-watchos10.0; do
++  xcrun swiftc -parse-as-library -O -sdk "$SDK" -target "$T" -o "$W/MadeiraWatch.$T" "$HERE"/Sources/*.swift
++done
++lipo -create "$W"/MadeiraWatch.* -output "$W/MadeiraWatch"; rm -f "$W"/MadeiraWatch.*-*
++cat > "$W/Info.plist" <<P
++<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
++<key>CFBundleExecutable</key><string>MadeiraWatch</string>
++<key>CFBundleIdentifier</key><string>$BID.watchkitapp</string>
++<key>CFBundleName</key><string>Madeira</string>
++<key>CFBundlePackageType</key><string>APPL</string>
++<key>CFBundleShortVersionString</key><string>$SV</string><key>CFBundleVersion</key><string>$BV</string>
++<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
++<key>CFBundleSupportedPlatforms</key><array><string>WatchOS</string></array>
++<key>MinimumOSVersion</key><string>10.0</string>
++<key>UIDeviceFamily</key><array><integer>4</integer></array>
++<key>WKApplication</key><true/>
++<key>WKCompanionAppBundleIdentifier</key><string>$BID</string>
++<key>WKRunsIndependentlyOfCompanionApp</key><false/>
++</dict></plist>
++P
++echo "embedded $W (unsigned; signer must sign it with its own profile)"
+diff --git a/tests/host/check-watch-companion.py b/tests/host/check-watch-companion.py
+new file mode 100644
+index 00000000..35d63e66
+--- /dev/null
++++ b/tests/host/check-watch-companion.py
+@@ -0,0 +1,33 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++# watch-companion (job P): source checks. The watch app itself needs the watchOS SDK (build/watch-companion/embed-watch.sh).
++import re, subprocess, sys
++from pathlib import Path
++root = Path(__file__).resolve().parents[2]
++bad = 0
++def check(ok, what):
++    global bad
++    print(('PASS: ' if ok else 'FAIL: ') + what); bad += 0 if ok else 1
++wb = (root / 'app/Madeira/WatchBridge.swift').read_text()
++fo = (root / 'app/Madeira/FPSOverlay.swift').read_text()
++pbx = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
++cat = (root / 'build/tools/gen-config-catalog.py').read_text()
++emb = (root / 'build/watch-companion/embed-watch.sh').read_text()
++check(pbx.count('A1WB0001') == 2 and pbx.count('A2WB0001') == 3 and 'path = "WatchBridge.swift"' in pbx, 'pbxproj: WatchBridge.swift in the Madeira target (build file, file ref, group, sources)')
++check('MadeiraConfig.flag("MADEIRA_WATCH")' in wb and 'MadeiraConfig.flag("MADEIRA_WATCH_HIDE_OVERLAY", fallback: false)' in wb,
++      'WatchBridge: switches read through MadeiraConfig (madeira.cfg, then the environment)')
++check('#if canImport(WatchConnectivity)' in wb and re.search(r'#else\s+enum WatchBridge', wb) is not None, 'WatchBridge: stub where WatchConnectivity is missing')
++m = re.search(r'didReceiveMessage m: \[String: Any\]\) \{(.*?)\n    \}', wb, re.S)
++check(m is not None and 'DispatchQueue.main.async' in m.group(1) and m.group(1).index('guard Self.enabled') < m.group(1).index('DispatchQueue.main.async'),
++      'WatchBridge: watch commands ignored when off, run on the main thread')
++check('WatchBridge.stats(fps: fps, memMB: memMB, limitMB: Self.jetsamLimitMB, thermal: thermalState)' in fo
++      and '.opacity(overlayHidden ? 0 : 1)' in fo and '.allowsHitTesting(!overlayHidden)' in fo,
++      'FPSOverlay: sends stats on the 250 ms tick; hidden = opacity 0, no taps')
++check('"env.MADEIRA_WATCH": {' in cat and '"env.MADEIRA_WATCH_HIDE_OVERLAY": {' in cat, 'catalog: env.MADEIRA_WATCH and env.MADEIRA_WATCH_HIDE_OVERLAY')
++users = subprocess.run(['grep', '-rl', 'embed-watch', 'build', '.github', '--include=*.sh', '--include=*.yml', '--include=*.py'],
++                       cwd=root, capture_output=True, text=True).stdout.split()
++check([u for u in users if 'watch-companion' not in u and not u.endswith('gen-config-catalog.py')] == [], 'embed-watch.sh is not called by any build script (optional step)')
++check('*.app|*.app/)' in emb and 'CFBundleShortVersionString' in emb and '$SV' in emb, 'embed-watch.sh: .app guard, version copied from the iPhone app')
++r = subprocess.run(['bash', '-n', str(root / 'build/watch-companion/embed-watch.sh')], capture_output=True)
++check(r.returncode == 0, 'embed-watch.sh: bash syntax')
++sys.exit(1 if bad else 0)

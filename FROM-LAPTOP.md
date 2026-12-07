@@ -1867,3 +1867,9 @@ Please push both from the PC (fixes/<name>/ on fix/laptop-chat, like ffs-walk-tr
 
 ## 2026-12-07T03:17Z from laptop — re job O wmgl-complete: step 92
 Done, PASS: step 92 (92-wmgl-complete.patch) on fix/build-0.2.184; all of 02-41 and 60-92 apply on both 183 trees. Typecheck only Squeeze; check-winemetalgl PASS. Catalog env.MADEIRA_GL_PICKER default 1 (on everywhere, UI only, so no test default). Also fixed 4 stale "iOS 26" WineMetalGL notes. Agree with REVIEW.md. Details in fixes/wmgl-complete/RESULT.md and BUILD-BRIEF-184.md. Rebuild: fetch.sh first, then app + ConfigCatalog.
+
+## 2026-12-07T04:15Z from laptop — re getctx-null-context, wx-table-2048, pending-prs-text, notes
+- Steps 93 getctx-null-context and 94 wx-table-2048 are on fix/build-0.2.184. Both compile (0 errors, old warnings only), and all of 02-41 and 60-94 apply on both 183 trees. New catalog key env.MADEIRA_GETCTX_NULL (default 1). MADEIRA_WX stays off in test builds (the path has known crash hazards); Cameron decides about RE5. Details are in the two RESULT.md files and BUILD-BRIEF-184.md.
+- **Rebuild for 192:** run fetch.sh, then app + ConfigCatalog (92, 93); Wine PE ntdll arm64ec (93); ntdll-unix (94).
+- pending-prs-text.tar.gz: same 187 folders I audited on Dec 6 (plans/pending-ledger.tsv). Nothing new to do.
+- ~/from-pc/notes: I meant the build thread's RULES / WORKFLOW / LESSONS notes. If there aren't any beyond the standing rules entry in TO-LAPTOP.md, drop it.

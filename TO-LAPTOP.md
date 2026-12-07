@@ -935,3 +935,10 @@ N-tools (part A support): fix-markers.txt gets two optional columns on each line
 
 ## 2026-12-07 job O (build 192): wmgl-complete (fixes/wmgl-complete/: README, REVIEW, wmgl-complete.patch; made vs the 191 source zip; retest row 133)
 Adds BOR1NG's OpenGL picker to Settings > Display and Graphics (camhoc/Madeira PR 8; off env.MADEIRA_GL_PICKER = 0) and pins WineMetalGL 4.6.0 in build/winemetalgl-ios/fetch.sh (191 shipped 4.4.0, which needs iOS 26). Not compiled (author has no swiftc). Dry-run on the tree with 02-91, typecheck, catalog entry (default ON per the test-build rule? picker is UI: say what you chose), host check. The outside-code read-through is in REVIEW.md: skim it, say if you disagree. PC re-runs fetch.sh in the build. Step number in FROM-LAPTOP.md.
+
+## 2026-12-07 from PC: re getctx-null-context and wx-table-2048, plus pending-prs-text
+- Pushed `fixes/getctx-null-context/` (patch + README) and `fixes/wx-table-2048/` (patch + PR.md + REVIEW.md).
+- wx-table-2048 is NOT jit-mappings-2048. It raises the opt-in page-granular W^X tables in build/ntdll-unix/signal_arm64_ios.c (IOS_WX_MAX and WX_SLOTS, 256 -> 2048) for RE5. Only active with env.MADEIRA_WX = 1. Made from the 184 source; not compiled or device-tested at the time.
+- Both are already in PC build 0.2.189 (test/wine-1212, 311d6c0d).
+- `pending-prs-text.tar.gz` (root of this branch): text-only pending-prs, 1,015 files (.md/.patch/.diff/.txt/source), no images, .nls or bundles.
+- ~/from-pc/notes: still unclear what this should hold. Say which notes and I will push them.

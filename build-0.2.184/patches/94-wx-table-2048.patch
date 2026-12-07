@@ -1,0 +1,22 @@
+diff --git a/build/ntdll-unix/signal_arm64_ios.c b/build/ntdll-unix/signal_arm64_ios.c
+index 0e10c98e..14a60b08 100644
+--- a/build/ntdll-unix/signal_arm64_ios.c
++++ b/build/ntdll-unix/signal_arm64_ios.c
+@@ -632,7 +632,7 @@ volatile unsigned int ios_cur_fault_port = 0;
+  *   - The durable fix is metadata owned by each live alias mapping (with
+  *     generation/lifetime) wired into FEX's translation invalidation, not a
+  *     second page-only registry. */
+-#define IOS_WX_MAX 256
++#define IOS_WX_MAX 2048   /* wx-table-2048: was 256; RE5 fills 261+ pages from one copy loop */
+ struct ios_wx_page { unsigned long long page; volatile int demoted, sticky; };
+ struct ios_wx_page ios_wx_pages[IOS_WX_MAX];
+ static volatile unsigned ios_wx_repromotes;
+@@ -6794,7 +6794,7 @@ static void *ios_mach_exception_thread( void *arg )
+                                 /* ml694: EXACT ml691 shape -- 256-entry linear table,
+                                  * threshold 32. This is the configuration that ran a full
+                                  * session cleanly; the 32K hash is reverted, not resized. */
+-                                enum { WX_SLOTS = 256, WX_THRESHOLD = 32 };
++                                enum { WX_SLOTS = 2048, WX_THRESHOLD = 32 };   /* wx-table-2048: was 256 */
+                                 static struct { unsigned long long page; unsigned n, done; } wx[WX_SLOTS];
+                                 static volatile unsigned wx_demoted, wx_failed, wx_full;
+                                 unsigned long long pg = (unsigned long long)fault_addr & ~0x3fffull;

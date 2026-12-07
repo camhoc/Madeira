@@ -1,0 +1,77 @@
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index e28a5b59..71c19765 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -777,6 +777,9 @@ OVERLAY = {
+                 "note": '[cpu-identity] opt-in: off (default). 1: the native (non-emulated) system information also says AMD64.'},
+     "env.MADEIRA_GETCTX_GUEST": {"category": "x86 emulation (FEX)", "title": "FEX: another thread's context shows its x64 state", "kind": "bool", "default": "1",
+                 "note": "[getctx-guest] (Overwatch 2): on (default): reading another thread's context while it runs emulated code returns its x64 state (registers from the emulator; the program address only when it is inside the current block). 0: as before. MADEIRA_CTX_FRAME = 0 turns off the matching system-call-frame context; set both to 0 for a full rollback."},
++    # (getctx-null-context) wine/dlls/ntdll/signal_arm64ec.c NtGetContextThread; read from the Windows environment.
++    "env.MADEIRA_GETCTX_NULL": {"category": "Wine core (ntdll)", "title": "Wine: GetThreadContext with no context buffer fails cleanly", "kind": "bool", "default": "1",
++                "note": "[getctx-null] rev=getctx-null-1 (Crash Bandicoot N. Sane Trilogy; idea from armada-os/armada PR 988) on (default): NtGetContextThread(thread, NULL) returns STATUS_ACCESS_VIOLATION like Windows instead of faulting inside ntdll. First 8 calls logged. 0: a NULL context faults as before."},
+     "env.MADEIRA_BOOT_TIME": {"category": "Wine core (ntdll)", "title": 'Wine: boot time follows the same clock', "kind": "bool", "default": "1",
+                 "note": '[boot-time] (Overwatch 2): on (default): the system boot time is the current time minus the tick clock (the same clock as the shared data page and the performance counter). 0: as before.'},
+     "env.MADEIRA_EMULATE_MRS": {"category": "Wine core (ntdll)", "title": "Wine: answer system-register reads of ARM64 programs", "kind": "bool", "default": "1",
+diff --git a/docs/test-defaults-inventory.tsv b/docs/test-defaults-inventory.tsv
+index 6144d7c3..bb86d287 100644
+--- a/docs/test-defaults-inventory.tsv
++++ b/docs/test-defaults-inventory.tsv
+@@ -185,3 +185,5 @@ vk-gpu-card	?	pc			PC adds its catalog key to TEST_DEFAULTS in gen-config-catalo
+ kk-bg-compile	?	pc			PC adds its catalog key to TEST_DEFAULTS in gen-config-catalog.py		not in the laptop tree (needs env.MADEIRA_KK_METAL_ARCHIVE, ON above)
+ ec-native-nowrite	?	pc			PC adds its catalog key to TEST_DEFAULTS in gen-config-catalog.py		not in the laptop tree
+ gl-backend wmgl	?	pc			PC adds its catalog key to TEST_DEFAULTS in gen-config-catalog.py		per-game choice (gl-backend = wmgl), not a flag
++env.MADEIRA_GL_PICKER	ON				MadeiraConfig.flag fallback true: on unless 0 (UI only: OpenGL picker in Settings)	app/Madeira/Library.swift:5034	
++env.MADEIRA_GETCTX_NULL	ON				PE env read: on unless 0	wine/dlls/ntdll/signal_arm64ec.c:2667	
+diff --git a/wine/dlls/ntdll/signal_arm64ec.c b/wine/dlls/ntdll/signal_arm64ec.c
+index f906f007..a92c0af4 100644
+--- a/wine/dlls/ntdll/signal_arm64ec.c
++++ b/wine/dlls/ntdll/signal_arm64ec.c
+@@ -2658,7 +2658,48 @@ static BOOL ios_getctx_guest( ARM64_NT_CONTEXT *arm_ctx )
+     return TRUE;
+ }
+ 
++/* madeira [getctx-null] rev=getctx-null-1: NtGetContextThread( thread, NULL ) read context->ContextFlags
++ * and faulted inside ntdll, so the caller got an exception where Windows gives a failure status.
++ * Return STATUS_ACCESS_VIOLATION before anything reads the pointer. Idea from armada-os/armada PR 988
++ * (Wine patch 0003, "Fail NtGetContextThread on a NULL context on ARM64EC", from DroidDeck-Proton by
++ * 66sam, for Crash Bandicoot N. Sane Trilogy); this is our own code, nothing copied.
++ * Off: env MADEIRA_GETCTX_NULL=0 (then a NULL context faults as before). */
++static BOOL ios_getctx_null_enabled( void )
++{
++    static LONG mode;  /* 0 not read yet, 1 off, 2 on (default) */
++
++    if (!mode)
++    {
++        UNICODE_STRING name, value;
++        WCHAR buffer[2];
++
++        RtlInitUnicodeString( &name, L"MADEIRA_GETCTX_NULL" );
++        value.Buffer = buffer;
++        value.Length = 0;
++        value.MaximumLength = sizeof(buffer);
++        mode = (!RtlQueryEnvironmentVariable_U( NULL, &name, &value ) &&
++                value.Length == sizeof(WCHAR) && buffer[0] == '0') ? 1 : 2;
++    }
++    return mode == 2;
++}
++
++static NTSTATUS ios_get_context_thread( HANDLE handle, CONTEXT *context );
++
+ NTSTATUS SYSCALL_API NtGetContextThread( HANDLE handle, CONTEXT *context )
++{
++    if (!context && ios_getctx_null_enabled())
++    {
++        static LONG null_n;
++        LONG n = InterlockedIncrement( &null_n );
++
++        if (n <= 8) ERR( "[getctx-null] rev=getctx-null-1 #%d handle=%p NULL context -> c0000005 status"
++                         " (MADEIRA_GETCTX_NULL=0 turns this off)\n", (int)n, handle );
++        return STATUS_ACCESS_VIOLATION;
++    }
++    return ios_get_context_thread( handle, context );
++}
++
++static NTSTATUS ios_get_context_thread( HANDLE handle, CONTEXT *context )
+ {
+     /* madeira [xstate-revert]: as in Wine 11.21, a CONTEXT_XSTATE request is not served
+      * (the XSTATE bit is dropped from the request and from the result). */

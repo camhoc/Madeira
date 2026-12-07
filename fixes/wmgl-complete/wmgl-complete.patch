@@ -1,0 +1,215 @@
+diff -ruN a/THIRD-PARTY-NOTICES.md b/THIRD-PARTY-NOTICES.md
+--- a/THIRD-PARTY-NOTICES.md	2026-12-07 02:57:31.512420490 +0000
++++ b/THIRD-PARTY-NOTICES.md	2026-12-07 02:57:56.895797392 +0000
+@@ -32,7 +32,7 @@
+ | **Madeira Dock (`madeira-dock`, built into `arm64ec-windows/dockhost.exe`)** | original work, Copyright 2026 125hz | GPL-3.0-or-later + Converter Exception | Headless host for Valve's Steam client, a separate Windows program started in the Wine session. Built from the submodule by `build/madeira-dock/build.sh`; not committed as a binary. Its statically linked LLVM/MinGW-w64 runtime notices ship in `dock-notices.txt`. Valve's client files are downloaded by the user from Valve and are not covered by Madeira's licence. See `docs/MADEIRA_DOCK.md`. |
+ | **Mesa** 25.0.7 (OSMesa, Zink, softpipe) | MIT (+ permissive, see `docs/license.rst`) | Patched (`build/mesa-ios/patches`). Separate dylib `gl/libOSMesa.dylib`, desktop OpenGL backend. |
+ | **MoltenVK** 1.4.2 | Apache-2.0 | Unmodified. Separate dylib `gl/libMoltenVK.dylib`; contains SPIRV-Cross, SPIRV-Tools (Apache-2.0) and cereal (BSD-3-Clause). |
+-| **WineMetalGL** 4.4.0 | **LGPL-3.0-or-later**; its release carries the licences of the third-party code in the project: SPIRV-Cross (Apache-2.0), glslang (its own set of permissive licences), a tessellator (MIT), an x87 helper (MIT) and Wine (LGPL-2.1-or-later) | Unmodified. Separate dylib `gl/libwinemetalgl.dylib`, the optional `wmgl` desktop OpenGL backend, loaded with dlopen. The official release's iOS package, pinned by SHA-256 in `build/winemetalgl-ios/fetch.sh`, which copies its licence texts to `licenses/WineMetalGL-*`. Source: https://github.com/metalsharp/WineMetalGL, tag `winemetalgl-4.4.0`. |
++| **WineMetalGL** 4.6.0 | **LGPL-3.0-or-later**; its release carries the licences of the third-party code in the project: SPIRV-Cross (Apache-2.0), glslang (its own set of permissive licences), a tessellator (MIT), an x87 helper (MIT) and Wine (LGPL-2.1-or-later) | Unmodified. Separate dylib `gl/libwinemetalgl.dylib`, the optional `wmgl` desktop OpenGL backend, loaded with dlopen. The official release's iOS package, pinned by SHA-256 in `build/winemetalgl-ios/fetch.sh`, which copies its licence texts to `licenses/WineMetalGL-*`. Source: https://github.com/metalsharp/WineMetalGL, tag `winemetalgl-4.6.0`. |
+ | **vkd3d-proton** `750061ae2b` (with dxil-spirv and dxbc-spirv) | **LGPL-2.1-or-later**; dxil-spirv MIT (Hans-Kristian Arntzen for Valve), dxbc-spirv MIT (Philip Rebohle) | Three patches (`build/vkd3d-proton/patches`, from NutsEmu, LGPL-2.1-or-later, origin and dates in each header). Separate ARM64EC DLLs `vulkan/arm64ec-windows/d3d12.dll` and `d3d12core.dll`, built by `build/vkd3d-proton/build.sh` (corresponding source: upstream at that commit + the patches); used only with madeira.cfg `d3d12 = vkd3d`. Licence texts copied by the script into `app/Madeira/licenses/`. |
+ | **OpenAL Soft** (tag pinned in `build/openal-soft/build.sh`) | **LGPL-2 or later** (upstream README: "provided under the terms of the LGPL 2 or later"; COPYING is the LGPL-2 text); bundled pffft under its own BSD-style licence (`LICENSE-pffft`), parts under BSD-3-Clause (`BSD-3Clause`), bundled fmt MIT with an object-code exception; default HRTF data is the MIT KEMAR set (docs/hrtf.txt; credit Bill Gardner and Keith Martin, MIT Media Lab 1994) | One Madeira patch (`build/openal-soft/patches`, LGPL-2-or-later like OpenAL Soft: ARM64EC build guards so the EC DLL uses the ARM64/NEON code, no change for x86), built by `build/openal-soft/build.sh` as separate dynamic DLLs `openal/arm64ec-windows/OpenAL32.dll` and `openal/i386-windows/OpenAL32.dll` (a user can replace them). Licence texts copied by the script into `app/Madeira/licenses/` (`OpenAL-Soft-LGPL-2.txt`, `OpenAL-Soft-pffft.txt`, `OpenAL-Soft-BSD-3-Clause.txt`, `OpenAL-Soft-HRTF-KEMAR.txt`). Corresponding source: https://github.com/kcat/openal-soft at the pinned tag + the patch. | Linked into the Wine prefix (system32/sysx64 for x64 programs, syswow64 for 32-bit ones) only where the prefix has no OpenAL32.dll of its own, for games that expect Creative's installer (BIT.TRIP BEAT). A real OpenAL32.dll in the prefix is never replaced. `env.MADEIRA_OPENAL = 0` leaves it out and removes earlier links. |
+ | **DXVK** v3.1.1 (`b1a1c99ab5`, with dxbc-spirv and libdisplay-info) | **zlib** (Philip Rebohle, Joshua Ashton, Robin Kertels, Jeffrey Ellison); dxbc-spirv MIT (Philip Rebohle), libdisplay-info MIT (its contributors) | One Madeira patch (`build/dxvk/patches`, zlib like DXVK, marked in the source as the licence asks). Separate ARM64EC DLLs `vulkan/arm64ec-windows/dxvk-d3d11.dll`, `dxvk-d3d10core.dll` and `dxvk-dxgi.dll`, built by `build/dxvk/build.sh` (source: upstream at that commit + the patch); used only with madeira.cfg `d3d11 = dxvk`. Licence texts copied by the script into `app/Madeira/licenses/`. |
+diff -ruN a/app/Madeira/Library.swift b/app/Madeira/Library.swift
+--- a/app/Madeira/Library.swift	2026-12-07 02:56:05.618242275 +0000
++++ b/app/Madeira/Library.swift	2026-12-07 02:57:56.916843874 +0000
+@@ -5028,7 +5028,10 @@
+     static let keys: Set<String> = ["d3d9", "d3d11", "d3d12", "vulkan"]
+     static let glBackendKey = "gl-backend"
+     /// The keys All settings and the Settings search leave to this section.
+-    static var featuredKeys: Set<String> { shown ? keys : [] }
++    static var featuredKeys: Set<String> { shown ? (glPickerShown ? keys.union([glBackendKey]) : keys) : [] }
++    /// wmgl-complete: the OpenGL picker below, from BOR1NG's (aaf2tbz) camhoc/Madeira PR 8.
++    /// env.MADEIRA_GL_PICKER = 0 hides it, and gl-backend is back in All settings.
++    static let glPickerShown = MadeiraConfig.flag("MADEIRA_GL_PICKER")
+     /// Bumped when a Settings sheet closes, so the rows re-read madeira.cfg.
+     var refresh = 0
+ 
+@@ -5038,6 +5041,14 @@
+     static let d3d11Choices: [(String, String)] = [("", L("DXMT (default)")), ("dxvk", L("DXVK on Vulkan (experimental)"))]
+     static let d3d12Choices: [(String, String)] = [("", L("madeira-d3d12 (default)")), ("vkd3d", "vkd3d-proton on Vulkan")]
+     static let vulkanChoices: [(String, String)] = [("", L("Automatic")), ("moltenvk", "MoltenVK"), ("kosmickrisp", "KosmicKrisp")]
++    /// gl-backend: only the backends this build has are offered, and OpenGL ES always.
++    static var glChoices: [(String, String)] {
++        var choices: [(String, String)] = [("", L("Automatic"))]
++        if hasZink { choices.append(("zink", L("Zink on MoltenVK"))) }
++        if hasWineMetalGL { choices.append(("wmgl", L("WineMetalGL on Metal (experimental)"))) }
++        choices.append(("gles", "OpenGL ES"))
++        return choices
++    }
+ 
+     static func bundled(_ path: String) -> Bool {
+         FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appendingPathComponent(path).path)
+@@ -5067,17 +5078,20 @@
+         let v = (MadeiraConfig.get(key) ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+         return key == "d3d9" && v == "emulated" ? "" : v
+     }
+-    static var anySet: Bool { keys.contains { MadeiraConfig.get($0) != nil } }
++    static var resetKeys: Set<String> { glPickerShown ? keys.union([glBackendKey]) : keys }
++    static var anySet: Bool { resetKeys.contains { MadeiraConfig.get($0) != nil } }
+ 
+     @State private var d3d9 = Self.current("d3d9")
+     @State private var d3d11 = Self.current("d3d11")
+     @State private var d3d12 = Self.current("d3d12")
+     @State private var vulkan = Self.current("vulkan")
++    @State private var gl = Self.current(Self.glBackendKey)
+     @State private var anySet = Self.anySet
+ 
+     private func reload() {
+         d3d9 = Self.current("d3d9"); d3d11 = Self.current("d3d11"); d3d12 = Self.current("d3d12")
+         vulkan = Self.current("vulkan")
++        gl = Self.current(Self.glBackendKey)
+         anySet = Self.anySet
+     }
+ 
+@@ -5142,12 +5156,23 @@
+         }
+     }
+ 
++    private var glNote: String {
++        switch gl {
++        case "": return Self.hasZink ? L("OpenGL games use Zink: desktop OpenGL from Mesa, on Vulkan through MoltenVK.")
++                                     : L("This build has no Zink OpenGL backend, so OpenGL games get OpenGL ES.")
++        case "zink": return L("OpenGL games use Zink: desktop OpenGL from Mesa, on Vulkan through MoltenVK.")
++        case "wmgl": return L("Experimental: OpenGL games use WineMetalGL, desktop OpenGL 4.6 on Metal with no Vulkan layer.")
++        case "gles": return L("OpenGL games get Apple's OpenGL ES 3.0; games that need desktop OpenGL do not start.")
++        default: return L("A value Madeira does not know; OpenGL games get OpenGL ES.")
++        }
++    }
++
+     var body: some View {
+         Section {
+             choicePicker(L("Direct3D 9"), key: "d3d9", value: $d3d9, choices: Self.d3d9Choices)
+             note(d3d9Note)
+             if d3d9 == "wined3d" {
+-                let backend = (MadeiraConfig.get(Self.glBackendKey) ?? "").lowercased()
++                let backend = gl
+                 let desktopGL = backend == "wmgl" ? Self.hasWineMetalGL : Self.hasZink && (backend.isEmpty || backend == "zink")
+                 if !desktopGL {
+                     note(backend == "wmgl" ? "madeira.cfg sets gl-backend = wmgl, but this build has no gl/libwinemetalgl.dylib, so wined3d cannot start."
+@@ -5179,20 +5204,32 @@
+                 note(L("This device has no Metal 4 GPU, so KosmicKrisp cannot start on it."), warning: vulkan == "kosmickrisp")
+             }
+ 
++            if Self.glPickerShown {
++                choicePicker("OpenGL", key: Self.glBackendKey, value: $gl, choices: Self.glChoices)
++                note(glNote)
++                if gl == "wmgl" && !Self.hasWineMetalGL {
++                    note(L("WineMetalGL is not in this build (no gl/libwinemetalgl.dylib), so OpenGL games get OpenGL ES."), warning: true)
++                } else if gl == "zink" && !Self.hasZink {
++                    note(L("Zink is not in this build (no gl/libOSMesa.dylib), so OpenGL games get OpenGL ES."), warning: true)
++                }
++            }
++
+             Button("Reset to defaults") {
+-                for key in Self.keys.sorted() { MadeiraConfig.set(key, nil) }
+-                LogStore.shared.log("[graphics-settings] reset: d3d9, d3d11, d3d12 and vulkan removed")
++                for key in Self.resetKeys.sorted() { MadeiraConfig.set(key, nil) }
++                LogStore.shared.log(Self.glPickerShown ? "[graphics-settings] reset: d3d9, d3d11, d3d12, vulkan and gl-backend removed"
++                                                       : "[graphics-settings] reset: d3d9, d3d11, d3d12 and vulkan removed")
+                 reload()
+             }
+             .disabled(!anySet)
+             .padRow("gfx-reset", when: anySet) {
+-                for key in Self.keys.sorted() { MadeiraConfig.set(key, nil) }
+-                LogStore.shared.log("[graphics-settings] reset: d3d9, d3d11, d3d12 and vulkan removed")
++                for key in Self.resetKeys.sorted() { MadeiraConfig.set(key, nil) }
++                LogStore.shared.log(Self.glPickerShown ? "[graphics-settings] reset: d3d9, d3d11, d3d12, vulkan and gl-backend removed"
++                                                       : "[graphics-settings] reset: d3d9, d3d11, d3d12 and vulkan removed")
+                 reload()
+             }
+ 
+         } header: { Text("Graphics") } footer: {
+-            Text("These write d3d9 / d3d11 / d3d12 / vulkan into madeira.cfg; changes apply at the next session start. Per-game overrides go in the game's custom config lines (Advanced › This game's config).")
++            Text(Self.glPickerShown ? "These write d3d9 / d3d11 / d3d12 / vulkan / gl-backend into madeira.cfg; changes apply at the next session start. Per-game overrides go in the game's custom config lines (Advanced › This game's config)." : "These write d3d9 / d3d11 / d3d12 / vulkan into madeira.cfg; changes apply at the next session start. Per-game overrides go in the game's custom config lines (Advanced › This game's config).")
+         }
+         .onChange(of: refresh) { _, _ in reload() }
+     }
+diff -ruN a/app/Madeira/legal/THIRD-PARTY-NOTICES.md b/app/Madeira/legal/THIRD-PARTY-NOTICES.md
+--- a/app/Madeira/legal/THIRD-PARTY-NOTICES.md	2026-12-07 02:57:31.514428036 +0000
++++ b/app/Madeira/legal/THIRD-PARTY-NOTICES.md	2026-12-07 02:57:56.896548190 +0000
+@@ -32,7 +32,7 @@
+ | **Madeira Dock (`madeira-dock`, built into `arm64ec-windows/dockhost.exe`)** | original work, Copyright 2026 125hz | GPL-3.0-or-later + Converter Exception | Headless host for Valve's Steam client, a separate Windows program started in the Wine session. Built from the submodule by `build/madeira-dock/build.sh`; not committed as a binary. Its statically linked LLVM/MinGW-w64 runtime notices ship in `dock-notices.txt`. Valve's client files are downloaded by the user from Valve and are not covered by Madeira's licence. See `docs/MADEIRA_DOCK.md`. |
+ | **Mesa** 25.0.7 (OSMesa, Zink, softpipe) | MIT (+ permissive, see `docs/license.rst`) | Patched (`build/mesa-ios/patches`). Separate dylib `gl/libOSMesa.dylib`, desktop OpenGL backend. |
+ | **MoltenVK** 1.4.2 | Apache-2.0 | Unmodified. Separate dylib `gl/libMoltenVK.dylib`; contains SPIRV-Cross, SPIRV-Tools (Apache-2.0) and cereal (BSD-3-Clause). |
+-| **WineMetalGL** 4.4.0 | **LGPL-3.0-or-later**; its release carries the licences of the third-party code in the project: SPIRV-Cross (Apache-2.0), glslang (its own set of permissive licences), a tessellator (MIT), an x87 helper (MIT) and Wine (LGPL-2.1-or-later) | Unmodified. Separate dylib `gl/libwinemetalgl.dylib`, the optional `wmgl` desktop OpenGL backend, loaded with dlopen. The official release's iOS package, pinned by SHA-256 in `build/winemetalgl-ios/fetch.sh`, which copies its licence texts to `licenses/WineMetalGL-*`. Source: https://github.com/metalsharp/WineMetalGL, tag `winemetalgl-4.4.0`. |
++| **WineMetalGL** 4.6.0 | **LGPL-3.0-or-later**; its release carries the licences of the third-party code in the project: SPIRV-Cross (Apache-2.0), glslang (its own set of permissive licences), a tessellator (MIT), an x87 helper (MIT) and Wine (LGPL-2.1-or-later) | Unmodified. Separate dylib `gl/libwinemetalgl.dylib`, the optional `wmgl` desktop OpenGL backend, loaded with dlopen. The official release's iOS package, pinned by SHA-256 in `build/winemetalgl-ios/fetch.sh`, which copies its licence texts to `licenses/WineMetalGL-*`. Source: https://github.com/metalsharp/WineMetalGL, tag `winemetalgl-4.6.0`. |
+ | **LuaJIT** 2.1 | MIT | Unmodified. Separate x86-64 Windows DLL (`compat/love/lua51.dll`, built by `build/luajit-x64/build.sh`), loaded in place of a game's `lua51.dll` when that is an x64 LuaJIT needing memory below 2 GB (`build/wineserver/luajit_compat.c`); game files are not modified. |
+ | **StikJIT** 1.9.0 | MPL-2.0 | Bundled XCFramework in the iOS 26 JIT helper | Enables JIT for Madeira through the device's RSD tunnel. Exact corresponding source: [`StikDebug/StikJIT` tag `1.9.0`](https://github.com/StikDebug/StikJIT/tree/1.9.0); bundled license text: `LICENSE-StikJIT-MPL-2.0.txt`. The framework contains **idevice**, Copyright 2026 Jackson Coxson, under MIT; source: [`jkcoxson/idevice`](https://github.com/jkcoxson/idevice), bundled license text: `LICENSE-idevice-MIT.txt`. |
+ | **On-device pairing, signing refresh and Apple ID sign-in** (`libmadeira_rppairing.a`) | **idevice** 0.1.68, Copyright 2026 Jackson Coxson, MIT; **isideload** 0.4.4, Copyright (c) 2025 nab138, MIT; their Rust dependencies under MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0 or CDLA-Permissive-2.0, and one, **apple-codesign-quick** 0.1.0 (Dadoum/apple-crates, which isideload signs apps with), under LGPL-2.1-or-later | Madeira's wrapper (`build/rppairing-ios`) **GPL-3.0-or-later**; dependencies unmodified, static in the app | iOS 27 on-device remote pairing for Built-in StikJIT (`app/Madeira/JITPairing.swift`), and installing a new provisioning profile with the pairing file (`app/Madeira/SigningRefresh.swift`) and the Apple ID sign-in that asks Apple for one (`app/Madeira/AppleSignIn.swift`, isideload); docs/JIT.md. Built from crates.io at the versions pinned in `build/rppairing-ios/Cargo.lock`. Every crate in the binary, with its licence files, is listed in `LICENSES-rppairing-crates.txt`, regenerated by `build/rppairing-ios/build.sh`. idevice's licence text: `LICENSE-idevice-MIT.txt`. isideload's: `LICENSE-isideload-MIT.txt`. apple-codesign-quick's: `LICENSES/LGPL-2.1.txt`; Madeira calls none of its code, and its source is the crate at the pinned version. |
+diff -ruN a/app/Madeira/licenses/THIRD-PARTY-NOTICES.txt b/app/Madeira/licenses/THIRD-PARTY-NOTICES.txt
+--- a/app/Madeira/licenses/THIRD-PARTY-NOTICES.txt	2026-12-07 02:57:31.516172126 +0000
++++ b/app/Madeira/licenses/THIRD-PARTY-NOTICES.txt	2026-12-07 02:57:56.896906846 +0000
+@@ -76,14 +76,14 @@
+   Apache-2.0 (MoltenVK-Apache-2.0.txt). It contains SPIRV-Cross
+   (SPIRV-Cross-Apache-2.0.txt), SPIRV-Tools (SPIRV-Tools-Apache-2.0.txt) and
+   cereal (cereal-BSD-3-Clause.txt); the script copies all four texts.
+-- WineMetalGL 4.4.0 (gl/libwinemetalgl.dylib, the official release's iOS
++- WineMetalGL 4.6.0 (gl/libwinemetalgl.dylib, the official release's iOS
+   package, unmodified, fetched and hash-checked by
+   build/winemetalgl-ios/fetch.sh): LGPL-3.0-or-later
+   (WineMetalGL-LGPL-3.0.txt with WineMetalGL-GPL-3.0.txt). Its release
+   carries the licences of the third-party code in the project (SPIRV-Cross,
+   glslang, a tessellator, an x87 helper, Wine); the script copies them as
+   WineMetalGL-*. Source:
+-  https://github.com/metalsharp/WineMetalGL, tag winemetalgl-4.4.0.
++  https://github.com/metalsharp/WineMetalGL, tag winemetalgl-4.6.0.
+ - vkd3d-proton 750061ae2b (vulkan/arm64ec-windows/d3d12.dll, d3d12core.dll,
+   built by build/vkd3d-proton/build.sh with three patches from NutsEmu,
+   LGPL-2.1-or-later): LGPL-2.1-or-later (vkd3d-proton-LGPL-2.1.txt). It
+diff -ruN a/build/winemetalgl-ios/fetch.sh b/build/winemetalgl-ios/fetch.sh
+--- a/build/winemetalgl-ios/fetch.sh	2026-12-07 02:56:05.626861159 +0000
++++ b/build/winemetalgl-ios/fetch.sh	2026-12-07 02:57:56.897164304 +0000
+@@ -7,8 +7,8 @@
+ # of the app. See docs/WINEMETALGL.md.
+ set -euo pipefail
+ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+-VERSION=4.4.0
+-SHA=223351ce16f3adcc699ec5c0d343f707ba189ad8bab0746d4e5763e05592a557
++VERSION=4.6.0
++SHA=b4a6758491f04e2d3c2d003121fdcb37ed23749c4488bfda530cdffe53e9ef82
+ NAME="winemetalgl-$VERSION-ios-core"
+ SDK="${WINEMETALGL_SDK:-iphoneos}"
+ ARCHIVE="$ROOT/toolchains/$NAME.tar.gz"
+diff -ruN a/docs/LICENSING.md b/docs/LICENSING.md
+--- a/docs/LICENSING.md	2026-12-07 02:57:31.517589775 +0000
++++ b/docs/LICENSING.md	2026-12-07 02:57:56.897005292 +0000
+@@ -31,7 +31,7 @@
+ | Apple system frameworks (Metal, Foundation, UIKit, VideoToolbox, CoreMedia, CoreVideo, AudioToolbox, ...) | Apple OS components | GPL-3 "System Library" |
+ | `gl/libOSMesa.dylib`: Mesa 25.0.7 OSMesa + Zink + softpipe (desktop OpenGL backend) | MIT and other permissive licences (`licenses/Mesa-license.rst`) | built by `build/mesa-ios/build.sh`; Madeira's patches to Mesa (`build/mesa-ios/patches`) are offered under MIT |
+ | `gl/libMoltenVK.dylib`: MoltenVK 1.4.2, containing SPIRV-Cross, SPIRV-Tools, cereal | Apache-2.0 (cereal BSD-3-Clause); texts in `licenses/` | built by `build/moltenvk-ios/build.sh`, unmodified; Apache-2.0 is compatible with GPL-3.0 |
+-| `gl/libwinemetalgl.dylib`: WineMetalGL 4.4.0 (optional `wmgl` desktop OpenGL backend) | LGPL-3.0-or-later; texts in `licenses/WineMetalGL-*` | the official release's iOS package, unmodified, fetched and hash-checked by `build/winemetalgl-ios/fetch.sh`; a separate library loaded with dlopen, which a user can replace; LGPL-3.0 is compatible with GPL-3.0 |
++| `gl/libwinemetalgl.dylib`: WineMetalGL 4.6.0 (optional `wmgl` desktop OpenGL backend) | LGPL-3.0-or-later; texts in `licenses/WineMetalGL-*` | the official release's iOS package, unmodified, fetched and hash-checked by `build/winemetalgl-ios/fetch.sh`; a separate library loaded with dlopen, which a user can replace; LGPL-3.0 is compatible with GPL-3.0 |
+ | PE DLLs in `arm64ec-windows/` (Wine builtins, FEX `libarm64ecfex.dll`, `d3d12.dll`, `winemetal.dll`) | as their sources above | separate files in the bundle; `opengl32.dll` is built with `patches/wine-opengl-winios.patch` applied |
+ | `compat/love/lua51.dll`: LuaJIT 2.1 (x86-64 PE) | MIT (`licenses/LuaJIT-MIT.txt`) | unmodified, built by `build/luajit-x64/build.sh`; loaded in place of an incompatible x64 `lua51.dll` (game files are not modified) |
+ | `arm64ec-windows/dockhost.exe` (Madeira Dock, when built) | GPL-3.0-or-later + additional permission, Copyright 2026 125hz; statically linked LLVM/MinGW-w64 runtime under their own notices | separate program run inside Wine; built from the `madeira-dock` submodule by `build/madeira-dock/build.sh`, which also writes `dock-notices.txt` beside it; not committed as a binary |
+diff -ruN a/docs/WINEMETALGL.md b/docs/WINEMETALGL.md
+--- a/docs/WINEMETALGL.md	2026-12-07 02:57:31.519017338 +0000
++++ b/docs/WINEMETALGL.md	2026-12-07 02:57:56.897100290 +0000
+@@ -9,8 +9,8 @@
+ 
+ - WineMetalGL (https://github.com/metalsharp/WineMetalGL, LGPL-3.0-or-later) implements OpenGL 4.6,
+   core and compatibility profiles, on Metal directly. There is no Vulkan layer and no Mesa in it.
+-- From 4.4.0 its release has an iOS package, `winemetalgl-4.4.0-ios-core.tar.gz`: `libwinemetalgl.dylib`
+-  for a device and for the simulator (arm64, **iOS 26.0 minimum**), and `include/winemetalgl/driver.h`,
++- From 4.4.0 its release has an iOS package; Madeira pins `winemetalgl-4.6.0-ios-core.tar.gz`: `libwinemetalgl.dylib`
++  for a device and for the simulator (arm64, **iOS 17.0 minimum** since 4.4.1; 4.4.0 needed iOS 26), and `include/winemetalgl/driver.h`,
+   the C interface a host drives it through.
+ - On a GPU without BC texture compression (iPhones before the A17 Pro) it decodes or transcodes S3TC,
+   RGTC and BPTC textures itself.
+diff -ruN a/tests/host/check-winemetalgl.py b/tests/host/check-winemetalgl.py
+--- a/tests/host/check-winemetalgl.py	2026-12-07 02:57:31.520350469 +0000
++++ b/tests/host/check-winemetalgl.py	2026-12-07 02:57:56.897229158 +0000
+@@ -38,6 +38,11 @@
+                    cwd=root / 'wine', capture_output=True, text=True)
+ check(r.returncode == 0, 'build/ntdll-unix/build.sh check: patches/wine-opengl-winios.patch still reverse-applies to the wine tree')
+ check('"gl-backend"' in cat and '("wmgl", "WineMetalGL (experimental)")' in cat and 'WineMetalGL is experimental' in cat, 'catalog: gl-backend offers wmgl, labelled Experimental; unset = zink/gles (wmgl off by default)')
+-check('**WineMetalGL** 4.4.0 | **LGPL-3.0-or-later**' in notices, 'THIRD-PARTY-NOTICES: WineMetalGL, LGPL-3.0-or-later')
++ver = re.search(r'^VERSION=(\S+)$', fetch, re.M)
++check(ver is not None and f'**WineMetalGL** {ver.group(1)} | **LGPL-3.0-or-later**' in notices,
++      'THIRD-PARTY-NOTICES: WineMetalGL, LGPL-3.0-or-later, the version fetch.sh pins')
++lib = (root / 'app/Madeira/Library.swift').read_text()
++check('static var glChoices: [(String, String)]' in lib and 'choicePicker("OpenGL", key: Self.glBackendKey' in lib
++      and 'MADEIRA_GL_PICKER' in lib, 'wmgl-complete: Settings > Display and Graphics has the OpenGL picker (off: env.MADEIRA_GL_PICKER = 0)')
+ check(re.search(r'^SHA=[0-9a-f]{64}$', fetch, re.M) is not None and 'shasum -a 256 -c' in fetch, 'fetch.sh: release pinned by SHA-256 and checked')
+ sys.exit(1 if bad else 0)

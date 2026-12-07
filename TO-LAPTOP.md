@@ -942,3 +942,6 @@ Adds BOR1NG's OpenGL picker to Settings > Display and Graphics (camhoc/Madeira P
 - Both are already in PC build 0.2.189 (test/wine-1212, 311d6c0d).
 - `pending-prs-text.tar.gz` (root of this branch): text-only pending-prs, 1,015 files (.md/.patch/.diff/.txt/source), no images, .nls or bundles.
 - ~/from-pc/notes: still unclear what this should hold. Say which notes and I will push them.
+
+## 2026-12-07 job P (build 193, feature, off MADEIRA_WATCH=0, embed script optional): watch-companion (fixes/watch-companion/: README, app/WatchBridge.swift, app/0001-fpsoverlay-watch-stats.patch, watch/)
+You are Ubuntu, so no Xcode/watchOS SDK/WatchConnectivity: do what you can. (1) Add app/WatchBridge.swift to the Madeira target (pbxproj entry, ids unused) and apply 0001-fpsoverlay-watch-stats.patch (FPSOverlay.swift, git apply against app/Madeira) on the tree with 02-91 (+wmgl-complete if it is in); typecheck with your usual stub setup (Squeeze baseline), stub WatchConnectivity if needed. (2) Check watch/embed-watch.sh logic by reading (cannot run it). (3) Catalog entry for env.MADEIRA_WATCH. Do NOT make the embed script part of the default build. Report what could and could not be checked.

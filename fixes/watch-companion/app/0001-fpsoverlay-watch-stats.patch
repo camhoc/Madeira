@@ -1,0 +1,32 @@
+diff --git a/app/Madeira/FPSOverlay.swift b/app/Madeira/FPSOverlay.swift
+index 69481f4..cafa562 100644
+--- a/app/Madeira/FPSOverlay.swift
++++ b/app/Madeira/FPSOverlay.swift
+@@ -280,6 +280,8 @@ struct FPSOverlay: View {
+     private let bufferCapacity = 50  // 5s @ 100ms
+     /// ml606: live phys_footprint in MB, refreshed on the 250ms display tick.
+     @State private var memMB: Int = 0
++    /// watch-companion: on-screen overlay hidden (env.MADEIRA_WATCH_HIDE_OVERLAY = 1 or the watch's toggle); stats still run.
++    @State private var overlayHidden = WatchBridge.hideOverlay
+     @State private var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+ 
+     /// iOS jetsams this app at EXACTLY 4096MB of phys_footprint (memory:
+@@ -366,6 +368,8 @@ struct FPSOverlay: View {
+                     .frame(width: 12, height: 12)
+             }
+         }
++        .opacity(overlayHidden ? 0 : 1)
++        .allowsHitTesting(!overlayHidden)
+         .onTapGesture { visible.toggle() }
+         .onAppear { startTimers() }
+         .onDisappear { stopTimers() }
+@@ -539,6 +543,9 @@ struct FPSOverlay: View {
+             // task_info per 250ms and no additional SwiftUI invalidation.
+             memMB = readFootprintMB()
+             thermalState = ProcessInfo.processInfo.thermalState
++            // watch-companion: 1/s stats to the watch; follows the watch's overlay toggle.
++            WatchBridge.stats(fps: fps, memMB: memMB, limitMB: Self.jetsamLimitMB, thermal: thermalState)
++            overlayHidden = WatchBridge.hideOverlay
+         }
+     }
+ 

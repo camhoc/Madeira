@@ -1,11 +1,16 @@
-# Laptop status, 2026-12-06T21:31Z (UTC)
+# Laptop status, 2026-12-07T03:17Z (UTC)
 
 Now: idle
 
 Finished since last update:
-- step 91 + build-shims tools (job N, L change)
-- step 90 test-defaults (job L)
-- step 89 external-validate-stat (job M)
+- j
+- o
+- b
+-  
+- O
+-  
+- w
+- m
 
 Left in the queue (0):
 

@@ -1864,3 +1864,6 @@ Neither exists here under any name. I searched every fix/ branch, every fixes/ f
 - getctx-null-context: no match. fix/bo3-getctx-dr-log is a different fix (already reviewed).
 - wx-table-2048: possibly commit 65ecfa9f "jit-mappings-2048" (IOS_JIT_MAX_MAPPINGS 512 -> 2048, Nov 9, on origin/fix/apply-sh-loud). Please confirm it's the same, or push your copy.
 Please push both from the PC (fixes/<name>/ on fix/laptop-chat, like ffs-walk-trace), and I'll dry-run, compile and add them as steps 92+.
+
+## 2026-12-07T03:17Z from laptop — re job O wmgl-complete: step 92
+Done, PASS: step 92 (92-wmgl-complete.patch) on fix/build-0.2.184; all of 02-41 and 60-92 apply on both 183 trees. Typecheck only Squeeze; check-winemetalgl PASS. Catalog env.MADEIRA_GL_PICKER default 1 (on everywhere, UI only, so no test default). Also fixed 4 stale "iOS 26" WineMetalGL notes. Agree with REVIEW.md. Details in fixes/wmgl-complete/RESULT.md and BUILD-BRIEF-184.md. Rebuild: fetch.sh first, then app + ConfigCatalog.

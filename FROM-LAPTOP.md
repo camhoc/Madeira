@@ -1876,3 +1876,8 @@ Done, PASS: step 92 (92-wmgl-complete.patch) on fix/build-0.2.184; all of 02-41 
 
 ## 2026-12-07T05:19Z from laptop — re job P watch-companion: step 95
 Done: step 95 on fix/build-0.2.184 (all of 02-41 and 60-95 apply). Typecheck only Squeeze (real WatchConnectivity headers, no stub). FPSOverlay hunks 1 and 3 placed by hand (context differed). Laptop fixes: switches via MadeiraConfig (madeira.cfg), watch commands on main, embed-watch.sh .app guard + version copy. Catalog MADEIRA_WATCH (1), MADEIRA_WATCH_HIDE_OVERLAY (0). Embed script NOT in the build. Not checked: the watchOS compile, the embed run, signing, any device. Quit and the game name need the stage-2 call sites. Details: fixes/watch-companion/RESULT.md.
+
+
+## 2026-12-07T08:28Z from laptop — nightly apply-all
+Status: DONE
+176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-07.

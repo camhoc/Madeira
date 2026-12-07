@@ -1,0 +1,83 @@
+--- a/build/ntdll-unix/virtual_ios.c	2026-12-07 23:17:51.949000000 +0000
++++ b/build/ntdll-unix/virtual_ios.c	2026-12-07 23:17:51.978000000 +0000
+@@ -20232,6 +20232,72 @@
+  * set_vprot, and the map_image section loop), so find_view() is safe. */
+ static struct file_view *find_view( const void *addr, size_t size );
+ 
++/* va-occupant-trace (BeamNG.drive, Dec 7 2026): when the 64-bit guest band refuses an
++ * allocation, every gap Wine believes is free turns out host-occupied ("[va-scan] FAILED
++ * window=0x7100000000..0x7200000000 ... skips=684 tries=684 ... firstfail=0x7100090000
++ * errno=17(File exists)", 190 iPhone run 01:47). Nothing said what the host has there.
++ * This walks the kernel's regions across the failed window once per refusal (first 48,
++ * then every 256th) and prints, per Mach user tag, how many regions and bytes sit where
++ * Wine has NO view and NO reserved area, plus the first such region at the first-fail
++ * address. Read-only; runs only on the failure path, under virtual_mutex (find_view).
++ * env.MADEIRA_VA_OCCUPANT_TRACE = 0 turns it off. */
++static void ios_va_occupant_trace( void *win_lo, void *win_hi, void *fail_addr, size_t want )
++{
++    static int on = -1;
++    static unsigned long n;
++    enum { NT = 12 };
++    unsigned int tag[NT]; unsigned long cnt[NT]; unsigned long long bytes[NT];
++    int nt = 0, i;
++    unsigned long walked = 0, orphan = 0, wine = 0;
++    mach_vm_address_t a, end;
++    char first[200];
++
++    if (on < 0) { const char *e = getenv( "MADEIRA_VA_OCCUPANT_TRACE" ); on = !(e && e[0] == '0'); }
++    if (!on) return;
++    if (++n > 48 && (n % 256)) return;
++    if (!win_lo || win_hi <= win_lo) return;
++
++    first[0] = 0;
++    a = (mach_vm_address_t)(uintptr_t)win_lo;
++    end = (mach_vm_address_t)(uintptr_t)win_hi;
++    while (a < end && walked < 200000)
++    {
++        mach_vm_address_t r = a;
++        mach_vm_size_t sz = 0;
++        natural_t depth = 0;
++        vm_region_submap_info_data_64_t info;
++        mach_msg_type_number_t icnt = VM_REGION_SUBMAP_INFO_COUNT_64;
++        struct reserved_area *area;
++        int in_resv = 0;
++
++        if (mach_vm_region_recurse( mach_task_self(), &r, &sz, &depth,
++                                    (vm_region_recurse_info_t)&info, &icnt ) != KERN_SUCCESS) break;
++        if (r >= end) break;
++        walked++;
++        if (find_view( (void *)(uintptr_t)r, 0 )) { wine++; a = r + sz; continue; }
++        LIST_FOR_EACH_ENTRY( area, &reserved_areas, struct reserved_area, entry )
++        {
++            if ((mach_vm_address_t)(uintptr_t)area->base <= r &&
++                r < (mach_vm_address_t)(uintptr_t)area->base + area->size) { in_resv = 1; break; }
++        }
++        if (in_resv) { wine++; a = r + sz; continue; }
++        orphan++;
++        for (i = 0; i < nt; i++) if (tag[i] == info.user_tag) break;
++        if (i == nt && nt < NT) { tag[nt] = info.user_tag; cnt[nt] = 0; bytes[nt] = 0; nt++; }
++        if (i < nt) { cnt[i]++; bytes[i] += sz; }
++        if (!first[0] && r + sz > (mach_vm_address_t)(uintptr_t)fail_addr)
++            snprintf( first, sizeof(first), "0x%llx+0x%llx tag=%u prot=%x/%x share=%u ref=%u res=%uK",
++                      (unsigned long long)r, (unsigned long long)sz, info.user_tag, info.protection,
++                      info.max_protection, info.share_mode, info.ref_count, info.pages_resident * 16 );
++        a = r + sz;
++    }
++    dprintf( 2, "[va-occupant] #%lu window %p..%p refused 0x%lx: %lu host regions, %lu Wine-owned, %lu with NO Wine view"
++                " | first orphan near %p: %s (env.MADEIRA_VA_OCCUPANT_TRACE = 0 turns this off)\n",
++             n, win_lo, win_hi, (unsigned long)want, walked, wine, orphan, fail_addr, first[0] ? first : "none" );
++    for (i = 0; i < nt; i++)
++        dprintf( 2, "[va-occupant] #%lu   tag=%u: %lu regions, %llu MB\n", n, tag[i], cnt[i], bytes[i] >> 20 );
++}
++
+ static int ios_guest_image_write_enabled(void)
+ {
+     static int cached = -1;
+@@ -24876,6 +24942,7 @@
+             }
+ #ifdef WINE_IOS
+             if (!ptr) ios_fex_arena_census( start, end, size, align_mask );
++            if (!ptr) ios_va_occupant_trace( start, end, ios_scan_fail_addr, size );   /* va-occupant-trace */
+             else ios_fex_arena_headroom( start, end );
+ #endif
+             if (ptr)

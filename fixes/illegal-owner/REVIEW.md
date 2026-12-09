@@ -1,0 +1,1 @@
+Author's own check (Dec 9, Roblox Studio thread): logging-only change, two files, off line env.MADEIRA_ILLEGAL_OWNER = 0, first 6 reports per session, reads the mapping table only (no locks taken: the existing [illegal-insn] block also reads without them; a torn read at worst prints a wrong line). Compile check NOT done in the real tree. No AGPL code. No second review (rule 0f).

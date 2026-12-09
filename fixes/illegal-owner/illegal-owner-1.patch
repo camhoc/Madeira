@@ -1,0 +1,48 @@
+--- a/build/ntdll-unix/virtual_ios.c	2026-12-09 05:32:03.073550837 +0000
++++ b/build/ntdll-unix/virtual_ios.c	2026-12-09 05:32:03.103557044 +0000
+@@ -5896,6 +5896,32 @@
+ }
+ /* image-patch-test:end */
+ 
++/* illegal-owner: who owns a JIT-pool pc that raised c000001d (Roblox Studio, 194: pc 0x1570b8004 held zero words
++ * then raw x64 bytes, and no logged image owns that range). Prints every mapping whose pool copy contains pc, or
++ * says none does. Reads only; first 6 per session. Off: env.MADEIRA_ILLEGAL_OWNER = 0. */
++void ios_illegal_owner_report( uint64_t pc )
++{
++    static volatile int said;
++    const char *off = getenv( "MADEIRA_ILLEGAL_OWNER" );
++    unsigned i, hits = 0;
++
++    if ((off && off[0] == '0') || __sync_add_and_fetch( &said, 1 ) > 6) return;
++    for (i = 0; i < IOS_JIT_MAX_MAPPINGS; i++)
++    {
++        const struct ios_jit_mapping *m = &ios_jit_mappings[i];
++        uint64_t base = (uint64_t)(uintptr_t)m->jit_base;
++        if (!base || !m->size || pc < base || pc - base >= m->size) continue;
++        hits++;
++        dprintf( 2, "[illegal-owner] pc=%llx in pool copy #%u: pe=%p pool=%p size=%#lx off=%#llx machine=%#x(valid %d) "
++                    "hybrid=%d unmapped=%d owner_peb=%p text=[%#lx+%#lx] rev=illegal-owner-1\n",
++                 (unsigned long long)pc, i, m->pe_base, m->jit_base, (unsigned long)m->size,
++                 (unsigned long long)(pc - base), m->machine_cached, m->machine_valid, m->hybrid_cached,
++                 m->unmapped, m->owner_peb, (unsigned long)m->text_offset, (unsigned long)m->text_size );
++    }
++    if (!hits) dprintf( 2, "[illegal-owner] pc=%llx in NO live pool copy (freed or stale range) rev=illegal-owner-1\n",
++                        (unsigned long long)pc );
++}
++
+ /* Translate a PE address to JIT pool address. Returns original if not mapped.
+  * Owner-aware: resolves against the calling thread's process. */
+ void *ios_jit_translate_addr(void *addr)
+--- a/build/ntdll-unix/signal_arm64_ios.c	2026-12-09 05:32:03.077677645 +0000
++++ b/build/ntdll-unix/signal_arm64_ios.c	2026-12-09 05:32:03.115557045 +0000
+@@ -9608,6 +9608,10 @@
+             line[16 * 9] = 0;
+             dprintf(2, "[illegal-insn] c000001d pc=%llx ec-addr=%p words(-8..+7, pc is 9th)=%s rev=illegal-insn-words\n",
+                     (unsigned long long)pc, rec->ExceptionAddress, line);
++            {
++                extern void ios_illegal_owner_report( uint64_t pc );
++                ios_illegal_owner_report( (uint64_t)pc );
++            }
+         }
+     }
+     /* rev=illegal-x64-bytes: the [illegal-insn] line above shows only the ARM words at the pool pc

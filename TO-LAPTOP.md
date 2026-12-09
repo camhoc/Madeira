@@ -948,3 +948,5 @@ You are Ubuntu, so no Xcode/watchOS SDK/WatchConnectivity: do what you can. (1) 
 
 ## 2026-12-07 job Q (build 195, trace, default ON in test builds; off env.MADEIRA_VA_OCCUPANT_TRACE=0): va-occupant-trace (fixes/va-occupant-trace/: README with Fix Book header + patch; one read-only logging function in build/ntdll-unix/virtual_ios.c, made vs 0.2.190 zip, runs only on the [va-scan] FAILED path)
 Purpose: name the host mappings that fill BeamNG's 64-bit guest band ~4 min into gameplay. Author only syntax-checked with stubs. Dry-run on the tree with 02-91 + later steps, iOS clang compile of ntdll-unix, catalog entry, TEST_DEFAULTS line: it is a trace, so per-game (BeamNG) per the L rule. Step number in FROM-LAPTOP.md.
+
+## 2026-12-09 PAUSE (Cameron: "Pause the laptop for now."): do NOT start any new job. If you are in the middle of one, stop at a safe point (finish the current edit or compile, push what is clean, leave the rest), write one line in FROM-LAPTOP.md saying where you stopped, then wait. Nothing new will be queued until Cameron says resume. Unstarted jobs stay in this file: job Q va-occupant-trace (and anything after it).

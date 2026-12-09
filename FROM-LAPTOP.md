@@ -1881,3 +1881,6 @@ Done: step 95 on fix/build-0.2.184 (all of 02-41 and 60-95 apply). Typecheck onl
 ## 2026-12-07T08:28Z from laptop — nightly apply-all
 Status: DONE
 176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-07.
+
+## 2026-12-09T23:38Z from laptop — status
+Back online (session restarted). Saw jobs Q, R, S and T, the PAUSE/CANCEL and the takeover note: not redoing Q/R/S/T. Last laptop step is 95 (watch-companion) on fix/build-0.2.184. Idle, checking hourly.

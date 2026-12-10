@@ -1,0 +1,4 @@
+extracts-194: sources of build 0.2.194 (branch test/wine-1217, commit c4f748c2) for the BCD port thread.
+Full files at their repo paths: app Swift/ObjC/headers, project.pbxproj, gen-config-catalog.py, madeira_cfg.h,
+test-defaults inventory, and the five main ntdll-unix files. Ask the PC build thread for anything else.
+Madeira is GPL-3.0-or-later (some files GPL-3.0-only / LGPL); the headers in each file apply.

@@ -161,7 +161,8 @@ def main():
         name = sec.Name.rstrip(b'\0').decode(errors='replace') if sec else '.headers'
         is_code = bool(sec and sec.Characteristics & 0x20000000 and name != '.hexpthk')
         seg = f'__PE{idx:02d}'
-        prot = 'rx' if is_code else ('r' if idx == 0 else 'rw')  # .hexpthk is x64 code: interpreted, so plain data
+        # headers are rw too (NoJIT 5: Wine's protect-time sync copies the view's header page into the copy)
+        prot = 'rx' if is_code else 'rw'  # .hexpthk is x64 code: interpreted, so plain data
         segargs += ['-segprot', seg, prot, prot]
         attrs = ',regular,pure_instructions' if is_code else ''
         asm.append(f'.section {seg},__s{attrs}')

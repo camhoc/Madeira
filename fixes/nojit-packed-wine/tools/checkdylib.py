@@ -15,7 +15,7 @@ for _ in range(ncmds):
     off+=sz
 mem=bytearray(max(va+vs for _,va,vs,_,_ in segs))
 for n,va,vs,fo,fs in segs: mem[va:va+fs]=data[fo:fo+fs]
-base=int([l for l in subprocess.check_output(['llvm-nm',dy],text=True).splitlines() if l.endswith('_madeira_pe_image')][0].split()[0],16)
+base=int([l for l in subprocess.check_output([next(c for c in ['llvm-nm']+[f'llvm-nm-{v}' for v in range(25,15,-1)] if __import__('shutil').which(c)),dy],text=True).splitlines() if l.endswith('_madeira_pe_image')][0].split()[0],16)
 got=mem[base:base+oh.SizeOfImage]
 diff=[i for i in range(0,oh.SizeOfImage,4) if got[i:i+4]!=img[i:i+4]]
 bad=0

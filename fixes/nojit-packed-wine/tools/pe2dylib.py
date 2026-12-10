@@ -7,10 +7,18 @@
 # Wine, LGPL), with a FIXED TSD slot: Apple leaves pthread TSD slot 6 (offset 0x30) unused "for Windows 64-bit ABI
 # interoperability" (libpthread tsd_private.h, _PTHREAD_TSD_SLOT_RESERVED_WIN64).
 # Written for Madeira by camhawk's project, Dec 2026.
-import argparse, os, struct, subprocess, sys
+import argparse, os, shutil, struct, subprocess, sys
 import pefile
 
 X18_NONE, X18_RN, X18_RM, X18_RT2, X18_RT = 0, 1, 2, 3, 4
+
+def _tool(*names):
+    """First of names on PATH (unversioned first, then versioned LLVM 16-25)."""
+    for n in names:
+        for c in [n] + [f'{n}-{v}' for v in range(25, 15, -1)]:
+            if shutil.which(c): return c
+    sys.exit(f'none of {names} (or a -NN versioned name) found on PATH')
+
 
 def x18_role(insn, stores):
     rn = (insn >> 5) & 31; rm = (insn >> 16) & 31; rt2 = (insn >> 10) & 31; rt = insn & 31
@@ -187,9 +195,9 @@ def main():
         asm.append(f'Lt_{k}:'); asm += [f'.long {w:#010x}' for w in t]; asm.append(f'b {back}+4')
     s_path = os.path.join(work, 'image.s'); o_path = os.path.join(work, 'image.o')
     open(s_path, 'w').write('\n'.join(asm) + '\n')
-    subprocess.check_call(['clang', '-target', 'arm64-apple-ios16.0', '-c', s_path, '-o', o_path])
+    subprocess.check_call([_tool('clang'), '-target', 'arm64-apple-ios16.0', '-c', s_path, '-o', o_path])
     name = os.path.basename(a.out_dylib)
-    subprocess.check_call(['ld64.lld-18', '-arch', 'arm64', '-platform_version', 'ios', '16.0', '16.0', '-dylib',
+    subprocess.check_call([_tool('ld64.lld'), '-arch', 'arm64', '-platform_version', 'ios', '16.0', '16.0', '-dylib',
                            '-install_name', a.install_name or f'@rpath/{name}', '-adhoc_codesign', o_path, '-o', a.out_dylib] + segargs)
     print(f'{a.dll}: x18 sites rewritten {sum(stats[k] for k in ("mov","dest","x18"))} '
           f'(mov {stats["mov"]}, dest-reg {stats["dest"]}, via-x18 {stats["x18"]}; literal words skipped {stats["lit"]})')
@@ -199,9 +207,9 @@ def _blob(work, nm, data):
     p = os.path.join(work, nm + '.bin'); open(p, 'wb').write(data); return p
 
 def verify(dylib, sym, size, bounds, image, idxs):
-    nm = subprocess.check_output(['llvm-nm', dylib], text=True)
+    nm = subprocess.check_output([_tool('llvm-nm'), dylib], text=True)
     base = next(int(l.split()[0], 16) for l in nm.splitlines() if l.endswith('_' + sym))
-    hdr = subprocess.check_output(['llvm-objdump', '--macho', '--private-headers', dylib], text=True)
+    hdr = subprocess.check_output([_tool('llvm-objdump'), '--macho', '--private-headers', dylib], text=True)
     segs = {}
     cur = None
     prev = ''

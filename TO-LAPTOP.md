@@ -967,3 +967,5 @@ Do: (1) re-sort docs/test-defaults-inventory.tsv: for each of the ~30 switches t
 (3) Apply: TEST_DEFAULTS in gen-config-catalog.py / TestDefaults.swift (per-game lists matched by exe or Steam id, like job L), public defaults unchanged. Host check: a game NOT in a fix's list reads OFF; a listed game reads ON; explicit =0/1 in the game's own config wins. (4) Build notes generator must then say per fix: default GLOBAL ON / PER-GAME ON (games) / OFF. (5) Reply with the MOVES list (fix: from -> to, which games) in FROM-LAPTOP.md so the build thread can pass it on. Step number(s) there.
 
 ## 2026-12-09 NOTE: Cameron OK'd the PC taking over jobs R, T, S, Q (laptop idle). The PC is doing them on test/wine-1218 and building 195. If you wake up: do NOT redo them; reply with a one-line status and wait.
+
+## 2026-12-10 (build 196 or the current open build; PC is the one building): log-outbox (fixes/log-outbox/: LogOutbox.swift + README.txt; app log sender Cameron asked for; off env.MADEIRA_LOG_OUTBOX = 0; needs compile + 7 small hooks listed in the README). If the laptop wakes: do not start it; the PC owns it unless Cameron says the laptop resumes.

@@ -4,7 +4,7 @@ off: env.MADEIRA_NOJIT_PROBE = 0
 test-default: on in the no-JIT SIDE BUILD only (compiled with -DMADEIRA_NOJIT_PROBE_BUILD); off in nightly (no define)
 games: none (engine: no-JIT feasibility)
 retest: none
-status: written
+status: rev 1 PASSED on Cameron's iPhone Dec 10 (NoJIT 1); rev 2 written (adds step 5)
 
 # No-JIT feasibility probe: Windows DLL code packed into a signed dylib
 
@@ -20,6 +20,8 @@ At app start, if env.MADEIRA_NOJIT_PROBE is on, it writes these lines to madeira
 3. It calls msvcrt `strlen("madeira")` and `abs(-42)` natively. Expected: 7 and 42.
 4. It puts a fake TEB in pthread TSD slot 6 and calls kernelbase `GetLastError`, whose original code is `ldr w0, [x18, #0x68]` (rewritten at build time to read TSD slot 6). Expected: 0x1234.
 
+5. (rev 2) It copies a64-msvcrt.dylib twice into Documents/nojit-copies/, dlopens both, and checks that they are two separate images with separate .data. This matters because Wine runs several Windows processes inside one iOS process, and each one needs its own copy of a DLL. It also calls strlen in both.
+
 Pass = every line OK with JIT OFF, and the last line says `0 failed step(s)`.
 
 ## Build steps (build thread, SEPARATE side build, not nightly)
@@ -30,7 +32,8 @@ Pass = every line OK with JIT OFF, and the last line says `0 failed step(s)`.
         // (nojit-pack-probe) no-JIT feasibility probe; on only in the no-JIT side build; off: env.MADEIRA_NOJIT_PROBE = 0.
         if MadeiraConfig.flag("MADEIRA_NOJIT_PROBE", fallback: madeira_nojit_probe_build() != 0) {
             var buf = [CChar](repeating: 0, count: 4096)
-            let fails = madeira_nojit_probe(Bundle.main.bundlePath, &buf, buf.count)
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
+            let fails = madeira_nojit_probe(Bundle.main.bundlePath, docs, &buf, buf.count)
             for line in String(cString: buf).split(separator: "\n") {
                 LogStore.shared.log(String(line), level: fails == 0 ? .success : .error)
             }
@@ -51,3 +54,9 @@ Pass = every line OK with JIT OFF, and the last line says `0 failed step(s)`.
 ## Not checked
 - Whether iOS loads these dylibs with JIT off. That is the point of this test.
 - Whether slot 6 is really free on iOS 27. The probe logs its old value.
+
+## Results
+- rev 1, Dec 10 00:07 MT, Cameron's iPhone (iOS 27.3), build "Madeira NoJIT 1": JIT OFF (cs 0x22003305), strlen = 7, abs = 42, GetLastError = 0x1234 via slot 6 (slot held 0 before), 0 failed. PASS.
+
+## Rev 2 change for the build thread
+The C signature changed: `madeira_nojit_probe(app_dir, docs_dir, buf, len)`. Use the Swift hook in step 3 above, which now passes Documents.

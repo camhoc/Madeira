@@ -4,7 +4,9 @@
 // signed copies packed into the app (Madeira.app/nojit, made by tools/pe2dylib.py at build time).
 // Default ON only in the no-JIT side build (MADEIRA_NOJIT_PROBE_BUILD); OFF everywhere else, and
 // always off when the app has no nojit/manifest.txt. env.MADEIRA_NOJIT_PACKED = 0 turns it off.
+// rev 2: env.MADEIRA_NOJIT_AUTOSTART = 1 starts the Minesweeper test 5 s after the app opens (once per app start).
 import Foundation
+import Combine
 
 enum NoJitPacked {
     static var dir: String { Bundle.main.bundlePath + "/nojit" }
@@ -12,6 +14,18 @@ enum NoJitPacked {
     static var on: Bool {
         MadeiraConfig.flag("MADEIRA_NOJIT_PACKED", fallback: madeira_nojit_probe_build() != 0)
             && FileManager.default.fileExists(atPath: dir + "/manifest.txt")
+    }
+
+    /// Asks ContentView to start the Minesweeper test; the value says who asked (for the log).
+    static let testRequests = PassthroughSubject<String, Never>()
+    private static var autostartDone = false
+
+    static func scheduleAutostart() {
+        guard !autostartDone else { return }
+        autostartDone = true
+        guard on, MadeiraConfig.flag("MADEIRA_NOJIT_AUTOSTART", fallback: false) else { return }
+        LogStore.shared.log("[nojit-packed] env.MADEIRA_NOJIT_AUTOSTART = 1: Minesweeper test starts in 5 s")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { testRequests.send("autostart") }
     }
 
     /// Tells Wine (ios_nojit_packed.inc) where the copies are, and that there is no pool.

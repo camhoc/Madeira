@@ -1,31 +1,31 @@
 --- a/ContentView.swift	2026-12-10 09:04:05.186134238 +0000
-+++ b/ContentView.swift	2026-12-10 09:04:20.349169692 +0000
-@@ -2381,6 +2381,24 @@
++++ c/ContentView.swift	2026-12-10 19:30:20.033360565 +0000
+@@ -1726,6 +1726,10 @@
+             // launchPendingShortcut read nil and started nothing (ipad-hook-launch: "launch <appid>: done",
+             // no game, 183-188). Run it one main-loop turn later, once the value is set.
+             .onReceive(ShortcutRouter.shared.$pendingExe) { v in if v != nil { DispatchQueue.main.async { launchPendingShortcut() } } }
++            // nojit-packed-wine (NoJIT 4b): the Minesweeper test without the portrait-only button:
++            // env.MADEIRA_NOJIT_AUTOSTART = 1 (once per app start) or "nojit-test" in test-hooks/command.txt.
++            .onReceive(NoJitPacked.testRequests) { why in startNoJitTest(from: why) }
++            .onAppear { NoJitPacked.scheduleAutostart() }
+             .onReceive(ShortcutRouter.shared.$pendingSteam) { v in   // (ipad-test-hooks)
+                 if let v {
+                     LogStore.shared.log("[ipad-hooks] launch request for Steam app \(v) reached the library view")
+@@ -2381,6 +2385,13 @@
                  .buttonStyle(.borderedProminent)
                  .tint(.mint)
  
-+                // nojit-packed-wine: NoJIT 4 test. Minesweeper (ARM64 Windows build) on a Wine
-+                // desktop, every module from the signed copies in the app, JIT off.
++                // nojit-packed-wine: NoJIT test button (dev screen, portrait); see startNoJitTest
 +                if NoJitPacked.on {
-+                    Button("No-JIT test: Minesweeper") {
-+                        let (deskW, deskH) = configuredDesktopSize(default: ResolutionChoices.defaultSize())
-+                        setenv("MADEIRA_EXE", "explorer.exe", 1)
-+                        setenv("MADEIRA_ARGS", "/desktop=shell,\(deskW)x\(deskH) winemine.exe", 1)
-+                        setenv("MADEIRA_DESKTOP", "1", 1)
-+                        setenv("MADEIRA_SCREEN_W", String(deskW), 1)
-+                        setenv("MADEIRA_SCREEN_H", String(deskH), 1)
-+                        winios_display_mode_changed(Int32(deskW), Int32(deskH))
-+                        logStore.log("[nojit-packed] NoJIT 4 test: explorer /desktop + winemine.exe with JIT off", level: .success)
-+                        runWineFullSequence()
-+                    }
-+                    .buttonStyle(.borderedProminent)
-+                    .tint(.orange)
++                    Button("No-JIT test: Minesweeper") { startNoJitTest(from: "button") }
++                        .buttonStyle(.borderedProminent)
++                        .tint(.orange)
 +                }
 +
                  // ml741: Stray (UE4). Launch the shipping binary DIRECTLY rather
                  // than Stray.exe -- the launcher builds its child's command line
                  // itself and passed only "Hk_project", so Unreal picked its
-@@ -2835,7 +2853,7 @@
+@@ -2835,7 +2846,7 @@
      /// own list, which attaches and leaves). Without `then`, the library offers
      /// Madeira's Enable JIT instead of starting a launch that cannot get its pool.
      private func jitReadyForLaunch(inLibrary: Bool, entry: UUID? = nil, then launch: (() -> Void)? = nil) -> Bool {
@@ -34,7 +34,7 @@
          if inLibrary, let launch {
              logStore.log("[jit-on-play] JIT is not on: enabling it, then starting the game")
              launchAfterJIT = launch
-@@ -3306,7 +3324,7 @@
+@@ -3306,7 +3317,7 @@
              if profile != nil { LibraryModel.shared.launchFailed("Restart Madeira before switching back to Wine iOS.") }
              return
          }
@@ -43,7 +43,7 @@
              logStore.log("JIT not enabled. Press 'Enable JIT' first.", level: .error)
              unsetenv("MADEIRA_BEPINEX_DIRS")   // [bepinex-auto] a Dock start's folder list must not reach the next launch
              if profile != nil { LibraryModel.shared.launchFailed() }
-@@ -3743,7 +3761,8 @@
+@@ -3743,7 +3754,8 @@
              StikJITHelper.logBigMappings("before pool request")   // [big-map] log only (env.MADEIRA_BIG_MAP = 0 = off)
              logStore.log("Allocating \(poolSizeMB)MB JIT pool (BRK will suspend process)...")
              let t0 = CFAbsoluteTimeGetCurrent()
@@ -53,7 +53,7 @@
              let elapsed = CFAbsoluteTimeGetCurrent() - t0
              winios_phase("pool-ready")
              logStore.log("BRK suspension lasted \(String(format: "%.2f", elapsed))s")
-@@ -3933,6 +3952,11 @@
+@@ -3933,6 +3945,11 @@
                  } else {
                      unsetenv("WINE_IOS_JIT_TAIL_REGION")
                  }
@@ -65,7 +65,7 @@
              } else {
                  // ml596: ABORT. "Continuing without it" produced ml595 — a run that
                  // looked like an ARM64EC/optimizer regression but was only Wine
-@@ -4094,8 +4118,10 @@
+@@ -4094,8 +4111,10 @@
              Thread.sleep(forTimeInterval: 2.0)
  
              // Step 6: Detach debugger — main thread should have zero accumulated hang time
@@ -78,3 +78,31 @@
  
              DispatchQueue.main.async {
                  heartbeat.invalidate()
+@@ -4556,6 +4575,27 @@
+         .buttonStyle(.bordered)
+     }
+ 
++    /// nojit-packed-wine: NoJIT test. Minesweeper (ARM64 Windows build) on a Wine desktop, every
++    /// module from the signed copies in the app, JIT off. From the dev-screen button, the
++    /// env.MADEIRA_NOJIT_AUTOSTART line, or the test-hooks "nojit-test" command.
++    private func startNoJitTest(from why: String) {
++        guard NoJitPacked.on else {
++            logStore.log("[nojit-packed] test (\(why)) ignored: no-JIT mode is off in this build", level: .error); return
++        }
++        guard wine_process_is_running() == 0, library.current == nil else {
++            logStore.log("[nojit-packed] test (\(why)) ignored: Wine is already running", level: .error); return
++        }
++        let (deskW, deskH) = configuredDesktopSize(default: ResolutionChoices.defaultSize())
++        setenv("MADEIRA_EXE", "explorer.exe", 1)
++        setenv("MADEIRA_ARGS", "/desktop=shell,\(deskW)x\(deskH) winemine.exe", 1)
++        setenv("MADEIRA_DESKTOP", "1", 1)
++        setenv("MADEIRA_SCREEN_W", String(deskW), 1)
++        setenv("MADEIRA_SCREEN_H", String(deskH), 1)
++        winios_display_mode_changed(Int32(deskW), Int32(deskH))
++        logStore.log("[nojit-packed] NoJIT test (\(why)): explorer /desktop + winemine.exe with JIT off", level: .success)
++        runWineFullSequence()
++    }
++
+     private func configuredDesktopSize(default def: (Int, Int)) -> (Int, Int) {
+         if let txt = MadeiraConfig.get("desktop-size") {
+             let p = txt.lowercased().split(separator: "x").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }

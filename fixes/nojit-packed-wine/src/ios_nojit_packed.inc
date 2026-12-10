@@ -143,9 +143,11 @@ static int pk_open( struct pk_copy *c )
         return 0;
     }
     c->base = dlsym( c->handle, "madeira_pe_image" );
-    if (!c->base || ((uintptr_t)c->base & 0xffff))
+    /* rev 2: dyld slides by 16K pages, so 64K alignment held for only some copies (NoJIT 4: explorer.exe and
+     * ntdll.dll copy 0 refused). The PE image only needs page alignment: RVAs stay relative. */
+    if (!c->base || ((uintptr_t)c->base & 0x3fff))
     {
-        dprintf( 2, "[nojit-packed] %s: no 64K-aligned madeira_pe_image (%p)\n", path, c->base );
+        dprintf( 2, "[nojit-packed] %s: madeira_pe_image not 16K-aligned (%p)\n", path, c->base );
         c->base = NULL;
         return 0;
     }
@@ -267,10 +269,19 @@ static void pk_register_code( void *pe_base, const char *view, size_t image_size
     uint16_t nsec = *(const uint16_t *)(view + lf + 6), optsz = *(const uint16_t *)(view + lf + 0x14);
     const char *sh = view + lf + 0x18 + optsz;
     int s;
+    /* rev 2 (NoJIT 4: explorer.exe's protect of .text RW let the IAT sync memmove the 0x1aa0 bytes
+     * between .text's end and the next section into the signed copy, which is read-only there):
+     * a code range is registered up to the next section, i.e. the whole read-only segment
+     * pe2dylib made, so every "skip the code" test in the sync paths skips all of it. */
     for (s = 0; s < nsec; s++)
-        if (*(const uint32_t *)(sh + s * 40 + 36) & 0x20000000)
-            ios_jit_set_text_section( pe_base, *(const uint32_t *)(sh + s * 40 + 12),
-                                      *(const uint32_t *)(sh + s * 40 + 8) );
+    {
+        const char *h = sh + s * 40;
+        uint32_t rva = *(const uint32_t *)(h + 12), vs = *(const uint32_t *)(h + 8);
+        uint32_t end = s + 1 < nsec ? *(const uint32_t *)(h + 40 + 12) : (uint32_t)image_size;
+        if (!(*(const uint32_t *)(h + 36) & 0x20000000)) continue;
+        if (memcmp( h, ".hexpthk", 8 ) && end > rva + vs && end <= image_size) vs = end - rva;
+        ios_jit_set_text_section( pe_base, rva, vs );
+    }
 }
 
 /* 'a' aarch64, 'e' ARM64EC hybrid, 0 = not packable (x64, i386, ...). */

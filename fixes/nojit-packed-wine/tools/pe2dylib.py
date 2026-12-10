@@ -197,7 +197,7 @@ def main():
     open(s_path, 'w').write('\n'.join(asm) + '\n')
     subprocess.check_call([_tool('clang'), '-target', 'arm64-apple-ios16.0', '-c', s_path, '-o', o_path])
     name = os.path.basename(a.out_dylib)
-    subprocess.check_call([_tool('ld64.lld'), '-arch', 'arm64', '-platform_version', 'ios', '16.0', '16.0', '-dylib',
+    subprocess.check_call([os.environ.get('PE2DYLIB_LD') or ('/usr/bin/ld64.lld' if os.path.exists('/usr/bin/ld64.lld') else _tool('ld64.lld')), '-arch', 'arm64', '-platform_version', 'ios', '16.0', '16.0', '-dylib',
                            '-install_name', a.install_name or f'@rpath/{name}', '-adhoc_codesign', o_path, '-o', a.out_dylib] + segargs)
     print(f'{a.dll}: x18 sites rewritten {sum(stats[k] for k in ("mov","dest","x18"))} '
           f'(mov {stats["mov"]}, dest-reg {stats["dest"]}, via-x18 {stats["x18"]}; literal words skipped {stats["lit"]})')

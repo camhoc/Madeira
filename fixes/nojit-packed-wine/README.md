@@ -35,3 +35,14 @@ Pass = the Wine desktop shows Minesweeper and it can be played. Either way, the 
 ```
 env.MADEIRA_NOJIT_PACKED = 0
 ```
+
+## Notes from NoJIT 4 (Dec 10)
+- Installed on the iPad with JIT off, and the startup probe passed (0 failed). The Minesweeper button only shows in the dev screen's portrait layout, because landscape shows only the game surface. Next no-JIT build: also put the button in the landscape / library UI.
+- On the PC with LLVM 21, Swift's own ld64.lld is on PATH and can't make iOS files. pe2dylib.py now prefers /usr/bin/ld64.lld (env PE2DYLIB_LD overrides it).
+- rev 2 (for the NEXT no-JIT build, not sent as its own build, because the iPad driver can rotate the iPad): edit_cv.py adds startNoJitTest(from:), the env.MADEIRA_NOJIT_AUTOSTART = 1 line (starts the test 5 s after the app opens) and a "nojit-test" test-hooks command (app/edit_hooks_cmd.py on SavesAndShortcuts.swift). The button uses the same function. Not compiled yet.
+
+## NoJIT 4 result (Dec 10, iPhone + iPad, JIT off) and rev 2
+- Big step: Wine started with no JIT pool. explorer.exe and ntdll ran from their signed copies ("redirected PC ... → 0x12424a9d0", bt[1] ntdll.dll.c1.dylib), and the loader got as far as relocating explorer.exe.
+- Wall, the same on both devices: `[prot-img] #1 ... rva 0x10000 new_prot=0x4 ... section #0 '.text' rva 0x10000+0xe544`, then `[mach_exc] UNHANDLED #1 pc=..._platform_memmove+0xa8 addr=0x1140de544 ... PROTECTION_FAILURE`, lr NtProtectVirtualMemory. The IAT sync skips .text only up to its VirtualSize (0x1e544) and memmoves the rest of that page (up to the next section at 0x20000) into the signed copy. That range is read-only there.
+- Fix (src rev 2): code ranges are registered up to the next section, which is the whole read-only segment, so the sync skips all of it. Also: the 64K check refused copies that dyld put on a 16K boundary (explorer copies 0-2, ntdll copies 0-1 on the iPad), so the check is now 16K.
+- Online: searched the iOS dlopen / signed text-page write PROTECTION_FAILURE symptom and found nothing relevant (the cause is in our own sync code).

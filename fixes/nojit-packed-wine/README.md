@@ -4,7 +4,7 @@ off: env.MADEIRA_NOJIT_PACKED = 0
 test-default: on in the no-JIT SIDE BUILD only (NoJitPacked.on falls back to madeira_nojit_probe_build(), and needs Madeira.app/nojit/manifest.txt); off in nightly (no define, no nojit folder)
 games: none (engine: no-JIT step A, ARM64 Windows programs with JIT off)
 retest: none (side build only)
-status: written Dec 10; host test of the runtime logic passes (test/harness.c); Wine + Swift not compiled yet (the side build is the compile check); NoJIT 4 not run
+status: rev 4 written Dec 10 (view = signed copy, own ntdll per child); host test passes (test/harness.c, rev 2 + rev 4 cases); rev 4 Wine hooks not compiled yet (NoJIT 7 is the compile check); NoJIT 4-6 ran on device (see below)
 
 # No-JIT step A: Wine runs ARM64 Windows modules from signed copies in the app
 
@@ -46,3 +46,24 @@ env.MADEIRA_NOJIT_PACKED = 0
 - Wall, the same on both devices: `[prot-img] #1 ... rva 0x10000 new_prot=0x4 ... section #0 '.text' rva 0x10000+0xe544`, then `[mach_exc] UNHANDLED #1 pc=..._platform_memmove+0xa8 addr=0x1140de544 ... PROTECTION_FAILURE`, lr NtProtectVirtualMemory. The IAT sync skips .text only up to its VirtualSize (0x1e544) and memmoves the rest of that page (up to the next section at 0x20000) into the signed copy. That range is read-only there.
 - Fix (src rev 2): code ranges are registered up to the next section, which is the whole read-only segment, so the sync skips all of it. Also: the 64K check refused copies that dyld put on a 16K boundary (explorer copies 0-2, ntdll copies 0-1 on the iPad), so the check is now 16K.
 - Online: searched the iOS dlopen / signed text-page write PROTECTION_FAILURE symptom and found nothing relevant (the cause is in our own sync code).
+
+## NoJIT 5 result (Dec 10, iPad) and rev 3
+- The rev 2 fix worked: explorer's .text protect round trip (prot-img #1-#12) went through. The next wall: `[bus-data-av] ... addr=0x124b5c000` (the first byte of explorer.exe copy #0, region prot=1 max=3), memmove from NtProtectVirtualMemory, src = view+0x40, 0xfe0 bytes. The protect-time sync copies the view's header page into the copy, and pe2dylib made the header segment read-only.
+- Fix (tools rev 3): pe2dylib makes the header segment rw. Only the packing step changes; Wine and app are the same as NoJIT 5.
+- Online: no relevant hits (our own sync path), same as NoJIT 4.
+
+## NoJIT 6 result (Dec 10, iPad 15:21) and the design change it forces
+- rev 3 worked: no explorer write any more, and 13 modules ran from signed copies (through gdi32, win32u).
+- Wall: crash report Madeira-2026-12-10-152149.ips: `EXC_BAD_ACCESS (SIGKILL) KERN_PROTECTION_FAILURE at 0x71ff1e080c`, `termination namespace CODESIGNING, indicator Invalid Page`; region `mapped file 71ff1c0000-71ff1f0000 r--/rw-`. 0x71ff1e080c = win32u view + 0x3080c = win32u's AddressOfEntryPoint. Caller 0x12877e5c0 = ntdll copy + 0x425c0 (just past LdrGetDllPath: the loader calling DllMain).
+- Meaning (proven by this report): with JIT off, iOS KILLS the app outright when code jumps to a non-executable page (CODESIGNING, not a catchable EXC_BAD_ACCESS). With JIT on, that jump was a catchable fault that Madeira redirected to the pool copy. Every "PE address -> copy" redirect that relies on an exec fault therefore cannot exist without JIT. The view must never be jumped to.
+- Next design (rev 4): make the signed copy BE the module. The Wine view for a packed image gets created ON the signed copy's memory (like virtual_create_builtin_view over existing memory), so DllBase, exports, the entry point and IAT values are all copy addresses and no translation is needed. Needs: map_image_into_view hook, relocation skipping in read-only code (ntdll/win32u literals are already adr'd), protect of code pages kept as a no-op success, the view freed back to the copy pool at unmap.
+- Online: searched the CODESIGNING "Invalid Page" kill when executing a non-executable page; nothing relevant beyond generic code-signing crash threads.
+
+## Rev 4 (written Dec 10, for NoJIT 7): the Wine view IS the signed copy
+- virtual_map_image: with the switch on, an aarch64 image that has a free signed copy is not mapped from the file at all. ios_nojit_packed_map reads the file's headers and writable sections straight into the copy, applies DIR64 relocations for the copy's own address, writes ImageBase = copy, and creates the Wine view over the copy (create_view on existing memory, like virtual_create_builtin_view). So DllBase, exports, entry points, IATs and unwind tables are copy addresses: nothing ever jumps to a non-exec page, and nothing is registered in the JIT mapping table (no translation, no sync).
+- mprotect_exec, first step: inside such a view the code segments are never mprotect'ed (signed r-x stays), header/data get the asked protection without exec.
+- delete_view never unmaps a signed copy; the copy is free again when its view goes. A copy freed at process death (ios_jit_reclaim_process) that still carries the dead process's view gets that view removed by the next taker. A reused copy's data/header are made writable before refilling.
+- Child processes: no pool copy of the session ntdll any more. A same-machine child maps ntdll once more (ios_load_child_nojit_ntdll, modelled on the x64-child ios_load_child_ec_ntdll), which lands on its own signed copy; its entry points go in the child's ident (IOS_PFUNC), and the dispatcher slots are written as load_ntdll_functions does. call_raise_user_exception_dispatcher uses IOS_PFUNC when the switch is on.
+- ARM64EC images keep the rev 2 path (not packed in this build anyway). All of it only when env MADEIRA_NOJIT_PACKED=1; the old rev 2 code is still there for anything rev 4 does not take.
+- Host test: test/harness.c `./h view.img d <aarch64 ntdll.dll>`: 195/195 relocations right, protect skips code, 2 copies then refusal, unmap frees, peb release + stale view removal. PASSED.
+- Build: same steps as before, `--copies 8` (each process now needs its own ntdll copy too; 8 is a guess, the log says `no free signed copy` if it runs short). Version 0.2.195-nojit7.

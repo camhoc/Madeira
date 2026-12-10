@@ -50,6 +50,8 @@ struct pk_copy
     char *base;             /* the PE image inside the signed dylib */
     void *view;             /* the Wine view it serves, NULL = free */
     void *peb;              /* the pseudo-process that took it */
+    void *wview;            /* rev 4: the Wine view (struct file_view) that IS this copy, NULL = none */
+    uint32_t size;          /* rev 4: SizeOfImage */
 };
 
 static struct pk_ent *pk_ents;
@@ -199,32 +201,15 @@ static struct pk_copy *pk_take( const unsigned char *view, size_t image_size, ch
     return NULL;
 }
 
-/* Copy the view's non-code sections into the signed copy and relocate them like the pool copy.
- * Returns the number of DIR64 fixups applied; *delta / *pe_image_base / reloc dir out. */
-static int pk_fill( char *dst, const char *view, size_t image_size, uint64_t *pe_image_base, intptr_t *delta,
-                    unsigned int *reloc_rva_out, unsigned int *reloc_size_out, int *code_skipped )
+/* Apply the DIR64 relocations of the image at dst (its .reloc already filled) for `delta`, to the
+ * writable parts only: code was adr'd at build time, headers are never relocated. sh = section
+ * table. Returns the number of fixups applied; *code_skipped counts the ones left as built. */
+static int pk_relocate( char *dst, const char *sh, int nsec, size_t image_size, unsigned int reloc_rva,
+                        unsigned int reloc_sz, uint64_t pe_image_base, intptr_t delta, int *code_skipped )
 {
-    uint32_t lf = *(const uint32_t *)(view + 0x3c);
-    uint16_t nsec = *(const uint16_t *)(view + lf + 6), optsz = *(const uint16_t *)(view + lf + 0x14);
-    const char *sh = view + lf + 0x18 + optsz;
-    unsigned int reloc_rva = *(const uint32_t *)(view + lf + 0xB0), reloc_sz = *(const uint32_t *)(view + lf + 0xB4);
     int s, fixups = 0;
 
-    *pe_image_base = *(const uint64_t *)(view + lf + 0x30);
-    *delta = (intptr_t)dst - (intptr_t)*pe_image_base;
-    *code_skipped = 0;
-
-    for (s = 0; s < nsec; s++)
-    {
-        const char *h = sh + s * 40;
-        uint32_t rva = *(const uint32_t *)(h + 12), chars = *(const uint32_t *)(h + 36);
-        uint32_t end = s + 1 < nsec ? *(const uint32_t *)(sh + (s + 1) * 40 + 12) : (uint32_t)image_size;
-        if ((chars & 0x20000000) && memcmp( h, ".hexpthk", 8 )) continue;   /* signed code: already right */
-        if (end > image_size) end = image_size;
-        if (end > rva) memcpy( dst + rva, view + rva, end - rva );
-    }
-
-    if (reloc_rva && reloc_sz && (size_t)reloc_rva < image_size && reloc_sz <= image_size - reloc_rva && *delta)
+    if (reloc_rva && reloc_sz && (size_t)reloc_rva < image_size && reloc_sz <= image_size - reloc_rva && delta)
     {
         const char *r = dst + reloc_rva, *r_end = r + reloc_sz;
         while (r_end - r >= 8)
@@ -249,15 +234,44 @@ static int pk_fill( char *dst, const char *view, size_t image_size, uint64_t *pe
                 }
                 if (in_code || at < 0x1000) { (*code_skipped)++; continue; }   /* adr'd at build time / headers */
                 fix = (uint64_t *)(dst + at);
-                if (*fix >= *pe_image_base && *fix < *pe_image_base + image_size)
+                if (*fix >= pe_image_base && *fix < pe_image_base + image_size)
                 {
-                    *fix += *delta;
+                    *fix += delta;
                     fixups++;
                 }
             }
             r += block_size;
         }
     }
+    return fixups;
+}
+
+/* Copy the view's non-code sections into the signed copy and relocate them like the pool copy.
+ * Returns the number of DIR64 fixups applied; *delta / *pe_image_base / reloc dir out. */
+static int pk_fill( char *dst, const char *view, size_t image_size, uint64_t *pe_image_base, intptr_t *delta,
+                    unsigned int *reloc_rva_out, unsigned int *reloc_size_out, int *code_skipped )
+{
+    uint32_t lf = *(const uint32_t *)(view + 0x3c);
+    uint16_t nsec = *(const uint16_t *)(view + lf + 6), optsz = *(const uint16_t *)(view + lf + 0x14);
+    const char *sh = view + lf + 0x18 + optsz;
+    unsigned int reloc_rva = *(const uint32_t *)(view + lf + 0xB0), reloc_sz = *(const uint32_t *)(view + lf + 0xB4);
+    int s, fixups;
+
+    *pe_image_base = *(const uint64_t *)(view + lf + 0x30);
+    *delta = (intptr_t)dst - (intptr_t)*pe_image_base;
+    *code_skipped = 0;
+
+    for (s = 0; s < nsec; s++)
+    {
+        const char *h = sh + s * 40;
+        uint32_t rva = *(const uint32_t *)(h + 12), chars = *(const uint32_t *)(h + 36);
+        uint32_t end = s + 1 < nsec ? *(const uint32_t *)(sh + (s + 1) * 40 + 12) : (uint32_t)image_size;
+        if ((chars & 0x20000000) && memcmp( h, ".hexpthk", 8 )) continue;   /* signed code: already right */
+        if (end > image_size) end = image_size;
+        if (end > rva) memcpy( dst + rva, view + rva, end - rva );
+    }
+
+    fixups = pk_relocate( dst, sh, nsec, image_size, reloc_rva, reloc_sz, *pe_image_base, *delta, code_skipped );
     *reloc_rva_out = reloc_rva;
     *reloc_size_out = reloc_sz;
     return fixups;
@@ -470,10 +484,269 @@ static void ios_nojit_packed_release_peb( void *peb )
                 ios_jit_mappings[i].pe_base = NULL;
             }
         c->view = NULL;
+        c->wview = NULL;    /* rev 4: a view still on it is stale now; the next taker removes it */
         c->peb = NULL;
         freed++;
     }
     pthread_mutex_unlock( &pk_lock );
     if (freed) dprintf( 2, "[nojit-packed] process peb=%p ended: %d signed copies free again\n", peb, freed );
+}
+/* ------------------------------------------------------------------------------------------------
+ * rev 4: THE WINE VIEW OF A PACKED IMAGE IS ITS SIGNED COPY.
+ *
+ * NoJIT 6 (Madeira-2026-12-10-152149.ips): the loader called win32u's DllMain at the VIEW address,
+ * and with JIT off iOS kills the process on a jump to a page without exec ("CODESIGNING, Invalid
+ * Page"): no signal, so the exec-fault redirect the pool design relies on cannot exist here. So
+ * there is no separate view any more. virtual_map_image asks ios_nojit_packed_map first: when the
+ * file has a free signed copy, the copy's headers and writable sections are filled from the file,
+ * relocated to the copy's own address, and the Wine view is created over the copy itself (as
+ * virtual_create_builtin_view does for a dlopen'ed module). DllBase, exports, entry points, IATs,
+ * unwind tables: every address Windows code ever sees is then a signed-copy address.
+ * Code pages are never mprotect'ed (ios_nojit_packed_protect), nothing is registered in the JIT
+ * mapping table (no translation, no sync), and the dylib is never unmapped (delete_view asks
+ * ios_nojit_packed_view_gone). aarch64 images only for now; ARM64EC keeps the rev 2 path.
+ * ---------------------------------------------------------------------------------------------- */
+
+/* The copy whose image contains [a, a+len), with a live view. Lock-free: a reader can see a copy
+ * being taken or released, which is harmless for protect (worst case one mprotect of a data page). */
+static struct pk_copy *pk_view_copy( uintptr_t a, size_t len )
+{
+    int n, count = pk_copy_count;
+    for (n = 0; n < count; n++)
+    {
+        struct pk_copy *c = &pk_copies[n];
+        uintptr_t cb = (uintptr_t)c->base;
+        if (!c->wview || !cb) continue;
+        if (a + len > cb && a < cb + c->size) return c;
+    }
+    return NULL;
+}
+
+/* mprotect_exec's first step when the switch is on. 1 = not a packed view (go on as before),
+ * otherwise the result. Code segments keep their signed r-x protection whatever is asked (a write
+ * there would break the signature and an r-- code page kills the process at its next call); the
+ * header and data segments get the protection asked, without exec. */
+static int pk_protect_copy( const struct pk_copy *c, uintptr_t a, uintptr_t e, int unix_prot, int *data )
+{
+    const char *img = c->base, *sh;
+    uintptr_t cur, cb = (uintptr_t)img;
+    uint32_t lf;
+    uint16_t nsec, optsz;
+    int s, ret = 0;
+
+    *data = 0;
+    if (a < cb) a = cb;
+    if (e > cb + c->size) e = cb + c->size;
+    lf = *(const uint32_t *)(img + 0x3c);
+    nsec = *(const uint16_t *)(img + lf + 6);
+    optsz = *(const uint16_t *)(img + lf + 0x14);
+    sh = img + lf + 0x18 + optsz;
+    cur = a;
+    for (s = 0; s < nsec && cur < e; s++)
+    {
+        const char *h = sh + s * 40;
+        uint32_t rva = *(const uint32_t *)(h + 12);
+        uint32_t end = s + 1 < nsec ? *(const uint32_t *)(h + 40 + 12) : c->size;
+        uintptr_t cs = cb + rva, ce = cb + end;
+        if (!(*(const uint32_t *)(h + 36) & 0x20000000) || !memcmp( h, ".hexpthk", 8 )) continue;
+        if (ce <= cur) continue;
+        if (cs > cur)
+        {
+            uintptr_t to = cs < e ? cs : e;
+            if (mprotect( (void *)cur, to - cur, unix_prot & ~PROT_EXEC )) ret = -1;
+            *data = 1;
+        }
+        if (ce > cur) cur = ce;
+    }
+    if (cur < e)
+    {
+        if (mprotect( (void *)cur, e - cur, unix_prot & ~PROT_EXEC )) ret = -1;
+        *data = 1;
+    }
+    return ret;
+}
+
+static int ios_nojit_packed_protect( void *base, size_t size, int unix_prot )
+{
+    struct pk_copy *c = pk_view_copy( (uintptr_t)base, size );
+    static int exec_asked_n;
+    int ret, data;
+
+    if (!c) return 1;
+    ret = pk_protect_copy( c, (uintptr_t)base, (uintptr_t)base + size, unix_prot, &data );
+    if ((unix_prot & PROT_EXEC) && data && exec_asked_n++ < 16)
+        dprintf( 2, "[nojit-packed] protect %p+0x%lx with exec on a data part of %s: given without exec\n",
+                 base, (unsigned long)size, pk_ents[c->ent].stem );
+    return ret;
+}
+
+/* delete_view's question: 1 = this view lies on a signed copy (never unmap it); the copy is free
+ * again when this was its live view. Called with virtual_mutex held. */
+static int ios_nojit_packed_view_gone( void *view, void *base )
+{
+    int n, ours = 0;
+
+    if (!ios_nojit_packed_on()) return 0;
+    pthread_mutex_lock( &pk_lock );
+    for (n = 0; n < pk_copy_count; n++)
+    {
+        struct pk_copy *c = &pk_copies[n];
+        if (c->base != base) continue;
+        ours = 1;
+        if (c->wview == view)
+        {
+            dprintf( 2, "[nojit-packed] view %p unmapped: signed copy %s%s%d free again\n", base,
+                     pk_ents[c->ent].stem, c->k ? ".c" : " #", c->k );
+            c->wview = NULL;
+            c->view = NULL;
+            c->peb = NULL;
+        }
+        break;
+    }
+    pthread_mutex_unlock( &pk_lock );
+    return ours;
+}
+
+/* Fill the signed copy from the PE file: headers, then every writable section (zeroed up to the
+ * next section, then the raw data), relocations for the copy's address, ImageBase = the copy.
+ * Code segments are not touched: they are the signed build of these same bytes. 0 = ok. */
+static int pk_fill_from_file( struct pk_copy *c, int fd, int *fixups, int *code_skipped )
+{
+    char *dst = c->base;
+    uint32_t lf, hdr_size, first_rva = c->size;
+    uint16_t nsec, optsz;
+    const char *sh;
+    uint64_t pe_image_base;
+    int s;
+
+    /* a reused copy keeps the protection its last process left (.rdata read-only after the import
+     * fixups, a header made read-only): writable again first, code untouched */
+    pk_protect_copy( c, (uintptr_t)dst, (uintptr_t)dst + c->size, PROT_READ | PROT_WRITE, &s );
+    lf = *(const uint32_t *)(dst + 0x3c);
+    nsec = *(const uint16_t *)(dst + lf + 6);
+    optsz = *(const uint16_t *)(dst + lf + 0x14);
+    sh = dst + lf + 0x18 + optsz;
+    for (s = 0; s < nsec; s++)
+        if (*(const uint32_t *)(sh + s * 40 + 12) < first_rva) first_rva = *(const uint32_t *)(sh + s * 40 + 12);
+    hdr_size = *(const uint32_t *)(dst + lf + 0x18 + 0x3c);
+    if (hdr_size > first_rva) hdr_size = first_rva;
+    if (pread( fd, dst, hdr_size, 0 ) != (ssize_t)hdr_size) return -1;
+    /* the header was just re-read: the section table is the file's, same as the one checked */
+    for (s = 0; s < nsec; s++)
+    {
+        const char *h = sh + s * 40;
+        uint32_t rva = *(const uint32_t *)(h + 12), raw_size = *(const uint32_t *)(h + 16);
+        uint32_t raw_ptr = *(const uint32_t *)(h + 20);
+        uint32_t end = s + 1 < nsec ? *(const uint32_t *)(h + 40 + 12) : c->size;
+        if ((*(const uint32_t *)(h + 36) & 0x20000000) && memcmp( h, ".hexpthk", 8 )) continue;
+        if (end > c->size || end < rva) return -1;
+        memset( dst + rva, 0, end - rva );
+        if (raw_size > end - rva) raw_size = end - rva;
+        if (raw_size && raw_ptr && pread( fd, dst + rva, raw_size, raw_ptr ) != (ssize_t)raw_size) return -1;
+    }
+    pe_image_base = *(const uint64_t *)(dst + lf + 0x30);
+    *code_skipped = 0;
+    *fixups = pk_relocate( dst, sh, nsec, c->size, *(const uint32_t *)(dst + lf + 0xB0),
+                           *(const uint32_t *)(dst + lf + 0xB4), pe_image_base,
+                           (intptr_t)dst - (intptr_t)pe_image_base, code_skipped );
+    *(uint64_t *)(dst + lf + 0x30) = (uint64_t)(uintptr_t)dst;
+    return 0;
+}
+
+/* virtual_map_image's first step when the switch is on, inside virtual_mutex. 0 = *view_ret is a
+ * new view over a signed copy, filled and relocated; 1 = not packed here (the normal map runs). */
+static int ios_nojit_packed_map( struct file_view **view_ret, struct pe_image_info *image_info, SIZE_T size,
+                                 int fd, const UNICODE_STRING *nt_name )
+{
+    static unsigned char hdr[0x4000];   /* virtual_mutex held: one caller at a time */
+    struct pk_copy *c;
+    struct file_view *stale;
+    uint32_t lf, image_size;
+    int fixups, code_skipped, i;
+    unsigned int status;
+    ssize_t got;
+    void *peb = ios_jit_current_peb();
+
+    if (image_info->machine != IMAGE_FILE_MACHINE_ARM64) return 1;
+    memset( hdr, 0, sizeof(hdr) );
+    if ((got = pread( fd, hdr, sizeof(hdr), 0 )) < 0x200 || hdr[0] != 'M' || hdr[1] != 'Z') return 1;
+    lf = *(const uint32_t *)(hdr + 0x3c);
+    if (lf + 0x108 > sizeof(hdr) || memcmp( hdr + lf, "PE\0\0", 4 )) return 1;
+    if (pk_arch( (const char *)hdr, sizeof(hdr) ) != 'a') return 1;
+    image_size = *(const uint32_t *)(hdr + lf + 0x18 + 0x38);
+    if (!image_size || (image_size & 0x3fff) || size > image_size) return 1;
+
+    pthread_mutex_lock( &pk_lock );
+    c = pk_take( hdr, sizeof(hdr), 'a', peb, NULL );
+    if (c)
+    {
+        c->view = c->base;          /* busy */
+        c->size = image_size;
+    }
+    pthread_mutex_unlock( &pk_lock );
+    if (!c)
+    {
+        static int miss;
+        if (miss++ < 64)
+            dprintf( 2, "[nojit-packed] map %s: no free signed copy (not packed, or all copies in use) -- "
+                        "normal map, it cannot run without JIT\n", nt_name ? debugstr_us( nt_name ) : "?" );
+        return 1;
+    }
+
+    /* A copy freed when its process ended can still carry that process's view. */
+    while ((stale = find_view_range( c->base, image_size )))
+    {
+        dprintf( 2, "[nojit-packed] signed copy %p reused: old view %p+0x%lx removed\n", c->base, stale->base,
+                 (unsigned long)stale->size );
+        delete_view( stale );   /* ios_nojit_packed_view_gone keeps the dylib mapped */
+    }
+
+    if (pk_fill_from_file( c, fd, &fixups, &code_skipped ))
+    {
+        dprintf( 2, "[nojit-packed] map %s: reading the file into signed copy %p failed (errno %d)\n",
+                 nt_name ? debugstr_us( nt_name ) : "?", c->base, errno );
+        goto fail;
+    }
+    if ((status = create_view( view_ret, c->base, size, SEC_IMAGE | SEC_FILE | VPROT_COMMITTED | VPROT_READ |
+                                                         VPROT_WRITECOPY | VPROT_EXEC )))
+    {
+        dprintf( 2, "[nojit-packed] map %s: create_view over signed copy %p failed 0x%x\n",
+                 nt_name ? debugstr_us( nt_name ) : "?", c->base, status );
+        goto fail;
+    }
+    {
+        const char *img = c->base, *sh;
+        uint16_t nsec = *(const uint16_t *)(img + lf + 6), optsz = *(const uint16_t *)(img + lf + 0x14);
+        sh = img + lf + 0x18 + optsz;
+        set_page_vprot( c->base, page_size, VPROT_COMMITTED | VPROT_READ );   /* header: read-only, as Wine maps it */
+        for (i = 0; i < nsec; i++)
+        {
+            const char *h = sh + i * 40;
+            uint32_t rva = *(const uint32_t *)(h + 12), vs = *(const uint32_t *)(h + 8), ch = *(const uint32_t *)(h + 36);
+            BYTE vprot = VPROT_COMMITTED;
+            if (!vs) vs = *(const uint32_t *)(h + 16);
+            vs = (vs + page_mask) & ~page_mask;
+            if ((size_t)rva + vs > size) vs = size - rva;
+            if (ch & IMAGE_SCN_MEM_READ) vprot |= VPROT_READ;
+            if (ch & IMAGE_SCN_MEM_WRITE) vprot |= VPROT_WRITECOPY;
+            if (ch & IMAGE_SCN_MEM_EXECUTE) vprot |= VPROT_EXEC;
+            set_page_vprot( c->base + rva, vs, vprot );
+        }
+    }
+    pthread_mutex_lock( &pk_lock );
+    c->wview = *view_ret;
+    pthread_mutex_unlock( &pk_lock );
+    dprintf( 2, "[nojit-packed] rev4 %s mapped AS signed copy %s%s%d at %p+0x%x (peb %p): %d DIR64 fixups, %d in "
+                "code/headers left as built\n", nt_name ? debugstr_us( nt_name ) : "?", pk_ents[c->ent].stem,
+             c->k ? ".c" : " #", c->k, c->base, image_size, peb, fixups, code_skipped );
+    return 0;
+
+fail:
+    pthread_mutex_lock( &pk_lock );
+    c->view = NULL;
+    c->peb = NULL;
+    c->wview = NULL;
+    pthread_mutex_unlock( &pk_lock );
+    return 1;
 }
 #endif  /* WINE_IOS */

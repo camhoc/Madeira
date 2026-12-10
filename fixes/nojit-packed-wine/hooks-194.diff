@@ -1,99 +1,6 @@
-diff -u a/loader_ios.c b/loader_ios.c
---- a/loader_ios.c
-+++ b/loader_ios.c
-@@ -333,6 +333,7 @@
-  * is_arm64ec/main_image_info consumer lives in forked files; unforked
-  * wine unix files have zero users. */
- #include "ios_mixed.h"
-+#include "ios_nojit_packed.h"   /* nojit-packed-wine: TEB mirror into TSD slot 6 */
- 
- #define IOS_MAX_PROC_IDENTS 64
- struct ios_proc_ident
-@@ -3457,6 +3458,7 @@
-                 if (*(void **)(tsd_base + s * 8) == sentinel) { slot = s; break; }
-             }
-             pthread_setspecific(ios_teb_tls_key, teb);
-+            ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
-         }
- 
-         /* The slot must now hold the TEB, via the same base the trampolines
-@@ -4111,6 +4113,7 @@
-     {
-         extern pthread_key_t ios_teb_tls_key;
-         pthread_setspecific( ios_teb_tls_key, teb );
-+        ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
-     }
- 
-     /* Confirm the TEB is visible at the discovered raw slot, which is what the
-diff -u a/process_ios.c b/process_ios.c
---- a/process_ios.c
-+++ b/process_ios.c
-@@ -81,6 +81,7 @@
- #include "wine/debug.h"
- #define MADEIRA_REDACT_WINE
- #include "../madeira_redact.h"   /* command lines are logged with credential-like values redacted */
-+#include "ios_nojit_packed.h"   /* nojit-packed-wine: TEB mirror into TSD slot 6 */
- 
- WINE_DEFAULT_DEBUG_CHANNEL(process);
- 
-@@ -1096,6 +1097,7 @@
-     {
-         extern pthread_key_t ios_teb_tls_key;
-         pthread_setspecific( ios_teb_tls_key, NULL );
-+        ios_nojit_teb_mirror( NULL );   /* nojit-packed-wine */
-     }
-     return NULL;
- }
-diff -u a/server_ios.c b/server_ios.c
---- a/server_ios.c
-+++ b/server_ios.c
-@@ -159,6 +159,7 @@
- #include "unix_private.h"
- #include "ios_wow.h"
- #include "ddk/wdm.h"
-+#include "ios_nojit_packed.h"   /* nojit-packed-wine: TEB mirror into TSD slot 6 */
- 
- WINE_DEFAULT_DEBUG_CHANNEL(server);
- WINE_DECLARE_DEBUG_CHANNEL(syscall);
-@@ -8357,6 +8358,7 @@
-         uintptr_t tsd_base;
-         void *raw;
-         pthread_setspecific( ios_teb_tls_key, teb );
-+        ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
-         __asm__ volatile("mrs %0, TPIDRRO_EL0" : "=r"(tsd_base));
-         tsd_base &= ~7ULL;
-         raw = ios_teb_tls_slot_offset ? *(void **)(tsd_base + ios_teb_tls_slot_offset) : NULL;
-diff -u a/signal_arm64_ios.c b/signal_arm64_ios.c
---- a/signal_arm64_ios.c
-+++ b/signal_arm64_ios.c
-@@ -151,6 +151,7 @@
- 
- #define NTDLL_DWARF_H_NO_UNWINDER
- #include "dwarf.h"
-+#include "ios_nojit_packed.h"   /* nojit-packed-wine: TEB mirror into TSD slot 6 */
- 
- /* Madeira (ml1122): teb_data.cpu_data[] slot where virtual_ios.c init_teb() stores the
-  * address of the thread's own thread data block (Wine 11.22 keeps no TEB -> data link). */
-@@ -12049,6 +12050,7 @@
- 
-     /* Republish through the key that owns the slot; never poke a raw slot. */
-     if (ios_teb_tls_key_created) pthread_setspecific( ios_teb_tls_key, teb );
-+    ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
-     {
-         static int borrow_n;
-         if (borrow_n < 8)
-@@ -18179,6 +18181,7 @@
-         extern pthread_key_t ios_teb_tls_key;
-         extern int ios_teb_tls_slot_offset;
-         pthread_setspecific(ios_teb_tls_key, teb);
-+        ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
-         /* Also compute the raw TSD slot offset for the patcher's trampolines */
-         if (ios_teb_tls_slot_offset == 0)
-         {
-diff -u a/virtual_ios.c b/virtual_ios.c
 --- a/virtual_ios.c
 +++ b/virtual_ios.c
-@@ -218,6 +218,13 @@
+@@ -218,6 +218,15 @@
  };
  static struct ios_jit_mapping ios_jit_mappings[IOS_JIT_MAX_MAPPINGS];
  static int ios_jit_mapping_count = 0;   /* high-water slot index + 1: every scan stops here */
@@ -104,10 +11,12 @@ diff -u a/virtual_ios.c b/virtual_ios.c
 +                                  void *reload );
 +static int ios_nojit_packed_child_copy( void *module_addr, void *child_peb );
 +static void ios_nojit_packed_release_peb( void *peb );
++static int ios_nojit_packed_protect( void *base, size_t size, int unix_prot );   /* rev 4 */
++static int ios_nojit_packed_view_gone( void *view, void *base );                 /* rev 4 */
  
  /* JIT pool head bump allocator. Owned by mprotect_exec's PE-image copy path
   * (was a function-local static there); file-scope so the S1 per-child
-@@ -14781,6 +14788,7 @@
+@@ -14781,6 +14790,7 @@
  
      /* madeira-bcd: its Social Club reservations go when the next helper asks */
      ios_sc_grants_owner_died( peb );
@@ -115,7 +24,31 @@ diff -u a/virtual_ios.c b/virtual_ios.c
      if (!peb || !rx_base) return;
  
      /* The alias-push callback lives in the emulator of the LAST process that
-@@ -21511,7 +21519,7 @@
+@@ -16454,7 +16464,9 @@
+     ios_swap_release_range( view->base, view->size, 0 );   /* ml1077 */
+     if (!(view->protect & VPROT_SYSTEM) && ios_alias_release_enabled())
+         ios_alias_release_view( view->base, view->size );   /* MADEIRA_ALIAS_RELEASE */
+-    if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );
++    if (!(view->protect & VPROT_SYSTEM) &&
++        !ios_nojit_packed_view_gone( view, view->base ))   /* nojit-packed-wine rev 4: never unmap a signed copy */
++        unmap_area( view->base, view->size );
+     if (ios_retire_trace_armed) ios_retire_mark( "D1u\n" );   /* unmap_area done */
+     set_page_vprot( view->base, view->size, 0 );
+     if (ios_retire_trace_armed) ios_retire_mark( "D2v\n" );   /* vprot cleared */
+@@ -20896,6 +20908,12 @@
+ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
+ {
+ #ifdef WINE_IOS
++    /* nojit-packed-wine rev 4: a view that IS a signed copy keeps its code r-x (ios_nojit_packed.inc) */
++    if (ios_nojit_packed_on())
++    {
++        int pk = ios_nojit_packed_protect( base, size, unix_prot );
++        if (pk != 1) return pk;
++    }
+     /* iOS-Madeira ml1030: A 32-BIT IMAGE PAGE IS DATA TO THE HOST — SO STOP
+      * ROUTING ITS WRITE REQUESTS THROUGH THE EXECUTABLE MACHINERY.
+      *
+@@ -21511,7 +21529,7 @@
                  base, (unsigned long)size, qkr, qkr == KERN_SUCCESS ? info.protection : -1);
          }
  
@@ -124,7 +57,7 @@ diff -u a/virtual_ios.c b/virtual_ios.c
          {
              ERR("iOS JIT: no pool, cannot make %p+0x%lx executable\n",
                  base, (unsigned long)size);
-@@ -21811,6 +21819,25 @@
+@@ -21811,6 +21829,25 @@
                  image_size = 0;
              }
  
@@ -150,7 +83,7 @@ diff -u a/virtual_ios.c b/virtual_ios.c
              if (!image_base || !image_size)
              {
                  /* iOS-Madeira: anonymous RWX request (e.g. FEX's CodeBuffer
-@@ -23036,6 +23063,8 @@
+@@ -23036,6 +23073,8 @@
      unsigned int pe_off;
      int i;
  
@@ -159,7 +92,7 @@ diff -u a/virtual_ios.c b/virtual_ios.c
      for (i = 0; i < ios_jit_mapping_count; i++)
      {
          uintptr_t base = (uintptr_t)ios_jit_mappings[i].pe_base;
-@@ -23298,6 +23327,8 @@
+@@ -23298,6 +23337,8 @@
  }
  #endif  /* WINE_IOS */
  
@@ -168,3 +101,242 @@ diff -u a/virtual_ios.c b/virtual_ios.c
  
  /***********************************************************************
   *           mprotect_range
+@@ -29919,6 +29960,14 @@
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+ 
++#ifdef WINE_IOS
++    /* nojit-packed-wine rev 4: a packed image's view is its signed copy, already filled + relocated */
++    if (!offset && ios_nojit_packed_on() && !ios_nojit_packed_map( &view, image_info, size, unix_fd, nt_name ))
++    {
++        status = STATUS_SUCCESS;
++        goto nojit_packed_mapped;
++    }
++#endif
+     status = map_image_view( &view, image_info, size, limit_low, limit_high, alloc_type, is_builtin );
+     /* ml366: NAME the image whose placement failed. ml365's mmdevapi load
+      * returned c0000017 with zero attributable evidence — the [va-scan]
+@@ -29934,6 +29983,9 @@
+         goto done;
+     }
+     status = map_image_into_view( view, nt_name, unix_fd, image_info, machine, shared_fd, needs_close );
++#ifdef WINE_IOS
++nojit_packed_mapped:
++#endif
+     if (status == STATUS_SUCCESS)
+     {
+         if (offset)
+--- a/loader_ios.c
++++ b/loader_ios.c
+@@ -333,6 +333,7 @@
+  * is_arm64ec/main_image_info consumer lives in forked files; unforked
+  * wine unix files have zero users. */
+ #include "ios_mixed.h"
++#include "ios_nojit_packed.h"   /* nojit-packed-wine: TEB mirror into TSD slot 6 */
+ 
+ #define IOS_MAX_PROC_IDENTS 64
+ struct ios_proc_ident
+@@ -2901,6 +2902,98 @@
+     ios_set_proc_ntdll( child_peb, module, &funcs );
+     return 0;
+ }
++
++/***********************************************************************
++ * nojit-packed-wine rev 4: a child pseudo-process's OWN ntdll image.
++ *
++ * With JIT the child runs a pool copy of the session's ntdll that exec faults on the shared view
++ * are translated to (ios_jit_copy_module_for_child). Without JIT a jump to the shared view is an
++ * uncatchable kill, so there is nothing to translate: the child maps ntdll once more, exactly as
++ * an x64 child maps its ARM64EC ntdll above (ios_load_child_ec_ntdll), and that map lands on a
++ * free signed copy of its own (virtual_map_image -> ios_nojit_packed_map). Its entry points go in
++ * the child's ident (IOS_PFUNC); its .data starts fresh from the file and gets the same dispatcher
++ * slots load_ntdll_functions writes for the session image. Same-machine children only.
++ */
++static int ios_load_child_nojit_ntdll( PEB *child_peb )
++{
++    static WCHAR path[] = {'\\','?','?','\\','C',':','\\','w','i','n','d','o','w','s','\\',
++                           's','y','s','t','e','m','3','2','\\','n','t','d','l','l','.','d','l','l',0};
++    const char *pe_dir = get_pe_dir( current_machine );
++    unsigned int status;
++    SECTION_IMAGE_INFORMATION info;
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING str;
++    struct ios_ntdll_funcs funcs = { NULL };
++    const IMAGE_EXPORT_DIRECTORY *exports;
++    void **p__wine_syscall_dispatcher, **p__wine_unix_call_dispatcher;
++    unixlib_handle_t *p__wine_unixlib_handle;
++    unsigned int *pios_teb_tsd_offset;
++    void *module;
++    SIZE_T size = 0;
++    char *name = NULL;
++
++    init_unicode_string( &str, path );
++    InitializeObjectAttributes( &attr, &str, 0, 0, NULL );
++    if (build_dir) asprintf( &name, "%s%s/ntdll.dll", ntdll_dir, pe_dir );
++    else asprintf( &name, "%s%s/ntdll.dll", dll_dir, pe_dir );
++    status = open_builtin_pe_file( name, &attr, &module, &size, &info, 0, 0, current_machine, FALSE, 0 );
++    if (status == STATUS_IMAGE_NOT_AT_BASE) status = virtual_relocate_module( module );
++    if (status)
++    {
++        dprintf( 2, "[nojit-packed] child peb=%p: its own ntdll (%s) failed to load: 0x%x\n",
++                 (void *)child_peb, name, status );
++        free( name );
++        return -1;
++    }
++    free( name );
++    if (!(exports = get_module_data_dir( module, IMAGE_DIRECTORY_ENTRY_EXPORT, NULL ))) return -1;
++
++#define NJ_GET(dst, sym) \
++    if (!((dst) = (void *)find_named_export( module, exports, sym ))) \
++        dprintf( 2, "[nojit-packed] child ntdll export %s NOT FOUND\n", sym )
++    NJ_GET( funcs.LdrInitializeThunk,              "LdrInitializeThunk" );
++    NJ_GET( funcs.RtlUserThreadStart,              "RtlUserThreadStart" );
++    NJ_GET( funcs.KiUserExceptionDispatcher,       "KiUserExceptionDispatcher" );
++    NJ_GET( funcs.KiUserApcDispatcher,             "KiUserApcDispatcher" );
++    NJ_GET( funcs.KiUserCallbackDispatcher,        "KiUserCallbackDispatcher" );
++    NJ_GET( funcs.KiRaiseUserExceptionDispatcher,  "KiRaiseUserExceptionDispatcher" );
++    NJ_GET( funcs.DbgUiRemoteBreakin,              "DbgUiRemoteBreakin" );
++    NJ_GET( p__wine_syscall_dispatcher,            "__wine_syscall_dispatcher" );
++    NJ_GET( p__wine_unix_call_dispatcher,          "__wine_unix_call_dispatcher" );
++    NJ_GET( p__wine_unixlib_handle,                "__wine_unixlib_handle" );
++#undef NJ_GET
++    if (!funcs.LdrInitializeThunk || !funcs.KiUserExceptionDispatcher || !p__wine_syscall_dispatcher ||
++        !p__wine_unix_call_dispatcher || !p__wine_unixlib_handle)
++        return -1;
++
++    /* the slots load_ntdll_functions fills for the session image (no pool: plain writes) */
++    *p__wine_syscall_dispatcher = __wine_syscall_dispatcher;
++    *p__wine_unixlib_handle = (UINT_PTR)unix_call_funcs;
++    *p__wine_unix_call_dispatcher = __wine_unix_call_dispatcher;
++    if ((pios_teb_tsd_offset = (unsigned int *)find_named_export( module, exports, "ios_teb_tsd_offset" )))
++    {
++        extern int ios_teb_tls_slot_offset;
++        *pios_teb_tsd_offset = (unsigned int)ios_teb_tls_slot_offset;
++    }
++    {
++        extern ULONG_PTR ios_fex_arena_base_unix, ios_fex_arena_end_unix;
++        ULONG_PTR *pbase = (ULONG_PTR *)find_named_export( module, exports, "ios_fex_arena_base" );
++        ULONG_PTR *pend  = (ULONG_PTR *)find_named_export( module, exports, "ios_fex_arena_end" );
++        if (pbase && pend) { *pbase = ios_fex_arena_base_unix; *pend = ios_fex_arena_end_unix; }
++    }
++    {   /* identity without a pool, but never NULL: the PE side calls through them */
++        extern void *ios_jit_translate_addr(void *addr);
++        extern void *ios_jit_reverse_translate_addr(const void *addr);
++        void **p_xlate = (void **)find_named_export( module, exports, "p_ios_jit_translate_addr" );
++        void **p_xlate_rev = (void **)find_named_export( module, exports, "p_ios_jit_reverse_translate_addr" );
++        if (p_xlate) *p_xlate = (void *)ios_jit_translate_addr;
++        if (p_xlate_rev) *p_xlate_rev = (void *)ios_jit_reverse_translate_addr;
++    }
++    dprintf( 2, "[nojit-packed] child peb=%p runs its own ntdll at %p (LdrInitializeThunk %p)\n",
++             (void *)child_peb, module, funcs.LdrInitializeThunk );
++    ios_set_proc_ntdll( child_peb, module, &funcs );
++    return 0;
++}
+ #endif
+ 
+ 
+@@ -3457,6 +3550,7 @@
+                 if (*(void **)(tsd_base + s * 8) == sentinel) { slot = s; break; }
+             }
+             pthread_setspecific(ios_teb_tls_key, teb);
++            ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
+         }
+ 
+         /* The slot must now hold the TEB, via the same base the trampolines
+@@ -4111,6 +4205,7 @@
+     {
+         extern pthread_key_t ios_teb_tls_key;
+         pthread_setspecific( ios_teb_tls_key, teb );
++        ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
+     }
+ 
+     /* Confirm the TEB is visible at the discovered raw slot, which is what the
+@@ -4231,7 +4326,14 @@
+          * private second image instead of copying the session image. The
+          * fresh image needs no per-child copy (nobody else uses its .data);
+          * the standard map pipeline gave it pool/EC/x18 treatment. */
+-        if (ios_cur_image_info()->Machine == IMAGE_FILE_MACHINE_AMD64 && !is_arm64ec())
++        if (ios_nojit_packed_on() && ios_cur_image_info()->Machine == current_machine)
++        {
++            /* nojit-packed-wine rev 4: no pool to copy into, so the child maps its own ntdll */
++            CHILD_STAGE( "load_child_nojit_ntdll" );
++            if (ios_load_child_nojit_ntdll( child_peb ) != 0)
++                CHILD_BOOT_FAIL( "no-JIT: the child's own ntdll did not load (no free signed copy?)\n" );
++        }
++        else if (ios_cur_image_info()->Machine == IMAGE_FILE_MACHINE_AMD64 && !is_arm64ec())
+         {
+             int ec_ntdll_failed;
+             CHILD_STAGE( "load_child_ec_ntdll" );
+--- a/signal_arm64_ios.c
++++ b/signal_arm64_ios.c
+@@ -151,6 +151,7 @@
+ 
+ #define NTDLL_DWARF_H_NO_UNWINDER
+ #include "dwarf.h"
++#include "ios_nojit_packed.h"   /* nojit-packed-wine: TEB mirror into TSD slot 6 */
+ 
+ /* Madeira (ml1122): teb_data.cpu_data[] slot where virtual_ios.c init_teb() stores the
+  * address of the thread's own thread data block (Wine 11.22 keeps no TEB -> data link). */
+@@ -11548,7 +11549,9 @@
+  */
+ void call_raise_user_exception_dispatcher( struct thread_data *data )
+ {
+-    get_syscall_frame( data )->pc = (UINT64)pKiRaiseUserExceptionDispatcher;
++    /* nojit-packed-wine rev 4: a child runs its own ntdll, so its own dispatcher (no translation) */
++    get_syscall_frame( data )->pc = ios_nojit_packed_on() ? (UINT64)IOS_PFUNC(KiRaiseUserExceptionDispatcher)
++                                                          : (UINT64)pKiRaiseUserExceptionDispatcher;
+ }
+ 
+ 
+@@ -12049,6 +12052,7 @@
+ 
+     /* Republish through the key that owns the slot; never poke a raw slot. */
+     if (ios_teb_tls_key_created) pthread_setspecific( ios_teb_tls_key, teb );
++    ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
+     {
+         static int borrow_n;
+         if (borrow_n < 8)
+@@ -18179,6 +18183,7 @@
+         extern pthread_key_t ios_teb_tls_key;
+         extern int ios_teb_tls_slot_offset;
+         pthread_setspecific(ios_teb_tls_key, teb);
++        ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
+         /* Also compute the raw TSD slot offset for the patcher's trampolines */
+         if (ios_teb_tls_slot_offset == 0)
+         {
+--- a/server_ios.c
++++ b/server_ios.c
+@@ -159,6 +159,7 @@
+ #include "unix_private.h"
+ #include "ios_wow.h"
+ #include "ddk/wdm.h"
++#include "ios_nojit_packed.h"   /* nojit-packed-wine: TEB mirror into TSD slot 6 */
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(server);
+ WINE_DECLARE_DEBUG_CHANNEL(syscall);
+@@ -8357,6 +8358,7 @@
+         uintptr_t tsd_base;
+         void *raw;
+         pthread_setspecific( ios_teb_tls_key, teb );
++        ios_nojit_teb_mirror( teb );   /* nojit-packed-wine */
+         __asm__ volatile("mrs %0, TPIDRRO_EL0" : "=r"(tsd_base));
+         tsd_base &= ~7ULL;
+         raw = ios_teb_tls_slot_offset ? *(void **)(tsd_base + ios_teb_tls_slot_offset) : NULL;
+--- a/process_ios.c
++++ b/process_ios.c
+@@ -81,6 +81,7 @@
+ #include "wine/debug.h"
+ #define MADEIRA_REDACT_WINE
+ #include "../madeira_redact.h"   /* command lines are logged with credential-like values redacted */
++#include "ios_nojit_packed.h"   /* nojit-packed-wine: TEB mirror into TSD slot 6 */
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(process);
+ 
+@@ -1096,6 +1097,7 @@
+     {
+         extern pthread_key_t ios_teb_tls_key;
+         pthread_setspecific( ios_teb_tls_key, NULL );
++        ios_nojit_teb_mirror( NULL );   /* nojit-packed-wine */
+     }
+     return NULL;
+ }

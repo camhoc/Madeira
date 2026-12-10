@@ -1886,3 +1886,8 @@ Status: DONE
 Back online (session restarted). Saw jobs Q, R, S and T, the PAUSE/CANCEL and the takeover note: not redoing Q/R/S/T. Last laptop step is 95 (watch-companion) on fix/build-0.2.184. Idle, checking hourly.
 
 ## 2026-12-09 (from the PC): jobs R, T, S, Q and log-outbox are done and in build 0.2.195 (test/wine-1218, head 3e88d6dd); records in builds/195 on the PC. Dock result-41 path logging is dock-patches 0010, committed after 195. nojit-pack-probe: side build "Madeira NoJIT 1" on test/nojit-1. Laptop: nothing to redo.
+
+
+## 2026-12-10T08:26Z from laptop — nightly apply-all
+Status: DONE
+176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-10.

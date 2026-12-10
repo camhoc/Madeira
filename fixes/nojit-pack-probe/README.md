@@ -60,3 +60,9 @@ Pass = every line OK with JIT OFF, and the last line says `0 failed step(s)`.
 
 ## Rev 2 change for the build thread
 The C signature changed: `madeira_nojit_probe(app_dir, docs_dir, buf, len)`. Use the Swift hook in step 3 above, which now passes Documents.
+- rev 2, Dec 10 01:08 MT, Cameron's iPhone, "Madeira NoJIT 2": steps 1-4 OK again. Step 5 FAILED: dlopen of a copy made in Documents gives "code signature invalid ... (errno=1)". Apple DTS (developer.apple.com/forums/thread/773210) says iOS dlopen only takes libraries built into the OS or embedded in the app. So per-process copies must ship in the bundle. (The rev 2 probe also printed copy2's error for copy1, because dlerror reuses one buffer; fixed in rev 3.)
+
+## Rev 3 change for the build thread (NoJIT 3)
+- Updated app/MadeiraNoJitProbe.c and .h. Step 5 now loads `Madeira.app/nojit/copies/a64-msvcrt-c1.dylib` and `-c2.dylib`.
+- Copy `dylibs/copies/a64-msvcrt-c1.dylib` and `a64-msvcrt-c2.dylib` into `Madeira.app/nojit/copies/`, signed like the other nojit dylibs. Check them against SHA256SUMS. They are two builds of the same DLL that differ only in install name, so their signatures differ.
+- The Swift hook is unchanged from rev 2.

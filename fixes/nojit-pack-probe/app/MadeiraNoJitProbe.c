@@ -10,9 +10,9 @@
  *  1. JIT state: CS_DEBUGGED from csops (the test means something only when it is OFF).
  *  2. dlopen <app>/nojit/a64-msvcrt.dylib and a64-kernelbase.dylib (signed with the app).
  *  3. Find exports through the PE export table inside the packed image, call msvcrt strlen and abs natively.
- *  5. (nojit2) Per-process copies: Wine runs several Windows processes inside the one iOS process, and each needs its
- *     own copy of a DLL (code reaches its data PC-relative). Copy a64-msvcrt.dylib twice into Documents/nojit-copies/
- *     (APFS clone), dlopen both, check they are two images at two addresses whose .data is separate, call strlen in both.
+ *  5. Per-process copies: Wine runs several Windows processes inside the one iOS process, and each needs its own copy
+ *     of a DLL (code reaches its data PC-relative). Rev 3: load two bundled copies (nojit/copies/), check two images
+ *     with separate .data, call strlen in both. (Rev 2 copied into Documents at runtime: iOS refused, signature invalid.)
  *  4. TEB through x18-rewritten code: put a fake TEB in pthread TSD slot 6 (Apple leaves it unused "for Windows
  *     64-bit ABI interoperability"), call kernelbase GetLastError (original code: ldr w0, [x18, #0x68]).
  * Nothing here touches Wine, FEX or any game. Written for Madeira by camhawk's project, Dec 2026.
@@ -25,7 +25,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-#include <copyfile.h>
 #include <stdlib.h>
 
 extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
@@ -135,60 +134,50 @@ int madeira_nojit_probe(const char *app_dir, const char *docs_dir, char *buf, si
       fails += !ok;
     }
   }
-  // Step 5: two runtime copies of the same signed dylib, loaded from Documents.
-  if (docs_dir && *docs_dir) {
-    char src[1024], dir[1024], c1[1100], c2[1100];
-    snprintf(src, sizeof(src), "%s/nojit/a64-msvcrt.dylib", app_dir);
-    snprintf(dir, sizeof(dir), "%s/nojit-copies", docs_dir);
-    mkdir(dir, 0755);
-    snprintf(c1, sizeof(c1), "%s/msvcrt-copy1.dylib", dir);
-    snprintf(c2, sizeof(c2), "%s/msvcrt-copy2.dylib", dir);
-    unlink(c1);
-    unlink(c2);
-    int r1 = copyfile(src, c1, NULL, COPYFILE_ALL | COPYFILE_CLONE);
-    int r2 = copyfile(src, c2, NULL, COPYFILE_ALL | COPYFILE_CLONE);
-    if (r1 || r2) {
-      say(&p, &left, "[nojit-probe] FAIL copy dylib into Documents (%d %d)\n", r1, r2);
+  // Step 5 (rev 3): two copies of one DLL, each its own signed dylib shipped in the bundle (nojit/copies/). Rev 2
+  // proved iOS refuses a copy made at runtime in Documents ("code signature invalid", errno 1), matching Apple's
+  // rule that dlopen only takes libraries embedded in the app; so every per-process copy must ship in the bundle.
+  {
+    char c1[1100], c2[1100], e1[512] = "", e2[512] = "";
+    snprintf(c1, sizeof(c1), "%s/nojit/copies/a64-msvcrt-c1.dylib", app_dir);
+    snprintf(c2, sizeof(c2), "%s/nojit/copies/a64-msvcrt-c2.dylib", app_dir);
+    void *h1 = dlopen(c1, RTLD_NOW | RTLD_LOCAL);
+    if (!h1) snprintf(e1, sizeof(e1), "%s", dlerror());
+    void *h2 = dlopen(c2, RTLD_NOW | RTLD_LOCAL);
+    if (!h2) snprintf(e2, sizeof(e2), "%s", dlerror());
+    const uint8_t *i1 = h1 ? dlsym(h1, "madeira_pe_image") : NULL;
+    const uint8_t *i2 = h2 ? dlsym(h2, "madeira_pe_image") : NULL;
+    if (!i1 || !i2) {
+      say(&p, &left, "[nojit-probe] FAIL dlopen bundled copies: c1 %s | c2 %s\n", h1 ? "ok" : e1, h2 ? "ok" : e2);
       ++fails;
     } else {
-      void *h1 = dlopen(c1, RTLD_NOW | RTLD_LOCAL);
-      const char *e1 = h1 ? "" : dlerror();
-      void *h2 = dlopen(c2, RTLD_NOW | RTLD_LOCAL);
-      const char *e2 = h2 ? "" : dlerror();
-      const uint8_t *i1 = h1 ? dlsym(h1, "madeira_pe_image") : NULL;
-      const uint8_t *i2 = h2 ? dlsym(h2, "madeira_pe_image") : NULL;
-      if (!i1 || !i2) {
-        say(&p, &left, "[nojit-probe] FAIL dlopen copies from Documents: copy1 %s | copy2 %s\n", h1 ? "ok" : e1, h2 ? "ok" : e2);
-        ++fails;
-      } else {
-        size_t (*s1)(const char *) = (size_t (*)(const char *))pe_export(i1, "strlen");
-        size_t (*s2)(const char *) = (size_t (*)(const char *))pe_export(i2, "strlen");
-        // .data of each copy: the first writable section; write a marker in copy 1 and read it in copy 2.
-        uint32_t nt = *(const uint32_t *)(i1 + 0x3c);
-        uint16_t nsec = *(const uint16_t *)(i1 + nt + 6);
-        uint16_t optsz = *(const uint16_t *)(i1 + nt + 20);
-        const uint8_t *sec = i1 + nt + 24 + optsz;
-        uint32_t data_rva = 0;
-        for (int k = 0; k < nsec; ++k, sec += 40)
-          if (*(const uint32_t *)(sec + 36) & 0x80000000u) { data_rva = *(const uint32_t *)(sec + 12); break; }
-        int separate = 0;
-        if (data_rva) {
-          volatile uint32_t *d1 = (volatile uint32_t *)(i1 + data_rva), *d2 = (volatile uint32_t *)(i2 + data_rva);
-          uint32_t keep1 = *d1, keep2 = *d2;
-          *d1 = 0x4D414445;
-          *d2 = 0x12345678;
-          separate = *d1 == 0x4D414445 && *d2 == 0x12345678;
-          *d1 = keep1;
-          *d2 = keep2;
-        }
-        size_t n1 = s1 ? s1("one") : 0, n2 = s2 ? s2("copy2") : 0;
-        int ok = i1 != i2 && separate && n1 == 3 && n2 == 5;
-        say(&p, &left, "[nojit-probe] %s two copies from Documents: images %p and %p, .data separate=%d, strlen %zu/%zu\n",
-            ok ? "OK" : "FAIL", (const void *)i1, (const void *)i2, separate, n1, n2);
-        fails += !ok;
+      size_t (*s1)(const char *) = (size_t (*)(const char *))pe_export(i1, "strlen");
+      size_t (*s2)(const char *) = (size_t (*)(const char *))pe_export(i2, "strlen");
+      uint32_t nt = *(const uint32_t *)(i1 + 0x3c);
+      uint16_t nsec = *(const uint16_t *)(i1 + nt + 6);
+      uint16_t optsz = *(const uint16_t *)(i1 + nt + 20);
+      const uint8_t *sec = i1 + nt + 24 + optsz;
+      uint32_t data_rva = 0;
+      for (int k = 0; k < nsec; ++k, sec += 40)
+        if (*(const uint32_t *)(sec + 36) & 0x80000000u) { data_rva = *(const uint32_t *)(sec + 12); break; }
+      int separate = 0;
+      if (data_rva && i1 != i2) {
+        volatile uint32_t *d1 = (volatile uint32_t *)(i1 + data_rva), *d2 = (volatile uint32_t *)(i2 + data_rva);
+        uint32_t keep1 = *d1, keep2 = *d2;
+        *d1 = 0x4D414445;
+        *d2 = 0x12345678;
+        separate = *d1 == 0x4D414445 && *d2 == 0x12345678;
+        *d1 = keep1;
+        *d2 = keep2;
       }
+      size_t n1 = s1 ? s1("one") : 0, n2 = s2 ? s2("copy2") : 0;
+      int ok = i1 != i2 && separate && n1 == 3 && n2 == 5;
+      say(&p, &left, "[nojit-probe] %s two bundled copies: images %p and %p, .data separate=%d, strlen %zu/%zu\n",
+          ok ? "OK" : "FAIL", (const void *)i1, (const void *)i2, separate, n1, n2);
+      fails += !ok;
     }
   }
+  (void)docs_dir;
   say(&p, &left, "[nojit-probe] done: %d failed step(s)\n", fails);
   return fails;
 }

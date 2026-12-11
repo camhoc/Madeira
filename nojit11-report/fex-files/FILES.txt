@@ -1,0 +1,21 @@
+FEX files as they are in the PC build tree (NoJIT 10): commit a43e0b919bf0d44ce4e5e30fee50b436db56da0a + build/fex-patches (37, test/nojit-10)
+
+43020099beb7d43eb74ba151b26639ede3729c3258d25be5934886327252a58c  FEXCore/Source/CMakeLists.txt
+3f7815d813fa96dc48e4a58cafc5e72f210fd62230946c3ed78c34a8156732d2  FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+b23b8a714a668867c4833a393615afa762952068ebbe3aad84816329452670e0  FEXCore/Source/Interface/Core/CPUBackend.cpp
+60648a45b371e324d8eddd730fed868de0b8f35d290b57050a267673efe9c4a2  FEXCore/Source/Interface/Core/Core.cpp
+9d662037095334725e380ccdb11240415afa9c77c8ef0c5c2f5e574f0b12b9ee  FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+5ce7f9cd3f2099f3213d125c5ca4299861300a623e0fa3bea47fc7b5177d4ad0  FEXCore/Source/Interface/Core/SharedCodeBufferManager.h
+a4a8054598dfc088a4adb09e09fe4725952049408f0fa634f4dfd03b03aa9bc0  FEXCore/include/FEXCore/Core/CoreState.h
+6f3d6ea80057222d6ff5874352bb1baa27a90a4ac926bb0819c8f38add034962  Source/Windows/ARM64EC/CMakeLists.txt
+248ca5f4d68b843b614a2e24a53f67244c8a01a45e93d3b39349f25a9ee52706  Source/Windows/ARM64EC/Module.S
+6984fe6d12a9e5f0ae82740632b0f76cf7bdf33ecaa5c96968e98b4f95dcd459  Source/Windows/ARM64EC/Module.cpp
+
+in the patch but not in our tree (new files the patch adds):
+FEXCore/Source/Interface/Core/Interp/InterpAccess.h
+FEXCore/Source/Interface/Core/Interp/InterpCore.cpp
+FEXCore/Source/Interface/Core/Interp/InterpCore.h
+FEXCore/Source/Interface/Core/Interp/InterpExec.cpp
+FEXCore/Source/Interface/Core/Interp/InterpFallback.cpp
+FEXCore/Source/Interface/Core/Interp/InterpHelpers.h
+FEXCore/Source/Interface/Core/Interp/InterpVector.cpp

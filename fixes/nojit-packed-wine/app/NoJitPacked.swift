@@ -32,6 +32,11 @@ enum NoJitPacked {
     static func exportEnv() {
         setenv("MADEIRA_NOJIT_PACKED", "1", 1)
         setenv("MADEIRA_NOJIT_DIR", dir, 1)
+        // NoJIT 8: the arm64_ Common-Controls 6.0 entry points at the ARM64EC comctl32_v6, which a native
+        // ARM64 process can't load (winemine: "Loading library comctl32.dll ... failed (error c000007b)").
+        // The no-JIT side build runs only native ARM64 programs, so it leaves that entry out (the seed
+        // removes the old one first) and comctl32 v5 from aarch64-windows is used.
+        setenv("MADEIRA_WINSXS_COMCTL_NATIVE", "0", 1)
         for name in ["WINE_IOS_JIT_RX", "WINE_IOS_JIT_RW", "WINE_IOS_JIT_SIZE", "WINE_IOS_JIT_HOLE",
                      "WINE_IOS_JIT_HOLE2", "WINE_IOS_JIT_TAIL_REGION"] {
             unsetenv(name)

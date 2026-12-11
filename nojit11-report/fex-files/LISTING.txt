@@ -1,0 +1,14 @@
+ls -R of every Interpreter/ and Interp/ folder in our FEX tree (a43e0b91 + our patches), build folders and External/ left out
+
+FEXCore/Source/Interface/Core/Interpreter:
+Fallbacks
+InterpreterOps.h
+
+FEXCore/Source/Interface/Core/Interpreter/Fallbacks:
+F80Fallbacks.h
+FallbackOpHandler.h
+InterpreterFallbacks.cpp
+StringCompareFallbacks.cpp
+VectorFallbacks.h
+
+Interp/ folders: 0

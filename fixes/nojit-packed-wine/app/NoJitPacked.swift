@@ -16,6 +16,12 @@ enum NoJitPacked {
             && FileManager.default.fileExists(atPath: dir + "/manifest.txt")
     }
 
+    /// NoJIT 9 (rev 3 app): the test session is not a library game, so the library stayed on screen over
+    /// the Wine desktop and took every touch ("[tap] ... on the library"). shown = true puts ContentView's
+    /// full-screen session view up for it, as a library game does.
+    final class Session: ObservableObject { @Published var shown = false }
+    static let session = Session()
+
     /// Asks ContentView to start the Minesweeper test; the value says who asked (for the log).
     static let testRequests = PassthroughSubject<String, Never>()
     private static var autostartDone = false

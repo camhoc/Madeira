@@ -79,6 +79,28 @@ P.append(("""    private func configuredDesktopSize(default def: (Int, Int)) -> 
     }
 
     private func configuredDesktopSize(default def: (Int, Int)) -> (Int, Int) {"""))
+# rev 3 (NoJIT 10): the test session gets the full-screen session view, like a library game.
+P.append(("""    @ObservedObject private var library = LibraryModel.shared
+    /// ADR-0036: a Wine Linux game's surface, presented over the library.""",
+"""    @ObservedObject private var library = LibraryModel.shared
+    @ObservedObject private var noJitSession = NoJitPacked.session   // nojit-packed-wine: test session view
+    /// ADR-0036: a Wine Linux game's surface, presented over the library."""))
+P.append(("""        ContentNavigation(stack: !(library.enabled && library.current == nil)) {
+            Group {
+                if library.enabled && library.current != nil {""",
+"""        ContentNavigation(stack: !(library.enabled && library.current == nil && !noJitSession.shown)) {
+            Group {
+                if library.enabled && (library.current != nil || noJitSession.shown) {   // nojit-packed-wine"""))
+P.append(("""                library.refreshFlag()
+                if library.enabled && library.current == nil { MetalHostView.shared.isHidden = true }""",
+"""                library.refreshFlag()
+                if library.enabled && library.current == nil && !noJitSession.shown { MetalHostView.shared.isHidden = true }"""))
+P.append(("""        logStore.log("[nojit-packed] NoJIT test (\\(why)): explorer /desktop + winemine.exe with JIT off", level: .success)
+        runWineFullSequence()""",
+"""        logStore.log("[nojit-packed] NoJIT test (\\(why)): explorer /desktop + winemine.exe with JIT off", level: .success)
+        NoJitPacked.session.shown = true   // rev 3: full-screen session view, touches go to Wine
+        MetalHostView.shared.isHidden = false
+        runWineFullSequence()"""))
 for o, n in P:
     c = s.count(o)
     if c != 1: sys.exit(f'anchor found {c} times:\n{o[:200]}')

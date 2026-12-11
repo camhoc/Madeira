@@ -33,3 +33,13 @@ dst = os.path.join(root, "build/wine-pe")
 shutil.copy2(os.path.join(HERE, "files/build/wine-pe/build-optin-dlls.sh"), dst)
 shutil.copytree(os.path.join(HERE, "files/build/wine-pe/bcd-patches"), os.path.join(dst, "bcd-patches"), dirs_exist_ok=True)
 print("bcd-optin-dlls: applied (WineProcessBridge.m: 3 edits; build/wine-pe/build-optin-dlls.sh + bcd-patches/)")
+# The settings catalog is generated from the getenv() reads, so the two new keys (env.MADEIRA_OPTIN_DLLS,
+# env.MADEIRA_WINTYPES) need it regenerated, or gen-config-catalog.py --check fails (build thread, Dec 11).
+gen = os.path.join(root, "build/tools/gen-config-catalog.py")
+if os.path.exists(gen):
+    import subprocess
+    rc = subprocess.call([sys.executable, gen])
+    print("bcd-optin-dlls: ConfigCatalog.generated.swift regenerated" if rc == 0 else
+          "bcd-optin-dlls: WARNING gen-config-catalog.py failed (rc %d); run it by hand" % rc)
+else:
+    print("bcd-optin-dlls: no build/tools/gen-config-catalog.py; regenerate the settings catalog by hand")

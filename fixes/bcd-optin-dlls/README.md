@@ -63,7 +63,8 @@ session already. Same for most OPTIN_DLLS names. The importer now counts those l
 ## How to apply (build thread)
 1. `python3 pending-prs/bcd-optin-dlls/apply.py --check <tree>` then `apply.py <tree>`: 3 anchor edits in
    app/Madeira/WineProcessBridge.m (the function, one call after the farm pass, two unsetenv at session end) and copies
-   build/wine-pe/build-optin-dlls.sh + build/wine-pe/bcd-patches/. Anchors checked Dec 11: found once each in public 181
+   build/wine-pe/build-optin-dlls.sh + build/wine-pe/bcd-patches/, then regenerates ConfigCatalog.generated.swift
+   (gen-config-catalog.py; without it --check fails on the 2 new keys, found by the build thread's compile check). Anchors checked Dec 11: found once each in public 181
    and in willfaust/Madeira main fbad430. Refuses to change anything if an anchor is missing; safe to run twice.
 2. After build-modules.sh: `build/wine-pe/build-optin-dlls.sh`. It prints what it skipped. The IPA must carry the new
    arm64ec-windows/*-optin.dll files (same folder as every other farm DLL).
@@ -82,14 +83,20 @@ Football Manager 2020 (1100600):  env.MADEIRA_OPTIN_DLLS = avicap32
 MECCHA CHAMELEON (4704690):       env.MADEIRA_OPTIN_DLLS = combase
 Forza Horizon 4 (1293830):        env.MADEIRA_OPTIN_DLLS = gamingtcui   (BCD also listed dxva2, which already ships)
 ```
-Rotfront stays held: it asks for dbgcore, and our build already ships its OWN dbgcore-optin.dll (fix dbgcore-optin,
-183) with its own switch. The reader never links or removes dbgcore-optin.dll, so the two cannot fight (added Dec 11
+Rotfront (4502770): BCD's dbgcore becomes OUR existing switch `dbgcore = stub` (our own dbgcore-optin.dll, fix
+dbgcore-optin, 183; WineProcessBridge.m:1461 in build 200 per the build thread). 105 lists in all. The reader never links or removes dbgcore-optin.dll, so the two cannot fight (added Dec 11
 after the real listing showed the file).
 On a build without this fix these lines do nothing (an env value nobody reads). 18 more BCD rules are "covered": they
 asked only for DLLs our farm already ships, so nothing is imported for them. The farm list the importer used is
 farm-listing-used.txt = the real arm64ec-windows of the 199 IPA (build 200 is identical). Note: 199/200 do NOT have
 gamingtcui (187/188 did), so gamingtcui is now in build-optin-dlls.sh's list. The 198 IPA (717 files) already ships
 evr, mfplay, avicap32, xpsprint, ntdsapi and gamingtcui as plain DLLs; on a 198-based tree the script skips them.
+
+## Compile check (build thread, Dec 11, PC, test/batch1-200 scratch copy, branch test/bcd-optin-dlls 96e521d4)
+WineProcessBridge.m: 0 errors, the same 2 warnings as without the port (file compiled alone, no app link).
+build-optin-dlls.sh against build 200's 432-file folder, rc 0: mfplay, avicap32, xpsprint, ntdsapi, gamingtcui,
+combase (2 edits, BCD verify OK, 355 exports), dxdiagn (3 edits, verify OK) built as -optin; evr and bluetoothapis
+skipped (already ship); no missing-import warnings. Catalog --check failed -> apply.py now regenerates it.
 
 ## Status
 - Dec 11: apply.py replaces the 181-based diff; anchors found in 181 and upstream fbad430. BCD's combase and dxdiagn

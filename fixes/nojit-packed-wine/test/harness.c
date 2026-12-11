@@ -46,7 +46,17 @@ static void *fake_dlopen(const char *path, int mode){ int fd=open(path,O_RDONLY)
 typedef unsigned char BYTE;
 typedef size_t SIZE_T;
 typedef struct { unsigned short Length, MaximumLength; unsigned short *Buffer; } UNICODE_STRING;
-struct pe_image_info { unsigned short machine; };
+struct file_view;
+struct pe_image_info { unsigned short machine; unsigned int entry_point; };
+typedef unsigned int UINT; typedef unsigned long ULONG;
+typedef struct { uint32_t VirtualAddress, Size; } IMAGE_DATA_DIRECTORY;
+typedef struct { uint32_t Signature; } IMAGE_NT_HEADERS;
+#define IMAGE_FILE_MACHINE_AMD64 0x8664
+#define IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG 10
+static int ec_ranges_calls;
+static IMAGE_DATA_DIRECTORY ec_dir;
+static IMAGE_DATA_DIRECTORY *get_data_dir( IMAGE_NT_HEADERS *nt, SIZE_T total_size, ULONG dir ){ char *n=(char*)nt; ec_dir=*(IMAGE_DATA_DIRECTORY*)(n+0x18+0x70+dir*8); return ec_dir.VirtualAddress?&ec_dir:NULL; }
+static void update_arm64ec_ranges( struct file_view *view, IMAGE_NT_HEADERS *nt, const IMAGE_DATA_DIRECTORY *dir, UINT *entry_point ){ ec_ranges_calls++; }
 struct file_view { void *base; size_t size; unsigned int protect; };
 #define IMAGE_FILE_MACHINE_ARM64 0xaa64
 #define SEC_IMAGE 0x1000000
@@ -117,6 +127,13 @@ static int rev4(const char *pefile)
     ios_nojit_packed_release_peb((void*)0x3333); cur_peb=(void*)0x4444;
     r=ios_nojit_packed_map(&v1,&ii,isz,fd,NULL); printf("map after peb release r=%d unmapped=%d\n",r,unmapped); if(r||unmapped) bad++;
     printf("REV4 %s (%d bad)\n", bad?"FAILED":"PASSED", bad); free(f);
+    if (getenv("EC_PE")) {   /* rev 5: an ARM64EC image (manifest arch ec) */
+        int efd=open(getenv("EC_PE"),O_RDONLY); struct pe_image_info ei={0x8664,0}; struct file_view *ev;
+        unsigned char eh[0x1000]; pread(efd,eh,sizeof eh,0); uint32_t elf=*(uint32_t*)(eh+0x3c);
+        int er=ios_nojit_packed_map(&ev,&ei,*(uint32_t*)(eh+elf+0x50),efd,NULL);
+        printf("EC map r=%d ec_ranges_calls=%d %s\n",er,ec_ranges_calls,(!er&&ec_ranges_calls==1)?"PASSED":"FAILED");
+        if (er||ec_ranges_calls!=1) bad++;
+    }
     return bad;
 }
 int main(int argc, char **argv)

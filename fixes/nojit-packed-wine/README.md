@@ -4,7 +4,7 @@ off: env.MADEIRA_NOJIT_PACKED = 0
 test-default: on in the no-JIT SIDE BUILD only (NoJitPacked.on falls back to madeira_nojit_probe_build(), and needs Madeira.app/nojit/manifest.txt); off in nightly (no define, no nojit folder)
 games: none (engine: no-JIT step A, ARM64 Windows programs with JIT off)
 retest: none (side build only)
-status: rev 4 written Dec 10 (view = signed copy, own ntdll per child); host test passes (test/harness.c, rev 2 + rev 4 cases); rev 4 Wine hooks not compiled yet (NoJIT 7 is the compile check); NoJIT 4-6 ran on device (see below)
+status: STEP A DONE Dec 10: Minesweeper (ARM64) playable with JIT off on NoJIT 10 (iPad). Side builds only.
 
 # No-JIT step A: Wine runs ARM64 Windows modules from signed copies in the app
 
@@ -67,3 +67,30 @@ env.MADEIRA_NOJIT_PACKED = 0
 - ARM64EC images keep the rev 2 path (not packed in this build anyway). All of it only when env MADEIRA_NOJIT_PACKED=1; the old rev 2 code is still there for anything rev 4 does not take.
 - Host test: test/harness.c `./h view.img d <aarch64 ntdll.dll>`: 195/195 relocations right, protect skips code, 2 copies then refusal, unmap frees, peb release + stale view removal. PASSED.
 - Build: same steps as before, `--copies 8` (each process now needs its own ntdll copy too; 8 is a guess, the log says `no free signed copy` if it runs short). Version 0.2.195-nojit7.
+
+## NoJIT 7 result (Dec 10, iPad 17:12) and the pack fix for NoJIT 8
+- Rev 4 worked: 46 modules mapped AS signed copies, three processes (explorer, services, a second child) each ran their own ntdll copy, a dead process's copies were freed and reused (log nojit7-madeira-log.txt).
+- Wall: `map ... cryptbase.dll: no free signed copy`. cryptbase is loaded with LoadLibrary (advapi32), so the import closure missed it and it shipped ONE copy; explorer held it, the third process's load fell back to the normal map and the jump into it was the same CODESIGNING kill (Madeira-2026-12-10-171215.ips).
+- Fix (tools/nojit-pack.py only, no Wine/app change): common set = import closure of the start-up exes PLUS a list of DLLs Wine loads at run time (DYNAMIC, 82 files, ~65 MB); defaults now --copies 8 for that set and --copies-rest 2 for everything else. Measured on 181's files: about 620 MB of copies.
+
+## NoJIT 8 result (Dec 10, iPad, JIT off) and the fix for NoJIT 9
+- Got further again: no crash, 57 modules mapped as signed copies, no "no signed copy" line, the Windows desktop showed (~100 s). Minesweeper did not open: `import_dll Loading library comctl32.dll (which is needed by L"C:\windows\system32\winemine.exe") failed (error c000007b)` (also in explorer, line 905).
+- Cause (from code + log, no log line names the file loaded): the app seeds `[WineProc] winsxs: 64-bit Common-Controls 6.0 seeded (arm64_, ARM64EC comctl32_v6, native ARM64 session)` (comctl-v6-native-target, 188). winemine's manifest asks for Common-Controls 6.0, actctx finds that arm64_ entry, and its file is the ARM64EC (machine AMD64) comctl32_v6, which a native ARM64 process can't load = c000007b. No `[nojit-packed] map` line for comctl32 because rev 4 only takes ARM64 images.
+- Fix: NoJitPacked.exportEnv sets MADEIRA_WINSXS_COMCTL_NATIVE=0 (the existing off switch of comctl-v6-native-target), so the no-JIT build leaves that entry out and comctl32 v5 (aarch64-windows, packed x8) is used. App-only change; Wine and the pack are unchanged.
+
+## NoJIT 9 result (Dec 10, iPad, JIT off): MINESWEEPER OPENS. Fix for NoJIT 10: input
+- With JIT off: no .ips, 65 signed copies, comctl32 loaded as a signed copy. The WineMine window shows its menu, its counters and a 9x9 grid.
+- Taps did not reach it: `[tap] PlatformGroupContainer at 81,156 (6%,19%) on the library`, and the tap hook answered "needs a running game". ContentView shows the full-screen sessionBody only while `library.current != nil` (a library game). The test session isn't one, so the library stayed up over the Wine surface and took the touches.
+- Fix (app only, edit_cv.py + edit_hooks_cmd.py rev 3, NoJitPacked.swift): `NoJitPacked.session.shown` is set when the test starts. ContentView then shows sessionBody for it (and doesn't hide MetalHostView on resume), and the key/tap test hooks accept it. Wine and the pack are unchanged.
+
+## NoJIT 10 result (Dec 10, iPad, JIT off): MINESWEEPER PLAYABLE
+- The finger works trackpad-style: a drag moves the pointer and a tap opens a square ("1"). The timer runs, and F2 sent through the test hook starts a new game. Touches go to MetalBackedView. No .ips, 65 signed copies (nojit10-madeira-log.txt, nojit10-tile-open.jpg). The controller was not tried.
+- So step A is done: an ARM64 Windows program runs and plays in Madeira with JIT off, with every Windows module running from code signed into the app.
+
+## Step B (x64 through the interpreter), B1 written Dec 10 (rev 5, not built)
+Plan: plans/nojit-step-b-x64-plan.md.
+- src/ios_nojit_packed.inc rev 5: ios_nojit_packed_map also takes ARM64EC images (machine AMD64 with .hexpthk/.a64xrm, manifest arch `ec`). After the fill it runs update_arm64ec_ranges, as map_image_into_view does, so the EC code bitmap and the entry point are right. Pure x64 images keep the normal map, because the interpreter only reads them. Harness: `EC_PE=<arm64ec ntdll.dll> ./h ...` maps arm64ec ntdll as a signed copy (628 relocations) and calls the EC ranges once. PASSED.
+- tools/pe2dylib.py: also retargets FEX's hand-written TEB read (Module.S `mrs xN, TPIDRRO_EL0; and xN, xN, #~7; ldr xN, [xN, #0x898]`; Wine patches that placeholder at load today) to TSD slot 6.
+- tools/nojit-pack.py: ARM64EC common set = same roots + DYNAMIC + xtajit64.dll. New flags --ec-copies / --ec-copies-rest (0 = not packed). Dry run on 181's arm64ec-windows, 1 copy: 77 modules, 79 MB, checkdylib 0 bad on all 77. SKIPPED: xtajit64.dll (FEX itself) and winemetal.dll, both linked with 4K sections. FEX must be linked with `-Wl,--section-alignment=0x10000` (build thread).
+- Sizes: ARM64EC common set ~85 MB per copy. Suggested for the x64 side build: aarch64 as now (8/2) + `--ec-copies 6 --ec-copies-rest 0`, which comes to about 1.1 GB of copies in total.
+- Not testable alone: FEX (xtajit64) currently makes its JIT dispatcher at process start, which needs executable memory. B2 (FEX interpreter mode in the ARM64EC frontend, plus signed glue in Module.S) comes first. See HANDOFF-STEP-B.md.

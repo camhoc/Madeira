@@ -1,0 +1,5052 @@
+diff --git a/FEXCore/Source/CMakeLists.txt b/FEXCore/Source/CMakeLists.txt
+index 40b921444..b8c68425c 100644
+--- a/FEXCore/Source/CMakeLists.txt
++++ b/FEXCore/Source/CMakeLists.txt
+@@ -36,6 +36,10 @@ set(SRCS
+   Interface/Core/Interpreter/Fallbacks/InterpreterFallbacks.cpp
+   Interface/Core/Interpreter/Fallbacks/StringCompareFallbacks.cpp
+   Interface/Core/JIT/JIT.cpp
++  Interface/Core/Interp/InterpCore.cpp
++  Interface/Core/Interp/InterpExec.cpp
++  Interface/Core/Interp/InterpVector.cpp
++  Interface/Core/Interp/InterpFallback.cpp
+   Interface/Core/JIT/ALUOps.cpp
+   Interface/Core/JIT/AtomicOps.cpp
+   Interface/Core/JIT/BranchOps.cpp
+diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+index 0cf5d2c65..88c92bf7a 100644
+--- a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
++++ b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+@@ -2,6 +2,7 @@
+ #include "Interface/Core/ArchHelpers/Arm64Emitter.h"
+ #include "Interface/Core/Dispatcher/Dispatcher.h"
+ #include "Interface/Context/Context.h"
++#include "Interface/Core/Interp/InterpCore.h"
+ 
+ #include <FEXCore/Core/CoreState.h>
+ #include <FEXCore/Core/X86Enums.h>
+@@ -20,6 +21,7 @@
+ #endif
+ 
+ #include <array>
++#include <span>
+ #include <tuple>
+ #include <utility>
+ 
+@@ -405,6 +407,25 @@ namespace x32 {
+     ARMEmitter::VReg::v29, ARMEmitter::VReg::v30, ARMEmitter::VReg::v31};
+ } // namespace x32
+ 
++// Madeira no-JIT: the SRA part of Dispatcher::MakeSignalDelegatorConfig, for a process without a dispatcher.
++FEXCore::SignalDelegatorConfig MakeInterpSignalDelegatorConfig(bool Is64Bit) {
++  const std::span<const ARMEmitter::Register> GPRs = Is64Bit ? std::span<const ARMEmitter::Register> {x64::SRA} :
++                                                               std::span<const ARMEmitter::Register> {x32::SRA};
++  const std::span<const ARMEmitter::VRegister> FPRs = Is64Bit ? std::span<const ARMEmitter::VRegister> {x64::SRAFPR} :
++                                                                std::span<const ARMEmitter::VRegister> {x32::SRAFPR};
++  FEXCore::SignalDelegatorConfig Config {};
++  // PF/AF are the final two SRA registers. We only want GPRs
++  Config.SRAGPRCount = uint16_t(GPRs.size() - 2);
++  Config.SRAFPRCount = uint16_t(FPRs.size());
++  for (size_t i = 0; i < Config.SRAGPRCount; ++i) {
++    Config.SRAGPRMapping[i] = GPRs[i].Idx();
++  }
++  for (size_t i = 0; i < Config.SRAFPRCount; ++i) {
++    Config.SRAFPRMapping[i] = FPRs[i].Idx();
++  }
++  return Config;
++}
++
+ // We want vixl to not allocate a default buffer. Jit and dispatcher will manually create one.
+ Arm64Emitter::Arm64Emitter(FEXCore::Context::ContextImpl* ctx, void* EmissionPtr, size_t size)
+   : Emitter(static_cast<uint8_t*>(EmissionPtr), size)
+diff --git a/FEXCore/Source/Interface/Core/CPUBackend.cpp b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+index 05895e90d..9ed934c84 100644
+--- a/FEXCore/Source/Interface/Core/CPUBackend.cpp
++++ b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: MIT
++#include "Interface/Core/Interp/InterpCore.h"
+ #include "FEXCore/Config/Config.h"
+ #include "Interface/Context/Context.h"
+ #include "Interface/Core/CPUBackend.h"
+@@ -507,7 +508,10 @@ namespace CPU {
+ 
+   CodeBuffer::CodeBuffer(size_t Size)
+     : AllocatedSize(Size) {
+-    Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, true));
++    // Madeira no-JIT: the interpreter never runs code from a code buffer (it only keeps one for the lookup cache and
++    // IsAddressInCodeBuffer bookkeeping), and a no-JIT process cannot have executable memory: ask for plain RW.
++    const bool Exec = !FEXCore::CPU::InterpreterEnabled();
++    Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, Exec));
+ #ifdef FEX_IOS_HOST
+     /* iOS-Madeira ml364: exec allocations come from the finite JIT pool, and
+      * ml363 died exactly here — the pool was exhausted (bump 858/896MB,
+@@ -519,7 +523,7 @@ namespace CPU {
+      * fault pipeline reports it instead of a random-looking wild write. */
+     while (!Ptr && Size > 0x100000) {
+       Size >>= 1;
+-      Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, true));
++      Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, Exec));
+     }
+     if (Ptr && Size != AllocatedSize) {
+       LogMan::Msg::EFmt("[code-buffer] rev=ml364 exec alloc degraded 0x{:x} -> 0x{:x} (pool pressure)", AllocatedSize, Size);
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 8884ec062..4aee157fa 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -9,6 +9,7 @@ $end_info$
+ */
+ 
+ #include <new>
++#include "Interface/Core/Interp/InterpCore.h"
+ #include <cstdint>
+ #ifdef ZYDIS_DISASSEMBLER
+ #include <Zydis/Zydis.h>
+@@ -136,6 +137,16 @@ ContextImpl::ContextImpl(const FEXCore::HostFeatures& Features)
+   : HostFeatures {Features}
+   , CPUID {this}
+   , CodeCache {*this} {
++  if (FEXCore::CPU::InterpreterEnabled()) {
++    // Madeira no-JIT: the interpreter emulates only plain 128-bit ASIMD, so make FEX generate IR without SVE,
++    // AFP, RPRES and the optional extensions the interpreter does not implement.
++    HostFeatures.SupportsSVE128 = 0;
++    HostFeatures.SupportsSVE256 = 0;
++    HostFeatures.SupportsSVEBitPerm = 0;
++    HostFeatures.SupportsAFP = 0;
++    HostFeatures.SupportsRPRES = 0;
++    HostFeatures.SupportsFCMA = 0;
++  }
+   if (!Config.Is64BitMode()) {
+     // When operating in 32-bit mode, the virtual memory we care about is only the lower 32-bits.
+     Config.VirtualMemSize = 1ULL << 32;
+@@ -461,10 +472,16 @@ void ContextImpl::SetFlagsFromCompactedEFLAGS(FEXCore::Core::InternalThreadState
+ 
+ bool ContextImpl::InitCore() {
+   // Initialize the CPU core signal handlers & DispatcherConfig
+-  Dispatcher = FEXCore::CPU::Dispatcher::Create(this);
++  if (FEXCore::CPU::InterpreterEnabled()) {
++    // Madeira no-JIT (env.MADEIRA_NOJIT = 1): no dispatcher. It is generated code, and a no-JIT process has no
++    // executable memory to put it in. The SRA layout the frontends read comes from the emitter's static tables.
++    SignalDelegation->SetConfig(FEXCore::CPU::MakeInterpSignalDelegatorConfig(Config.Is64BitMode));
++  } else {
++    Dispatcher = FEXCore::CPU::Dispatcher::Create(this);
+ 
+-  // Set up the SignalDelegator config since core is initialized.
+-  SignalDelegation->SetConfig(Dispatcher->MakeSignalDelegatorConfig());
++    // Set up the SignalDelegator config since core is initialized.
++    SignalDelegation->SetConfig(Dispatcher->MakeSignalDelegatorConfig());
++  }
+ 
+ #if defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
+   // WOW64 always needs the interrupt fault check to be enabled.
+@@ -490,6 +507,10 @@ bool ContextImpl::InitCore() {
+ }
+ 
+ void ContextImpl::HandleCallback(FEXCore::Core::InternalThreadState* Thread, uint64_t RIP) {
++  if (FEXCore::CPU::InterpreterEnabled()) {
++    static_cast<FEXCore::CPU::InterpCore*>(Thread->CPUBackend.get())->RunCallback(RIP);
++    return;
++  }
+   static_cast<ContextImpl*>(Thread->CTX)->Dispatcher->ExecuteJITCallback(Thread->CurrentFrame, RIP);
+ }
+ 
+@@ -497,6 +518,11 @@ void ContextImpl::ExecuteThread(FEXCore::Core::InternalThreadState* Thread) {
+   // Update the thread pointer for Thunk return to the latest.
+   Thread->CurrentFrame->Pointers.ThunkCallbackRet = SignalDelegation->GetThunkCallbackRET();
+ 
++  if (FEXCore::CPU::InterpreterEnabled()) {
++    // Madeira no-JIT: run the guest through the IR interpreter (env.MADEIRA_NOJIT = 1).
++    static_cast<FEXCore::CPU::InterpCore*>(Thread->CPUBackend.get())->RunLoop();
++    return;
++  }
+   Dispatcher->ExecuteDispatch(Thread->CurrentFrame);
+ 
+   // If it is the parent thread that died then just leave
+@@ -518,7 +544,9 @@ void ContextImpl::InitializeCompiler(FEXCore::Core::InternalThreadState* Thread)
+ 
+   Thread->CurrentFrame->Pointers.L2Pointer = Thread->LookupCache->GetPagePointer();
+ 
+-  Dispatcher->InitThreadPointers(Thread);
++  if (Dispatcher) {
++    Dispatcher->InitThreadPointers(Thread);
++  }
+ 
+   Thread->PassManager->AddDefaultPasses(this);
+   Thread->PassManager->AddDefaultValidationPasses();
+@@ -528,7 +556,8 @@ void ContextImpl::InitializeCompiler(FEXCore::Core::InternalThreadState* Thread)
+   // Create CPU backend
+   Thread->PassManager->InsertRegisterAllocationPass(this);
+   LogMan::Msg::EFmt("[TI-IC] jitcore");
+-  Thread->CPUBackend = FEXCore::CPU::CreateArm64JITCore(this, Thread);
++  Thread->CPUBackend = FEXCore::CPU::InterpreterEnabled() ? FEXCore::CPU::CreateInterpCore(this, Thread) :
++                                                            FEXCore::CPU::CreateArm64JITCore(this, Thread);
+   LogMan::Msg::EFmt("[TI-IC] jitcore-done");
+ 
+   Thread->PassManager->Finalize();
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpAccess.h b/FEXCore/Source/Interface/Core/Interp/InterpAccess.h
+new file mode 100644
+index 000000000..6e214171e
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/Interp/InterpAccess.h
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: MIT
++// Madeira no-JIT interpreter: operand access helpers shared by the op handler files. See InterpCore.h.
++#pragma once
++
++#include "Interface/Core/Interp/InterpCore.h"
++
++namespace FEXCore::CPU {
++
++static inline bool InterpIsReg(IR::OrderedNodeWrapper W) {
++  return W.NodeOffset & 0x8000'0000U;
++}
++static inline uint8_t InterpRegRaw(IR::OrderedNodeWrapper W) {
++  return W.NodeOffset & 0xFF;
++}
++static inline IR::RegClass InterpRegClass(IR::OrderedNodeWrapper W) {
++  return IR::RegClass {static_cast<uint32_t>(InterpRegRaw(W) >> 5)};
++}
++
++} // namespace FEXCore::CPU
++
++// Inside InterpCore member functions with `B` = current block.
++#define RG(W) (::FEXCore::CPU::InterpIsReg(W) ? *GTab[(W).NodeOffset & 0xFF] : B->Consts[(W).NodeOffset])
++#define GP(W) (GTab[(W).NodeOffset & 0xFF])
++#define VP(W) (VTab[(W).NodeOffset & 0xFF])
++#define IS_CONST(W) (!::FEXCore::CPU::InterpIsReg(W) && (W).NodeOffset != 0)
++#define DST_G (*GTab[I->Dst])
++#define DST_V (VTab[I->Dst])
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpCore.cpp b/FEXCore/Source/Interface/Core/Interp/InterpCore.cpp
+new file mode 100644
+index 000000000..eb2b92c73
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/Interp/InterpCore.cpp
+@@ -0,0 +1,403 @@
++// SPDX-License-Identifier: MIT
++/*
++ * Madeira no-JIT interpreter backend for FEXCore: block decode, dispatcher loop and the scalar op handlers.
++ * See InterpCore.h. Switch: env.MADEIRA_NOJIT = 1 (default 0).
++ *
++ * Semantics of every op follow the FEX AArch64 JIT backend (FEXCore/Source/Interface/Core/JIT/*.cpp, MIT,
++ * Copyright FEX-Emu contributors) instruction for instruction, including the AArch64 NZCV flag rules, so the
++ * IR produced by the unchanged FEX frontend runs the same way it would in JIT code.
++ */
++#include "Interface/Core/Interp/InterpCore.h"
++#include "Interface/Core/Interp/InterpHelpers.h"
++
++#include "Interface/Context/Context.h"
++#include "Interface/Core/LookupCache.h"
++#include "Interface/Core/CPUID.h"
++#include "Interface/Core/Interpreter/InterpreterOps.h"
++#include "Interface/IR/IR.h"
++#include "Interface/IR/IntrusiveIRList.h"
++#include "Interface/IR/RegisterAllocationData.h"
++#include "Interface/IR/Passes/RegisterAllocationPass.h"
++#include "Interface/IR/PassManager.h"
++
++#include <FEXCore/Core/CoreState.h>
++#include <FEXCore/Core/X86Enums.h>
++#include <FEXCore/Debug/InternalThreadState.h>
++#include <FEXCore/HLE/SyscallHandler.h>
++#include <FEXCore/Utils/LogManager.h>
++#include <FEXCore/Utils/MathUtils.h>
++#include <FEXCore/Utils/TypeDefines.h>
++
++#include <atomic>
++#include <cstdlib>
++#include <mutex>
++
++namespace FEXCore::CPU {
++
++bool InterpreterEnabled() {
++  static const bool Enabled = [] {
++    const char* Env = getenv("MADEIRA_NOJIT");
++    return Env && Env[0] == '1';
++  }();
++  return Enabled;
++}
++
++namespace {
++  // Blocks are shared between threads through the shared lookup cache, so they live for the whole process.
++  // TODO(nojit): free them on code invalidation once nothing can still be running them.
++  std::mutex BlockListMutex;
++  fextl::vector<InterpBlock*> AllBlocks;
++  fextl::vector<InterpEntry*> AllEntries;
++
++  // x64: 16 GPRs + PF + AF static, 7 dynamic (4 pairs), 16 static FPRs, 14 dynamic FPRs. Same as the JIT.
++  // x32: 8 GPRs + PF + AF static, 14 dynamic (10 pairs), 8 static FPRs, 22 dynamic FPRs.
++  struct RegCounts {
++    uint32_t SRA, RA, Pairs, SRAFPR, RAFPR;
++  };
++  RegCounts GetRegCounts(bool Is64) {
++    return Is64 ? RegCounts {18, 7, 4, 16, 14} : RegCounts {10, 14, 10, 8, 22};
++  }
++} // namespace
++
++InterpCore::InterpCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::InternalThreadState* Thread)
++  : CPUBackend(*ctx, Thread)
++  , CTX {ctx}
++  , Frame {Thread->CurrentFrame} {
++  auto Counts = GetRegCounts(ctx->Config.Is64BitMode);
++  NumSRA = Counts.SRA;
++
++  auto RAPass = Thread->PassManager->GetPass<IR::RegisterAllocationPass>("RA");
++  RAPass->AddRegisters(IR::RegClass::GPR, Counts.RA);
++  RAPass->AddRegisters(IR::RegClass::GPRFixed, Counts.SRA);
++  RAPass->AddRegisters(IR::RegClass::FPR, Counts.RAFPR);
++  RAPass->AddRegisters(IR::RegClass::FPRFixed, Counts.SRAFPR);
++  RAPass->PairRegs = Counts.Pairs;
++
++  SetupRegisterTables();
++
++  // Fallback handlers are called directly from C++, so the ABI trampolines are not needed.
++  uint64_t NoABIHandlers[FABI_UNKNOWN + 1] {};
++  InterpreterOps::FillFallbackIndexPointers(Fallbacks, NoABIHandlers);
++
++  auto& Ptrs = Frame->Pointers;
++  Ptrs.CPUIDObj = reinterpret_cast<uint64_t>(&CTX->CPUID);
++  Ptrs.SyscallHandlerObj = reinterpret_cast<uint64_t>(CTX->SyscallHandler);
++
++  // The JIT keeps a code buffer even here; it is only used for IsAddressInCodeBuffer bookkeeping.
++  CurrentCodeBuffer = CodeBuffers.GetLatest();
++  ThreadState->LookupCache->Shared = CurrentCodeBuffer->LookupCache.get();
++}
++
++InterpCore::~InterpCore() = default;
++
++void InterpCore::SetupRegisterTables() {
++  for (auto& P : GTab) {
++    P = &DummyG[0];
++  }
++  for (auto& P : VTab) {
++    P = &DummyV[0];
++  }
++
++  auto Raw = [](IR::RegClass Class, uint32_t Reg) {
++    return IR::PhysicalRegister(Class, Reg).Raw;
++  };
++
++  for (uint32_t i = 0; i < 32; ++i) {
++    GTab[Raw(IR::RegClass::GPR, i)] = &GPR[i];
++    VTab[Raw(IR::RegClass::FPR, i)] = &FPR[i];
++  }
++
++  // Static guest GPRs live directly in the CPU state. PF and AF (the last two) live in PFAF and are written back as 32-bit.
++  for (uint32_t i = 0; i + 2 < NumSRA; ++i) {
++    GTab[Raw(IR::RegClass::GPRFixed, i)] = &Frame->State.gregs[i];
++  }
++  GTab[Raw(IR::RegClass::GPRFixed, NumSRA - 2)] = &PFAF[0];
++  GTab[Raw(IR::RegClass::GPRFixed, NumSRA - 1)] = &PFAF[1];
++
++  for (uint32_t i = 0; i < 16; ++i) {
++    VTab[Raw(IR::RegClass::FPRFixed, i)] = reinterpret_cast<InterpVReg*>(&Frame->State.xmm.sse.data[i][0]);
++  }
++}
++
++void InterpCore::SyncIn() {
++  PFAF[0] = Frame->State.pf_raw;
++  PFAF[1] = Frame->State.af_raw;
++  uint32_t Flags;
++  memcpy(&Flags, &Frame->State.flags[24], sizeof(Flags));
++  NZCV = Flags;
++}
++
++void InterpCore::SyncOut() {
++  Frame->State.pf_raw = static_cast<uint32_t>(PFAF[0]);
++  Frame->State.af_raw = static_cast<uint32_t>(PFAF[1]);
++  uint32_t Flags = NZCV;
++  memcpy(&Frame->State.flags[24], &Flags, sizeof(Flags));
++}
++
++void InterpCore::ClearCache() {
++  auto PrevCodeBuffer = CurrentCodeBuffer;
++  auto lk = PrevCodeBuffer->LookupCache->AcquireWriteLock();
++  GetEmptyCodeBuffer();
++  ThreadState->LookupCache->ChangeGuestToHostMapping(*PrevCodeBuffer, *CurrentCodeBuffer->LookupCache, lk);
++}
++
++CPUBackend::CompiledCode InterpCore::CompileCode(uint64_t Entry, uint64_t Size, bool SingleInst, const FEXCore::IR::IRListView* IR,
++                                                 FEXCore::Core::DebugData* DebugData, bool CheckTF) {
++  auto Block = new InterpBlock {};
++  Block->Entry = Entry;
++  Block->GuestSize = Size;
++  Block->SingleInst = SingleInst;
++  Block->SpillSlots = IR->SpillSlots();
++  Block->Consts.push_back(0);
++
++  const auto DataBase = reinterpret_cast<const uint8_t*>(IR->GetData());
++  Block->IRData.assign(DataBase, DataBase + IR->GetDataSize());
++  auto CopyOf = [&](const IR::IROp_Header* Op) {
++    return reinterpret_cast<IR::IROp_Header*>(Block->IRData.data() + (reinterpret_cast<const uint8_t*>(Op) - DataBase));
++  };
++
++  // Map from block ID to the index of its first instruction.
++  fextl::vector<uint32_t> BlockStart(IR->GetHeader()->BlockCount + 1, ~0U);
++  struct PendingTarget {
++    uint32_t Inst;
++    uint32_t TrueID;
++    uint32_t FalseID;
++  };
++  fextl::vector<PendingTarget> Pending;
++  fextl::vector<std::pair<uint64_t, uint32_t>> EntryPoints;
++
++  auto EncodeArg = [&](IR::OrderedNodeWrapper& W) {
++    if (W.IsInvalid()) {
++      W.NodeOffset = 0;
++      return;
++    }
++    if (W.IsImmediate()) {
++      W.NodeOffset = 0x8000'0000U | (W.NodeOffset & 0xFF);
++      return;
++    }
++    auto ArgOp = IR->GetOp<IR::IROp_Header>(W);
++    uint64_t Value = 0;
++    if (ArgOp->Op == IR::OP_INLINECONSTANT) {
++      Value = ArgOp->C<IR::IROp_InlineConstant>()->Constant;
++    } else if (ArgOp->Op == IR::OP_INLINEENTRYPOINTOFFSET) {
++      uint64_t Mask = ArgOp->Size == IR::OpSize::i32Bit ? 0xFFFF'FFFFULL : ~0ULL;
++      Value = (Entry + ArgOp->C<IR::IROp_InlineEntrypointOffset>()->Offset) & Mask;
++    } else if (ArgOp->Op == IR::OP_CODEBLOCK) {
++      // Block references are resolved through Target1/Target2.
++      W.NodeOffset = 0;
++      return;
++    } else {
++      LogMan::Msg::EFmt("[nojit] unexpected non-register operand {}", IR::GetName(ArgOp->Op));
++    }
++    W.NodeOffset = static_cast<uint32_t>(Block->Consts.size());
++    Block->Consts.push_back(Value);
++  };
++
++  for (auto [BlockNode, BlockHeader] : IR->GetBlocks()) {
++    auto BlockIROp = BlockHeader->CW<IR::IROp_CodeBlock>();
++    BlockStart[BlockIROp->ID] = Block->Code.size();
++    if (BlockIROp->EntryPoint) {
++      EntryPoints.emplace_back(Entry + BlockIROp->GuestEntryOffset, Block->Code.size());
++    }
++
++    for (auto [CodeNode, IROp] : IR->GetCode(BlockNode)) {
++      InterpInst Inst {};
++      auto Copy = CopyOf(IROp);
++      Inst.Op = Copy;
++      Inst.Dst = CodeNode->Reg;
++
++      const auto NumArgs = IR::GetArgs(IROp->Op);
++      if (IROp->Op == IR::OP_JUMP) {
++        auto Op = IROp->C<IR::IROp_Jump>();
++        Pending.push_back({static_cast<uint32_t>(Block->Code.size()), IR->GetOp<IR::IROp_CodeBlock>(Op->TargetBlock)->ID, 0});
++      } else if (IROp->Op == IR::OP_CONDJUMP) {
++        auto Op = IROp->C<IR::IROp_CondJump>();
++        Pending.push_back({static_cast<uint32_t>(Block->Code.size()), IR->GetOp<IR::IROp_CodeBlock>(Op->TrueBlock)->ID,
++                           IR->GetOp<IR::IROp_CodeBlock>(Op->FalseBlock)->ID});
++      } else if (IROp->Op == IR::OP_GUESTOPCODE) {
++        Inst.GuestOffset = IROp->C<IR::IROp_GuestOpcode>()->GuestEntryOffset;
++      }
++
++      for (uint8_t i = 0; i < NumArgs; ++i) {
++        EncodeArg(Copy->Args[i]);
++      }
++
++      Block->Code.push_back(Inst);
++    }
++  }
++
++  for (auto& P : Pending) {
++    Block->Code[P.Inst].Target1 = BlockStart[P.TrueID];
++    if (Block->Code[P.Inst].Op->Op == IR::OP_CONDJUMP) {
++      Block->Code[P.Inst].Target2 = BlockStart[P.FalseID];
++    }
++  }
++
++  CompiledCode Result {};
++  {
++    std::scoped_lock lk(BlockListMutex);
++    AllBlocks.push_back(Block);
++    for (auto [RIP, Index] : EntryPoints) {
++      auto E = new InterpEntry {INTERP_ENTRY_MAGIC, Block, Index, RIP};
++      AllEntries.push_back(E);
++      Result.EntryPoints.emplace(RIP, reinterpret_cast<uint8_t*>(E));
++      if (!Result.BlockBegin) {
++        Result.BlockBegin = reinterpret_cast<uint8_t*>(E);
++      }
++    }
++  }
++  Result.Size = 0;
++  return Result;
++}
++
++void InterpCore::RunLoop() {
++  auto Thread = ThreadState;
++  SyncIn();
++  ApplyHostFPCR();
++
++  while (true) {
++    const uint64_t RIP = Frame->State.rip;
++    uintptr_t Ptr = Thread->LookupCache->FindBlock(Thread, RIP);
++    if (!Ptr) {
++      SyncOut();
++      Ptr = CTX->CompileBlock(Frame, RIP, 0);
++      SyncIn();
++      if (!Ptr) {
++        LogMan::Msg::EFmt("[nojit] could not compile block at {:#x}", RIP);
++        return;
++      }
++    }
++    auto Entry = reinterpret_cast<const InterpEntry*>(Ptr);
++    if (Entry->Magic != INTERP_ENTRY_MAGIC) {
++      LogMan::Msg::EFmt("[nojit] lookup for {:#x} returned non-interpreter code", RIP);
++      return;
++    }
++    ExecuteEntry(Entry);
++  }
++}
++
++void InterpCore::RunCallback(uint64_t RIP) {
++  // TODO(nojit): thunk callbacks (host -> guest re-entry). Not needed for Wine on iOS.
++  LogMan::Msg::EFmt("[nojit] guest callbacks are not supported yet (RIP {:#x})", RIP);
++}
++
++#ifdef ARCHITECTURE_arm64ec
++extern "C" uint64_t MadeiraInterpEcCodeBitMap = 0;
++extern "C" void (*MadeiraInterpSuspend)(FEXCore::Core::CpuStateFrame* Frame) = nullptr;
++
++static inline bool IsECCode(uint64_t RIP) {
++  const auto* BitMap = reinterpret_cast<const uint64_t*>(MadeiraInterpEcCodeBitMap);
++  if (!BitMap || RIP >= (1ULL << 47)) {
++    return false;
++  }
++  // Same test as the JIT dispatcher's loop top: word RIP >> 18, bit (RIP >> 12) & 63.
++  return (BitMap[RIP >> 18] >> ((RIP >> 12) & 63)) & 1;
++}
++
++void InterpCore::RunEC(uint32_t SingleInst) {
++  auto Thread = ThreadState;
++  // The glue stored the native NZCV in flags[24] and the x64 registers in the frame; the native FPCR carries
++  // MXCSR's rounding mode and FZ in ARM64EC, so the guest starts from it.
++  {
++    uint64_t Host;
++    __asm__ volatile("mrs %0, fpcr" : "=r"(Host));
++    FPCR = Host;
++  }
++  SyncIn();
++  InGuest = 1;
++
++  if (SingleInst) {
++    // As the JIT's CompileSingleStep: one instruction, compiled for this run only.
++    SyncOut();
++    uintptr_t Ptr = CTX->CompileBlock(Frame, Frame->State.rip, 1);
++    SyncIn();
++    if (Ptr && reinterpret_cast<const InterpEntry*>(Ptr)->Magic == INTERP_ENTRY_MAGIC) {
++      ExecuteEntry(reinterpret_cast<const InterpEntry*>(Ptr));
++    } else {
++      LogMan::Msg::EFmt("[nojit] single step at {:#x} could not be compiled", Frame->State.rip);
++    }
++  }
++
++  while (true) {
++    const uint64_t RIP = Frame->State.rip;
++    if (IsECCode(RIP)) {
++      break;
++    }
++    if (Frame->SuspendDoorbell && MadeiraInterpSuspend) {
++      InGuest = 0;
++      SyncOut();
++      MadeiraInterpSuspend(Frame); // does not return
++      SyncIn();
++      InGuest = 1;
++    }
++    uintptr_t Ptr = Thread->LookupCache->FindBlock(Thread, RIP);
++    if (!Ptr) {
++      InGuest = 0;
++      SyncOut();
++      Ptr = CTX->CompileBlock(Frame, RIP, 0);
++      SyncIn();
++      InGuest = 1;
++      if (!Ptr) {
++        // Leaving now would hand x64 code to ExitFunctionEC as if it were ARM64EC, and a native jump to a page
++        // without exec is an uncatchable kill with JIT off. Stop here with the reason instead.
++        LogMan::Msg::EFmt("[nojit] could not compile block at {:#x}", RIP);
++        abort();
++      }
++    }
++    auto Entry = reinterpret_cast<const InterpEntry*>(Ptr);
++    if (Entry->Magic != INTERP_ENTRY_MAGIC) {
++      LogMan::Msg::EFmt("[nojit] lookup for {:#x} returned non-interpreter code", RIP);
++      abort();
++    }
++    ExecuteEntry(Entry);
++  }
++
++  InGuest = 0;
++  SyncOut();
++}
++
++} // namespace FEXCore::CPU
++
++// C entry points for the ARM64EC frontend (Source/Windows/ARM64EC/Module.cpp), which does not see FEXCore's
++// internal headers.
++extern "C" uint32_t MadeiraInterpEnabled() {
++  return FEXCore::CPU::InterpreterEnabled() ? 1 : 0;
++}
++
++extern "C" void MadeiraInterpRunEC(FEXCore::Core::CpuStateFrame* Frame, uint32_t SingleInst) {
++  static_cast<FEXCore::CPU::InterpCore*>(Frame->Thread->CPUBackend.get())->RunEC(SingleInst);
++}
++
++// 1 while the thread is inside guest code in RunEC (not while it compiles a block). A fault taken then belongs to
++// the guest instruction at CurrentGuestRIP, with the guest state in the frame.
++extern "C" uint32_t MadeiraInterpInGuest(FEXCore::Core::InternalThreadState* Thread, uint64_t* GuestRIP) {
++  if (!FEXCore::CPU::InterpreterEnabled() || !Thread || !Thread->CPUBackend) {
++    return 0;
++  }
++  auto* Core = static_cast<FEXCore::CPU::InterpCore*>(Thread->CPUBackend.get());
++  if (!Core->InGuest) {
++    return 0;
++  }
++  if (GuestRIP) {
++    *GuestRIP = Core->CurrentGuestRIP;
++  }
++  return 1;
++}
++
++// Write the interpreter's virtual NZCV/PF/AF to the frame and mark the thread as out of guest code (fault path:
++// the interpreter's C++ frames are abandoned there, the next entry starts from the frame).
++extern "C" void MadeiraInterpAbandon(FEXCore::Core::InternalThreadState* Thread) {
++  auto* Core = static_cast<FEXCore::CPU::InterpCore*>(Thread->CPUBackend.get());
++  Core->SyncOut();
++  Core->InGuest = 0;
++}
++
++namespace FEXCore::CPU {
++#endif
++
++fextl::unique_ptr<CPUBackend> CreateInterpCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::InternalThreadState* Thread) {
++  LogMan::Msg::IFmt("[nojit] FEX interpreter backend active (MADEIRA_NOJIT=1)");
++  return fextl::make_unique<InterpCore>(ctx, Thread);
++}
++
++} // namespace FEXCore::CPU
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpCore.h b/FEXCore/Source/Interface/Core/Interp/InterpCore.h
+new file mode 100644
+index 000000000..af7abd420
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/Interp/InterpCore.h
+@@ -0,0 +1,166 @@
++// SPDX-License-Identifier: MIT
++/*
++ * Madeira no-JIT interpreter backend for FEXCore.
++ *
++ * Runs FEX's post-RA IR directly in C++ instead of emitting ARM64 code, so guest x86 code can execute on a
++ * device where the app may not map executable memory (no JIT entitlement, no get-task-allow).
++ *
++ * Each IR op is emulated with the exact AArch64 semantics the FEX JIT backend uses for it (see the JIT sources),
++ * on a virtual register file that mirrors the JIT's: dynamic GPR/FPR registers, the static guest registers
++ * (which live directly in the CpuStateFrame), and a virtual NZCV/FPCR.
++ *
++ * Written for Madeira by camhawk's project (2026). The overall approach follows FEX's own IR interpreter that
++ * upstream FEX-Emu removed in FEX-2310 (MIT, Copyright FEX-Emu contributors); none of that code is reused
++ * verbatim because the IR has changed since.
++ *
++ * Switch: env.MADEIRA_NOJIT = 1 (default 0).
++ */
++#pragma once
++
++#include "Interface/Core/CPUBackend.h"
++#include "Interface/IR/IR.h"
++#include "Interface/IR/IntrusiveIRList.h"
++#include "Interface/IR/RegisterAllocationData.h"
++#include "Interface/Core/JIT/Relocations.h"
++
++#include <FEXCore/fextl/vector.h>
++#include <FEXCore/fextl/memory.h>
++
++#include <cstdint>
++#include <cstring>
++#include <FEXCore/Core/CoreState.h>
++#include <FEXCore/Core/SignalDelegator.h>
++
++namespace FEXCore::Context {
++class ContextImpl;
++}
++
++namespace FEXCore::CPU {
++
++// Is the interpreter selected for this process? (env MADEIRA_NOJIT=1)
++bool InterpreterEnabled();
++
++// One 128-bit vector register. The interpreter only supports 128-bit host vectors (no SVE256), like an Apple CPU.
++struct alignas(16) InterpVReg {
++  uint8_t B[16];
++};
++
++// Operand encoding after pre-decode (rewritten in place in the block's private copy of the IR data):
++//  - bit 31 set: register, low 8 bits = PhysicalRegister raw.
++//  - bit 31 clear: index into the block's constant table (0 = invalid/zero).
++struct InterpInst {
++  const IR::IROp_Header* Op;
++  uint32_t Target1; // Jump / CondJump true target, as index in the block's instruction array.
++  uint32_t Target2; // CondJump false target.
++  uint32_t GuestOffset; // For CodeBlock entries and GuestOpcode: guest offset from the block entry.
++  uint8_t Dst;      // PhysicalRegister raw of the node.
++  uint8_t Pad[3];
++};
++
++struct InterpBlock {
++  uint64_t Entry;                 // Guest RIP the IR was generated for.
++  uint64_t GuestSize;
++  fextl::vector<uint8_t> IRData;  // Copy of the IR data region.
++  fextl::vector<uint8_t> IRList;  // Copy of the IR list region.
++  fextl::vector<InterpInst> Code; // Flattened, pre-decoded instructions.
++  fextl::vector<uint64_t> Consts; // Inline constants used as operands. Index 0 is always 0.
++  uint32_t SpillSlots;
++  bool SingleInst;
++};
++
++struct InterpEntry {
++  uint64_t Magic; // Guards against jumping to a JIT pointer by mistake.
++  InterpBlock* Block;
++  uint32_t StartIndex;
++  uint64_t GuestRIP;
++};
++constexpr uint64_t INTERP_ENTRY_MAGIC = 0x4D41444E4F4A4954ULL; // "MADNOJIT"
++
++class InterpCore final : public CPUBackend {
++public:
++  InterpCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::InternalThreadState* Thread);
++  ~InterpCore() override;
++
++  [[nodiscard]]
++  CompiledCode CompileCode(uint64_t Entry, uint64_t Size, bool SingleInst, const FEXCore::IR::IRListView* IR,
++                           FEXCore::Core::DebugData* DebugData, bool CheckTF) override;
++
++  fextl::vector<FEXCore::CPU::Relocation> TakeRelocations(uint64_t GuestBaseAddress) override {
++    return {};
++  }
++
++  void ClearCache() override;
++
++  // The dispatcher loop. Runs until the thread is asked to stop.
++  void RunLoop();
++
++  // Execute one guest call made from the host (thunk callbacks); runs until the guest returns to ReturnRIP.
++  void RunCallback(uint64_t RIP);
++
++#ifdef ARCHITECTURE_arm64ec
++  // ARM64EC (Madeira no-JIT): run guest x64 code from Frame->State until the guest RIP is ARM64EC code, then return
++  // with the frame holding the full x64 state (NZCV in flags[24], PF/AF in pf_raw/af_raw) and State.rip = the EC
++  // target. Called from the signed glue in ARM64EC/Module.S (InterpEnterEC / InterpEnterECFillSRA) on the emulator
++  // stack. SingleInst != 0 runs the first instruction as its own uncached block (SMC single step).
++  void RunEC(uint32_t SingleInst);
++
++  // True while RunEC is running guest code on this thread; the frontend's fault handler reads it.
++  volatile uint32_t InGuest {};
++#endif
++
++  // Run one compiled entry until the block exits.
++  void ExecuteEntry(const InterpEntry* Entry);
++
++  // Register file, public so the op handlers in other files can use it.
++  uint64_t* GTab[256];
++  InterpVReg* VTab[256];
++
++  uint64_t GPR[32] {};
++  InterpVReg FPR[32] {};
++  uint64_t PFAF[2] {};
++  uint64_t DummyG[2] {};
++  InterpVReg DummyV[2] {};
++  uint32_t NZCV {};
++  uint64_t FPCR {};
++
++  FEXCore::Context::ContextImpl* CTX;
++  FEXCore::Core::CpuStateFrame* Frame;
++
++  // Guest instruction offset most recently started, for fault reporting.
++  uint64_t CurrentGuestRIP {};
++
++  // Vector, conversion and crypto ops (InterpVector.cpp). Returns false if the op is not handled there.
++  bool ExecVector(const InterpInst* I, const InterpBlock* B);
++  // Ops without a direct handler that FEX routes to C++ fallbacks (x87 softfloat, string compares).
++  bool ExecFallback(const InterpInst* I, const InterpBlock* B);
++  // Raise a guest fault from a Break op. Does not return normally.
++  [[noreturn]] void RaiseBreak(const IR::IROp_Header* IROp);
++
++  void SyncIn();
++  void SyncOut();
++  void ApplyHostFPCR();
++
++  uint32_t NumSRA {};
++
++  // Fallback (x87 softfloat, string compare) handler table, filled without the dispatcher.
++  FEXCore::Core::FallbackABIInfo Fallbacks[FEXCore::Core::OPINDEX_MAX] {};
++
++private:
++  void SetupRegisterTables();
++};
++
++// SignalDelegatorConfig without a dispatcher: SRA counts and mappings from the emitter's static register tables,
++// every dispatcher address 0 (Arm64Emitter.cpp).
++FEXCore::SignalDelegatorConfig MakeInterpSignalDelegatorConfig(bool Is64Bit);
++
++#ifdef ARCHITECTURE_arm64ec
++// Set by the ARM64EC frontend before any thread runs: PEB->EcCodeBitMap (one bit per 4K page, set = ARM64EC code).
++extern "C" uint64_t MadeiraInterpEcCodeBitMap;
++// Set by the ARM64EC frontend: called at a block boundary when Frame->SuspendDoorbell is set, with the frame
++// holding the consistent guest state. Does not return (it continues the thread from a packed EC context).
++extern "C" void (*MadeiraInterpSuspend)(FEXCore::Core::CpuStateFrame* Frame);
++#endif
++
++fextl::unique_ptr<CPUBackend> CreateInterpCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::InternalThreadState* Thread);
++
++} // namespace FEXCore::CPU
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpExec.cpp b/FEXCore/Source/Interface/Core/Interp/InterpExec.cpp
+new file mode 100644
+index 000000000..184d7e6c0
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/Interp/InterpExec.cpp
+@@ -0,0 +1,1446 @@
++// SPDX-License-Identifier: MIT
++/*
++ * Madeira no-JIT interpreter: the block executor and scalar (integer, flags, memory, atomic, branch, misc) ops.
++ * Each case mirrors the AArch64 code that FEX's JIT emits for the same op (JIT/ALUOps.cpp, MemoryOps.cpp,
++ * AtomicOps.cpp, BranchOps.cpp, MiscOps.cpp; MIT, Copyright FEX-Emu contributors).
++ */
++#include "Interface/Core/Interp/InterpCore.h"
++#include "Interface/Core/Interp/InterpAccess.h"
++#include "Interface/Core/Interp/InterpHelpers.h"
++
++#include "Interface/Context/Context.h"
++#include "Interface/Core/CPUID.h"
++#include "Interface/IR/IR.h"
++
++#include <FEXCore/Core/CoreState.h>
++#include <FEXCore/Core/X86Enums.h>
++#include <FEXCore/Debug/InternalThreadState.h>
++#include <FEXCore/HLE/SyscallHandler.h>
++#include <FEXCore/Utils/LogManager.h>
++
++#ifdef _WIN32
++#include <malloc.h>
++#else
++#include <alloca.h>
++#endif
++#include <atomic>
++#include <cfenv>
++#include <csignal>
++#ifndef SIGTRAP
++#define SIGTRAP 5 // not in the Windows CRT; the _WIN32 path in RaiseBreak never reaches raise()
++#endif
++
++// ARM64EC (the iOS xtajit64.dll) defines __x86_64__ and __arm64ec__ but not __aarch64__: treat it as the AArch64
++// host it is.
++#if defined(__aarch64__) || defined(__arm64ec__)
++#define INTERP_HOST_ARM64 1
++#endif
++#if !defined(INTERP_HOST_ARM64) && (defined(_M_X64) || defined(__x86_64__))
++#include <xmmintrin.h>
++#endif
++
++namespace FEXCore::CPU {
++using namespace InterpHelpers;
++
++void InterpCore::ApplyHostFPCR() {
++  const uint32_t RMode = (FPCR >> 22) & 3;
++#if defined(INTERP_HOST_ARM64)
++  uint64_t Host;
++  __asm__ volatile("mrs %0, fpcr" : "=r"(Host));
++  Host &= ~((3ULL << 22) | (1ULL << 24) | 1ULL);
++  Host |= FPCR & ((3ULL << 22) | (1ULL << 24) | 1ULL);
++  __asm__ volatile("msr fpcr, %0" ::"r"(Host));
++#else
++  static constexpr int Modes[4] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO};
++  fesetround(Modes[RMode]);
++#if defined(__x86_64__)
++  uint32_t CSR = _mm_getcsr();
++  // AArch64 FZ flushes denormal inputs and outputs: FTZ (bit 15) + DAZ (bit 6) on x86.
++  if (FPCR & (1ULL << 24)) {
++    CSR |= (1U << 15) | (1U << 6);
++  } else {
++    CSR &= ~((1U << 15) | (1U << 6));
++  }
++  _mm_setcsr(CSR);
++#endif
++#endif
++}
++
++static inline uint64_t MemAddress(const InterpCore* C, const InterpBlock* B, uint64_t Base, IR::OrderedNodeWrapper Offset,
++                                  IR::MemOffsetType OffsetType, uint8_t OffsetScale) {
++  if (Offset.NodeOffset == 0) {
++    return Base;
++  }
++  if (!InterpIsReg(Offset)) {
++    return Base + B->Consts[Offset.NodeOffset];
++  }
++  const uint64_t Off = *C->GTab[Offset.NodeOffset & 0xFF];
++  const unsigned Shift = OffsetScale ? __builtin_ctz(OffsetScale) : 0;
++  switch (OffsetType) {
++  case IR::MemOffsetType::UXTW: return Base + (static_cast<uint64_t>(static_cast<uint32_t>(Off)) << Shift);
++  case IR::MemOffsetType::SXTW: return Base + (static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(Off))) << Shift);
++  default: return Base + (Off << Shift);
++  }
++}
++
++static inline void VZero(InterpVReg* V) {
++  memset(V->B, 0, 16);
++}
++
++static inline void LoadVecPartial(InterpVReg* Dst, uint64_t Addr, unsigned Size) {
++  InterpVReg Tmp {};
++  memcpy(Tmp.B, reinterpret_cast<const void*>(Addr), Size > 16 ? 16 : Size);
++  *Dst = Tmp;
++}
++
++static inline uint64_t Popcnt(uint64_t V) {
++  return __builtin_popcountll(V);
++}
++
++void InterpCore::ExecuteEntry(const InterpEntry* Entry) {
++  const InterpBlock* B = Entry->Block;
++  const InterpInst* const Code = B->Code.data();
++  uint32_t PC = Entry->StartIndex;
++  CurrentGuestRIP = Entry->GuestRIP;
++
++  const size_t SpillBytes = (B->SpillSlots ? B->SpillSlots : 1) * 32 + 16;
++  uint8_t* Spill = reinterpret_cast<uint8_t*>((reinterpret_cast<uintptr_t>(alloca(SpillBytes)) + 15) & ~uintptr_t(15));
++
++  auto& State = Frame->State;
++
++  for (;;) {
++    const InterpInst* I = &Code[PC++];
++    const IR::IROp_Header* IROp = I->Op;
++    const bool Is64 = IROp->Size == IR::OpSize::i64Bit;
++    const unsigned OpBytes = IR::OpSizeToSize(IROp->Size);
++
++    switch (IROp->Op) {
++    // ---------------------------------------------------------------- control flow
++    case IR::OP_JUMP: PC = I->Target1; break;
++    case IR::OP_CONDJUMP: {
++      auto Op = IROp->C<IR::IROp_CondJump>();
++      bool Taken;
++      if (Op->FromNZCV) {
++        Taken = CondHolds(Op->Cond, NZCV);
++      } else {
++        uint64_t V = RG(Op->Cmp1);
++        uint64_t K = RG(Op->Cmp2);
++        if (Op->CompareSize == IR::OpSize::i32Bit) {
++          V = static_cast<uint32_t>(V);
++        }
++        switch (Op->Cond) {
++        case IR::CondClass::EQ: Taken = V == 0; break;
++        case IR::CondClass::NEQ: Taken = V != 0; break;
++        case IR::CondClass::TSTZ: Taken = ((RG(Op->Cmp1) >> K) & 1) == 0; break;
++        case IR::CondClass::TSTNZ: Taken = ((RG(Op->Cmp1) >> K) & 1) != 0; break;
++        default: LogMan::Msg::EFmt("[nojit] CondJump: unexpected condition"); Taken = false; break;
++        }
++      }
++      PC = Taken ? I->Target1 : I->Target2;
++      break;
++    }
++    case IR::OP_EXITFUNCTION: {
++      auto Op = IROp->C<IR::IROp_ExitFunction>();
++      State.rip = RG(Op->NewRIP);
++      return;
++    }
++    case IR::OP_CODEBLOCK:
++    case IR::OP_BEGINBLOCK:
++    case IR::OP_ENDBLOCK:
++    case IR::OP_INLINECONSTANT:
++    case IR::OP_INLINEENTRYPOINTOFFSET:
++    case IR::OP_DUMMY:
++    case IR::OP_PREFETCH:
++    case IR::OP_YIELD:
++    case IR::OP_TELEMETRYSETVALUE:
++    case IR::OP_INVALIDATEFLAGS: break;
++    case IR::OP_GUESTOPCODE: CurrentGuestRIP = B->Entry + I->GuestOffset; break;
++    case IR::OP_SYSCALL: {
++      // Same as the JIT (BranchOps.cpp Syscall): the arguments go in a SyscallArguments block, the result to the
++      // destination unless the OS ABI is generic (then the handler wrote the state itself).
++      FEXCore::HLE::SyscallArguments Args {};
++      for (uint32_t i = 0; i < FEXCore::HLE::SyscallArguments::MAX_ARGS; ++i) {
++        if (!IROp->Args[i].IsInvalid()) {
++          Args.Argument[i] = RG(IROp->Args[i]);
++        }
++      }
++      SyncOut();
++#ifdef ARCHITECTURE_arm64ec
++      // The ARM64EC handler leaves through KiUserExceptionDispatcher and never returns here: from now on a fault
++      // on this thread is not the interpreter's.
++      InGuest = 0;
++#endif
++      Frame->InSyscallInfo = 0xFFFF;
++      const uint64_t Result = CTX->SyscallHandler->HandleSyscall(Frame, &Args);
++      Frame->InSyscallInfo = 0;
++#ifdef ARCHITECTURE_arm64ec
++      InGuest = 1;
++#endif
++      SyncIn();
++      if (CTX->SyscallHandler->GetOSABI() != FEXCore::HLE::SyscallOSABI::OS_GENERIC) {
++        DST_G = Result;
++      }
++      break;
++    }
++    case IR::OP_THREADREMOVECODEENTRY: {
++      // Same as the JIT (BranchOps.cpp): drop this block's entry; the ExitFunction that follows sets the RIP.
++      SyncOut();
++      Context::ContextImpl::ThreadRemoveCodeEntryFromJit(Frame, B->Entry);
++      SyncIn();
++      break;
++    }
++    case IR::OP_BREAK: {
++      RaiseBreak(IROp);
++    }
++    case IR::OP_CALLBACKRETURN: {
++      // TODO(nojit): re-entrant guest callbacks.
++      LogMan::Msg::EFmt("[nojit] CallbackReturn not supported yet");
++      State.rip = 0;
++      return;
++    }
++    case IR::OP_THUNK: {
++      LogMan::Msg::EFmt("[nojit] host thunks are not supported by the interpreter");
++      break;
++    }
++    case IR::OP_VALIDATECODE: {
++      // Same as the JIT (BranchOps.cpp ValidateCode): compare the guest code bytes with the recorded originals.
++      auto Op = IROp->C<IR::IROp_ValidateCode>();
++      const uint64_t Addr = RG(Op->Address);
++      const uint8_t* Old = Op->CodeOriginal.data();
++      uint64_t Changed = 0;
++      for (int i = 0; i < Op->CodeLength; ++i) {
++        if (LoadT<uint8_t>(Addr + i) != Old[i]) {
++          Changed = 1;
++          break;
++        }
++      }
++      DST_G = Changed;
++      break;
++    }
++    case IR::OP_CPUID: {
++      auto Op = IROp->C<IR::IROp_CPUID>();
++      SyncOut();
++      auto Res = CTX->CPUID.RunFunction(static_cast<uint32_t>(RG(Op->Function)), static_cast<uint32_t>(RG(Op->Leaf)));
++      SyncIn();
++      *GP(Op->OutEAX) = Res.eax;
++      *GP(Op->OutEBX) = Res.ebx;
++      *GP(Op->OutECX) = Res.ecx;
++      *GP(Op->OutEDX) = Res.edx;
++      break;
++    }
++    case IR::OP_XGETBV: {
++      auto Op = IROp->C<IR::IROp_XGetBV>();
++      auto Res = CTX->CPUID.RunXCRFunction(static_cast<uint32_t>(RG(Op->Function)));
++      *GP(Op->OutEAX) = Res.eax;
++      *GP(Op->OutEDX) = Res.edx;
++      break;
++    }
++    case IR::OP_FENCE: std::atomic_thread_fence(std::memory_order_seq_cst); break;
++    case IR::OP_CYCLECOUNTER: {
++#if defined(INTERP_HOST_ARM64)
++      uint64_t T;
++      __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(T));
++      DST_G = T;
++#else
++      DST_G = __builtin_ia32_rdtsc();
++#endif
++      break;
++    }
++    case IR::OP_PROCESSORID: DST_G = 0; break;
++    case IR::OP_RDRAND: {
++      // Fallback path of the JIT: value from the host RNG, NZCV from tst(ok,0xff) => Z clear when valid.
++      uint64_t V = 0;
++      for (int i = 0; i < 4; ++i) {
++        V = (V << 16) ^ static_cast<uint64_t>(std::rand());
++      }
++      DST_G = V;
++      NZCV = MakeNZCV(false, false, false, false);
++      break;
++    }
++    case IR::OP_WFET: break;
++    case IR::OP_MONOBACKPATCHERWRITE: {
++      auto Op = IROp->C<IR::IROp_MonoBackpatcherWrite>();
++      SyncOut();
++      Context::ContextImpl::MonoBackpatcherWrite(Frame, IR::OpSizeToSize(Op->Size), RG(Op->Addr), RG(Op->Value));
++      SyncIn();
++      break;
++    }
++    case IR::OP_PRINT: {
++      auto Op = IROp->C<IR::IROp_Print>();
++      LogMan::Msg::DFmt("Value: 0x{:x}", RG(Op->Value));
++      break;
++    }
++    case IR::OP_PRINTMSG: {
++      auto Op = IROp->C<IR::IROp_PrintMsg>();
++      LogMan::Msg::DFmt("{}", Op->Value);
++      break;
++    }
++
++    // ---------------------------------------------------------------- rounding mode
++    case IR::OP_GETROUNDINGMODE: {
++      uint64_t D = (FPCR >> 22) & 7;
++      uint64_t T = Rbit32(static_cast<uint32_t>(D));
++      DST_G = (D & ~(3ULL << 30)) | ((T & 3) << 30);
++      break;
++    }
++    case IR::OP_SETROUNDINGMODE: {
++      auto Op = IROp->C<IR::IROp_SetRoundingMode>();
++      const uint64_t Src = RG(Op->RoundMode);
++      const uint64_t MXCSR = RG(Op->MXCSR);
++      uint64_t RM = Rbit32(static_cast<uint32_t>(Src)) >> 30;
++      uint64_t F = FPCR;
++      F = (F & ~(3ULL << 22)) | ((RM & 3) << 22);
++      F = (F & ~(1ULL << 24)) | (((Src >> 2) & 1) << 24);
++      if (Op->SetDAZ && CTX->HostFeatures.SupportsAFP) {
++        F = (F & ~1ULL) | ((MXCSR >> 6) & 1);
++      }
++      FPCR = F;
++      ApplyHostFPCR();
++      break;
++    }
++    case IR::OP_PUSHROUNDINGMODE: {
++      auto Op = IROp->C<IR::IROp_PushRoundingMode>();
++      DST_G = FPCR;
++      uint64_t F = FPCR;
++      if (Op->RoundMode == 3) {
++        F |= 3ULL << 22;
++      } else if (Op->RoundMode == 0) {
++        F &= ~(3ULL << 22);
++      } else {
++        F = (F & ~(3ULL << 22)) | (static_cast<uint64_t>(Op->RoundMode == 2 ? 1 : 2) << 22);
++      }
++      FPCR = F;
++      ApplyHostFPCR();
++      break;
++    }
++    case IR::OP_POPROUNDINGMODE: {
++      auto Op = IROp->C<IR::IROp_PopRoundingMode>();
++      FPCR = RG(Op->FPCR);
++      ApplyHostFPCR();
++      break;
++    }
++
++    // ---------------------------------------------------------------- moves and constants
++    case IR::OP_CONSTANT: DST_G = IROp->C<IR::IROp_Constant>()->Constant; break;
++    case IR::OP_ENTRYPOINTOFFSET: {
++      auto Op = IROp->C<IR::IROp_EntrypointOffset>();
++      uint64_t V = B->Entry + Op->Offset;
++      DST_G = IROp->Size == IR::OpSize::i32Bit ? static_cast<uint32_t>(V) : V;
++      break;
++    }
++    case IR::OP_COPY: DST_G = RG(IROp->C<IR::IROp_Copy>()->Source); break;
++    case IR::OP_RMWHANDLE: DST_G = RG(IROp->Args[0]); break;
++
++    // ---------------------------------------------------------------- simple ALU
++#define BINOP(OPNAME, EXPR)                    \
++  case IR::OP_##OPNAME: {                      \
++    auto Op = IROp->C<IR::IROp_Add>();         \
++    const uint64_t A = RG(Op->Src1);           \
++    const uint64_t Bv = RG(Op->Src2);          \
++    DST_G = Mask(Is64, (EXPR));                \
++    break;                                     \
++  }
++      BINOP(ADD, A + Bv)
++      BINOP(SUB, A - Bv)
++      BINOP(OR, A | Bv)
++      BINOP(AND, A & Bv)
++      BINOP(ANDN, A & ~Bv)
++      BINOP(XOR, A ^ Bv)
++      BINOP(LSHL, ShiftOp(Is64, IR::ShiftType::LSL, A, static_cast<unsigned>(Bv)))
++      BINOP(LSHR, ShiftOp(Is64, IR::ShiftType::LSR, A, static_cast<unsigned>(Bv)))
++      BINOP(ROR, Ror(Is64, A, static_cast<unsigned>(Bv)))
++      BINOP(MUL, A * Bv)
++      BINOP(UMUL, A * Bv)
++#undef BINOP
++    case IR::OP_ADDWITHFLAGS: {
++      auto Op = IROp->C<IR::IROp_AddWithFlags>();
++      DST_G = AddFlags(Is64, RG(Op->Src1), RG(Op->Src2), &NZCV);
++      break;
++    }
++    case IR::OP_SUBWITHFLAGS: {
++      auto Op = IROp->C<IR::IROp_SubWithFlags>();
++      DST_G = SubFlags(Is64, RG(Op->Src1), RG(Op->Src2), &NZCV);
++      break;
++    }
++    case IR::OP_ADDSHIFT: {
++      auto Op = IROp->C<IR::IROp_AddShift>();
++      DST_G = Mask(Is64, RG(Op->Src1) + ShiftOp(Is64, Op->Shift, RG(Op->Src2), Op->ShiftAmount));
++      break;
++    }
++    case IR::OP_SUBSHIFT: {
++      auto Op = IROp->C<IR::IROp_SubShift>();
++      DST_G = Mask(Is64, RG(Op->Src1) - ShiftOp(Is64, Op->Shift, RG(Op->Src2), Op->ShiftAmount));
++      break;
++    }
++    case IR::OP_ANDSHIFT: {
++      auto Op = IROp->C<IR::IROp_AndShift>();
++      DST_G = Mask(Is64, RG(Op->Src1) & ShiftOp(Is64, Op->Shift, RG(Op->Src2), Op->ShiftAmount));
++      break;
++    }
++    case IR::OP_XORSHIFT: {
++      auto Op = IROp->C<IR::IROp_XorShift>();
++      DST_G = Mask(Is64, RG(Op->Src1) ^ ShiftOp(Is64, Op->Shift, RG(Op->Src2), Op->ShiftAmount));
++      break;
++    }
++    case IR::OP_XORNSHIFT: {
++      auto Op = IROp->C<IR::IROp_XornShift>();
++      DST_G = Mask(Is64, RG(Op->Src1) ^ ~ShiftOp(Is64, Op->Shift, RG(Op->Src2), Op->ShiftAmount));
++      break;
++    }
++    case IR::OP_ORLSHL: {
++      auto Op = IROp->C<IR::IROp_Orlshl>();
++      uint64_t S2 = RG(Op->Src2);
++      uint64_t Sh = IS_CONST(Op->Src2) ? (S2 << Op->BitShift) : ShiftOp(Is64, IR::ShiftType::LSL, S2, Op->BitShift);
++      DST_G = Mask(Is64, RG(Op->Src1) | Sh);
++      break;
++    }
++    case IR::OP_ORLSHR: {
++      auto Op = IROp->C<IR::IROp_Orlshr>();
++      uint64_t S2 = RG(Op->Src2);
++      uint64_t Sh = IS_CONST(Op->Src2) ? (S2 >> Op->BitShift) : ShiftOp(Is64, IR::ShiftType::LSR, S2, Op->BitShift);
++      DST_G = Mask(Is64, RG(Op->Src1) | Sh);
++      break;
++    }
++    case IR::OP_ORNROR: {
++      auto Op = IROp->C<IR::IROp_Ornror>();
++      DST_G = Mask(Is64, RG(Op->Src1) | ~Ror(Is64, RG(Op->Src2), Op->BitShift));
++      break;
++    }
++    case IR::OP_ASHR: {
++      auto Op = IROp->C<IR::IROp_Ashr>();
++      const uint64_t A = RG(Op->Src1);
++      const unsigned Amt = static_cast<unsigned>(RG(Op->Src2));
++      if (IROp->Size >= IR::OpSize::i32Bit) {
++        DST_G = ShiftOp(Is64, IR::ShiftType::ASR, A, Amt);
++      } else {
++        const unsigned Bits = OpBytes * 8;
++        uint64_t T = Sbfx(false, A, 0, Bits);
++        T = ShiftOp(false, IR::ShiftType::ASR, T, Amt);
++        DST_G = Ubfx(T, 0, Bits);
++      }
++      break;
++    }
++    case IR::OP_NOT: DST_G = Mask(Is64, ~RG(IROp->C<IR::IROp_Not>()->Src)); break;
++    case IR::OP_NEG: {
++      auto Op = IROp->C<IR::IROp_Neg>();
++      const uint64_t S = RG(Op->Src);
++      if (Op->Cond == IR::CondClass::AL || CondHolds(Op->Cond, NZCV)) {
++        DST_G = Mask(Is64, 0 - S);
++      } else {
++        DST_G = Mask(Is64, S);
++      }
++      break;
++    }
++    case IR::OP_ADC: {
++      auto Op = IROp->C<IR::IROp_Adc>();
++      DST_G = AddWithCarry(Is64, RG(Op->Src1), RG(Op->Src2), NZCV & FLAG_C, nullptr);
++      break;
++    }
++    case IR::OP_ADCWITHFLAGS: {
++      auto Op = IROp->C<IR::IROp_AdcWithFlags>();
++      DST_G = AddWithCarry(Is64, RG(Op->Src1), RG(Op->Src2), NZCV & FLAG_C, &NZCV);
++      break;
++    }
++    case IR::OP_ADCNZCV: {
++      auto Op = IROp->C<IR::IROp_AdcNZCV>();
++      AddWithCarry(Is64, RG(Op->Src1), RG(Op->Src2), NZCV & FLAG_C, &NZCV);
++      break;
++    }
++    case IR::OP_ADCZERO: {
++      auto Op = IROp->C<IR::IROp_AdcZero>();
++      DST_G = Mask(Is64, RG(Op->Src1) + ((NZCV & FLAG_C) ? 0 : 1));
++      break;
++    }
++    case IR::OP_ADCZEROWITHFLAGS: {
++      auto Op = IROp->C<IR::IROp_AdcZeroWithFlags>();
++      DST_G = AddFlags(Is64, RG(Op->Src1), (NZCV & FLAG_C) ? 0 : 1, &NZCV);
++      break;
++    }
++    case IR::OP_SBB: {
++      auto Op = IROp->C<IR::IROp_Sbb>();
++      DST_G = AddWithCarry(Is64, RG(Op->Src1), ~RG(Op->Src2), NZCV & FLAG_C, nullptr);
++      break;
++    }
++    case IR::OP_SBBWITHFLAGS: {
++      auto Op = IROp->C<IR::IROp_SbbWithFlags>();
++      DST_G = AddWithCarry(Is64, RG(Op->Src1), ~RG(Op->Src2), NZCV & FLAG_C, &NZCV);
++      break;
++    }
++    case IR::OP_SBBNZCV: {
++      auto Op = IROp->C<IR::IROp_SbbNZCV>();
++      AddWithCarry(Is64, RG(Op->Src1), ~RG(Op->Src2), NZCV & FLAG_C, &NZCV);
++      break;
++    }
++
++    // ---------------------------------------------------------------- flag producers
++    case IR::OP_ANDWITHFLAGS: {
++      auto Op = IROp->C<IR::IROp_AndWithFlags>();
++      const uint64_t A = RG(Op->Src1);
++      if (IROp->Size < IR::OpSize::i32Bit) {
++        uint64_t R;
++        if (IS_CONST(Op->Src2) || Op->Src1.NodeOffset != Op->Src2.NodeOffset) {
++          R = static_cast<uint32_t>(A & RG(Op->Src2));
++        } else {
++          R = A;
++        }
++        DST_G = R;
++        const unsigned Shift = 32 - OpBytes * 8;
++        NZCV = LogicFlags(false, static_cast<uint32_t>(R << Shift));
++      } else {
++        const uint64_t R = Mask(Is64, A & RG(Op->Src2));
++        DST_G = R;
++        NZCV = LogicFlags(Is64, R);
++      }
++      break;
++    }
++    case IR::OP_TESTNZ: {
++      auto Op = IROp->C<IR::IROp_TestNZ>();
++      uint64_t A = RG(Op->Src1);
++      if (IROp->Size < IR::OpSize::i32Bit) {
++        if (Op->Src1.NodeOffset != Op->Src2.NodeOffset) {
++          A = static_cast<uint32_t>(A & RG(Op->Src2));
++        }
++        const unsigned Shift = 32 - OpBytes * 8;
++        NZCV = LogicFlags(false, static_cast<uint32_t>(A << Shift));
++      } else {
++        NZCV = LogicFlags(Is64, Mask(Is64, A & RG(Op->Src2)));
++      }
++      break;
++    }
++    case IR::OP_TESTZ: {
++      auto Op = IROp->C<IR::IROp_TestZ>();
++      const uint64_t SizeMask = Is64 ? ~0ULL : ((1ULL << (OpBytes * 8)) - 1);
++      uint32_t T;
++      if (IS_CONST(Op->Src2)) {
++        T = static_cast<uint32_t>(RG(Op->Src1) & RG(Op->Src2));
++      } else if (Op->Src1.NodeOffset == Op->Src2.NodeOffset) {
++        T = static_cast<uint32_t>(RG(Op->Src1) & SizeMask);
++      } else {
++        T = static_cast<uint32_t>(RG(Op->Src1) & RG(Op->Src2) & SizeMask);
++      }
++      NZCV = LogicFlags(false, T);
++      break;
++    }
++    case IR::OP_SUBNZCV: {
++      auto Op = IROp->C<IR::IROp_SubNZCV>();
++      const bool E64 = Is64;
++      if (IS_CONST(Op->Src2)) {
++        SubFlags(E64, RG(Op->Src1), RG(Op->Src2), &NZCV);
++      } else if (IROp->Size < IR::OpSize::i32Bit) {
++        const unsigned Shift = 32 - OpBytes * 8;
++        SubFlags(false, RG(Op->Src1) << Shift, RG(Op->Src2) << Shift, &NZCV);
++      } else {
++        SubFlags(E64, RG(Op->Src1), RG(Op->Src2), &NZCV);
++      }
++      break;
++    }
++    case IR::OP_ADDNZCV: {
++      auto Op = IROp->C<IR::IROp_AddNZCV>();
++      if (IS_CONST(Op->Src2)) {
++        AddFlags(Is64, RG(Op->Src1), RG(Op->Src2), &NZCV);
++      } else if (IROp->Size < IR::OpSize::i32Bit) {
++        const unsigned Shift = 32 - OpBytes * 8;
++        AddFlags(false, RG(Op->Src1) << Shift, RG(Op->Src2) << Shift, &NZCV);
++      } else {
++        AddFlags(Is64, RG(Op->Src1), RG(Op->Src2), &NZCV);
++      }
++      break;
++    }
++    case IR::OP_CMPPAIRZ: {
++      auto Op = IROp->C<IR::IROp_CmpPairZ>();
++      const bool Eq = Mask(Is64, RG(Op->Src1Lo)) == Mask(Is64, RG(Op->Src2Lo)) && Mask(Is64, RG(Op->Src1Hi)) == Mask(Is64, RG(Op->Src2Hi));
++      NZCV = (NZCV & ~FLAG_Z) | (Eq ? FLAG_Z : 0);
++      break;
++    }
++    case IR::OP_CARRYINVERT: NZCV ^= FLAG_C; break;
++    case IR::OP_RMIFNZCV: {
++      auto Op = IROp->C<IR::IROp_RmifNZCV>();
++      NZCV = Rmif(NZCV, RG(Op->Src), Op->Rotate, Op->Mask);
++      break;
++    }
++    case IR::OP_SETSMALLNZV: {
++      auto Op = IROp->C<IR::IROp_SetSmallNZV>();
++      const uint32_t S = static_cast<uint32_t>(RG(Op->Src));
++      const unsigned Bits = IROp->Size == IR::OpSize::i8Bit ? 8 : 16;
++      const bool N = (S >> (Bits - 1)) & 1;
++      const bool Z = (S & ((1U << Bits) - 1)) == 0;
++      const bool V = ((S >> Bits) & 1) ^ N;
++      NZCV = (NZCV & FLAG_C) | MakeNZCV(N, Z, false, V);
++      break;
++    }
++    case IR::OP_AXFLAG: {
++      const auto VInv = IROp->Args[0];
++      const bool Z = NZCV & FLAG_Z, C = NZCV & FLAG_C, V = NZCV & FLAG_V, N = NZCV & FLAG_N;
++      if (VInv.NodeOffset == 0) {
++        NZCV = MakeNZCV(false, Z || V, C && !V, false);
++      } else {
++        const uint64_t T = Z ? ~0ULL : 0;
++        if (Z || N != V) {
++          AddFlags(true, RG(VInv), T, &NZCV);
++        } else {
++          NZCV = FLAG_C;
++        }
++      }
++      break;
++    }
++    case IR::OP_PARITY: {
++      auto Op = IROp->C<IR::IROp_Parity>();
++      uint32_t R = static_cast<uint32_t>(RG(Op->Raw));
++      uint32_t T = R ^ (R >> 4);
++      T = T ^ (T >> 2);
++      uint32_t D = Op->Invert ? ~(T ^ (T >> 1)) : (T ^ (T >> 1));
++      if (Op->Mask) {
++        D &= 1;
++      }
++      DST_G = D;
++      break;
++    }
++    case IR::OP_CONDADDNZCV:
++    case IR::OP_CONDSUBNZCV: {
++      auto Op = IROp->C<IR::IROp_CondAddNZCV>();
++      if (CondHolds(Op->Cond, NZCV)) {
++        if (IROp->Op == IR::OP_CONDADDNZCV) {
++          AddFlags(Is64, RG(Op->Src1), RG(Op->Src2), &NZCV);
++        } else {
++          SubFlags(Is64, RG(Op->Src1), RG(Op->Src2), &NZCV);
++        }
++      } else {
++        NZCV = static_cast<uint32_t>(Op->FalseNZCV & 0xF) << 28;
++      }
++      break;
++    }
++    case IR::OP_LOADNZCV: DST_G = NZCV; break;
++    case IR::OP_STORENZCV: NZCV = static_cast<uint32_t>(RG(IROp->C<IR::IROp_StoreNZCV>()->Value)) & 0xF000'0000U; break;
++
++    case IR::OP_SHIFTFLAGS: {
++      auto Op = IROp->C<IR::IROp_ShiftFlags>();
++      const auto Sz = Op->Size;
++      const bool E64 = Sz == IR::OpSize::i64Bit;
++      const unsigned Bits = IR::OpSizeToSize(Sz) * 8;
++      const uint64_t PFIn = RG(Op->PFInput);
++      const uint64_t Res = RG(Op->Result);
++      const uint64_t S1 = RG(Op->Src1);
++      const uint64_t S2 = RG(Op->Src2);
++      uint64_t PFOut = PFIn;
++      const uint64_t Amt = S2 & (E64 ? 0x3f : 0x1f);
++      if (Amt != 0) {
++        uint32_t F;
++        if (Sz >= IR::OpSize::i32Bit) {
++          F = LogicFlags(E64, Mask(E64, Res));
++          PFOut = Mask(E64, Res);
++        } else {
++          F = LogicFlags(false, static_cast<uint32_t>(Res << (32 - Bits)));
++          PFOut = Res;
++        }
++        uint64_t CFWord;
++        unsigned CFBit = 0;
++        if (Op->Shift == IR::ShiftType::LSL) {
++          if (Sz >= IR::OpSize::i32Bit) {
++            CFWord = ShiftOp(E64, IR::ShiftType::LSR, S1, static_cast<unsigned>(Mask(E64, 0 - S2)));
++          } else {
++            CFWord = Res;
++            CFBit = Bits;
++          }
++        } else {
++          CFWord = ShiftOp(E64, IR::ShiftType::LSR, S1, static_cast<unsigned>(S2 - 1));
++        }
++        if (Op->InvertCF) {
++          CFWord = ~CFWord;
++        }
++        const bool CF = (CFWord >> CFBit) & 1;
++        F = (F & ~FLAG_C) | (CF ? FLAG_C : 0);
++        if (Op->Shift != IR::ShiftType::ASR) {
++          const uint64_t X = Mask(E64, S1 ^ Res);
++          const bool OF = (X >> (Bits - 1)) & 1;
++          F = (F & ~FLAG_V) | (OF ? FLAG_V : 0);
++        }
++        NZCV = F;
++      }
++      DST_G = PFOut;
++      break;
++    }
++    case IR::OP_ROTATEFLAGS: {
++      auto Op = IROp->C<IR::IROp_RotateFlags>();
++      const bool E64 = Op->Size == IR::OpSize::i64Bit;
++      if (Mask(E64, RG(Op->Shift)) != 0) {
++        const unsigned Bits = IR::OpSizeToSize(Op->Size) * 8;
++        const uint64_t Res = RG(Op->Result);
++        const unsigned CFBit = Op->Left ? 0 : Bits - 1;
++        const uint64_t T1 = Res ^ (Res >> (Op->Left ? Bits - 1 : 1));
++        const unsigned OFBit = Op->Left ? 0 : Bits - 2;
++        const uint64_t T2 = ~Res;
++        const bool CF = (T2 >> CFBit) & 1;
++        const bool OF = (T1 >> OFBit) & 1;
++        NZCV = (NZCV & ~(FLAG_C | FLAG_V)) | (CF ? FLAG_C : 0) | (OF ? FLAG_V : 0);
++      }
++      break;
++    }
++
++    // ---------------------------------------------------------------- multiply / divide
++    case IR::OP_UMULL: {
++      auto Op = IROp->C<IR::IROp_UMull>();
++      DST_G = static_cast<uint64_t>(static_cast<uint32_t>(RG(Op->Src1))) * static_cast<uint32_t>(RG(Op->Src2));
++      break;
++    }
++    case IR::OP_SMULL: {
++      auto Op = IROp->C<IR::IROp_SMull>();
++      DST_G = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(RG(Op->Src1))) *
++                                    static_cast<int64_t>(static_cast<int32_t>(RG(Op->Src2))));
++      break;
++    }
++    case IR::OP_MULH: {
++      auto Op = IROp->C<IR::IROp_MulH>();
++      if (IROp->Size == IR::OpSize::i32Bit) {
++        int64_t P = static_cast<int64_t>(static_cast<int32_t>(RG(Op->Src1))) * static_cast<int64_t>(static_cast<int32_t>(RG(Op->Src2)));
++        DST_G = static_cast<uint64_t>(P) >> 32;
++      } else {
++        __int128 P = static_cast<__int128>(static_cast<int64_t>(RG(Op->Src1))) * static_cast<int64_t>(RG(Op->Src2));
++        DST_G = static_cast<uint64_t>(P >> 64);
++      }
++      break;
++    }
++    case IR::OP_UMULH: {
++      auto Op = IROp->C<IR::IROp_UMulH>();
++      if (IROp->Size == IR::OpSize::i32Bit) {
++        uint64_t P = static_cast<uint64_t>(static_cast<uint32_t>(RG(Op->Src1))) * static_cast<uint32_t>(RG(Op->Src2));
++        DST_G = P >> 32;
++      } else {
++        unsigned __int128 P = static_cast<unsigned __int128>(RG(Op->Src1)) * RG(Op->Src2);
++        DST_G = static_cast<uint64_t>(P >> 64);
++      }
++      break;
++    }
++    case IR::OP_DIV: {
++      auto Op = IROp->C<IR::IROp_Div>();
++      uint64_t Q = 0, R = 0;
++      const uint64_t Lower = RG(Op->Lower);
++      const uint64_t Div = RG(Op->Divisor);
++      if (Op->Upper.NodeOffset == 0) {
++        if (IROp->Size == IR::OpSize::i64Bit) {
++          int64_t L = static_cast<int64_t>(Lower), D = static_cast<int64_t>(Div);
++          int64_t q = D == 0 ? 0 : (L == INT64_MIN && D == -1) ? INT64_MIN : L / D;
++          Q = static_cast<uint64_t>(q);
++          R = static_cast<uint64_t>(L - static_cast<int64_t>(static_cast<uint64_t>(q) * static_cast<uint64_t>(D)));
++        } else {
++          int32_t L = static_cast<int32_t>(Lower), D = static_cast<int32_t>(Div);
++          if (IROp->Size == IR::OpSize::i8Bit) {
++            L = static_cast<int8_t>(Lower);
++            D = static_cast<int8_t>(Div);
++          } else if (IROp->Size == IR::OpSize::i16Bit) {
++            L = static_cast<int16_t>(Lower);
++            D = static_cast<int16_t>(Div);
++          }
++          int32_t q = D == 0 ? 0 : (L == INT32_MIN && D == -1) ? INT32_MIN : L / D;
++          Q = static_cast<uint32_t>(q);
++          R = static_cast<uint32_t>(static_cast<uint32_t>(L) - static_cast<uint32_t>(q) * static_cast<uint32_t>(D));
++        }
++      } else {
++        const uint64_t Upper = RG(Op->Upper);
++        if (IROp->Size == IR::OpSize::i16Bit) {
++          int32_t L = static_cast<int32_t>((Lower & 0xFFFF) | ((Upper & 0xFFFF) << 16));
++          int32_t D = static_cast<int16_t>(Div);
++          int32_t q = D == 0 ? 0 : (L == INT32_MIN && D == -1) ? INT32_MIN : L / D;
++          Q = static_cast<uint32_t>(q);
++          R = static_cast<uint32_t>(static_cast<uint32_t>(L) - static_cast<uint32_t>(q) * static_cast<uint32_t>(D));
++        } else if (IROp->Size == IR::OpSize::i32Bit) {
++          int64_t L = static_cast<int64_t>((Lower & 0xFFFF'FFFFULL) | (Upper << 32));
++          int64_t D = static_cast<int32_t>(Div);
++          int64_t q = D == 0 ? 0 : (L == INT64_MIN && D == -1) ? INT64_MIN : L / D;
++          Q = static_cast<uint64_t>(q);
++          R = static_cast<uint64_t>(L) - static_cast<uint64_t>(q) * static_cast<uint64_t>(D);
++        } else {
++          const int64_t D = static_cast<int64_t>(Div);
++          if (static_cast<uint64_t>(static_cast<int64_t>(Lower) >> 63) == Upper || D == 0) {
++            int64_t L = static_cast<int64_t>(Lower);
++            int64_t q = D == 0 ? 0 : (L == INT64_MIN && D == -1) ? INT64_MIN : L / D;
++            Q = static_cast<uint64_t>(q);
++          } else {
++            __int128 N = static_cast<__int128>((static_cast<unsigned __int128>(Upper) << 64) | Lower);
++            Q = static_cast<uint64_t>(N / D);
++          }
++          R = Lower - Q * Div;
++        }
++      }
++      *GP(Op->OutQuotient) = Q;
++      *GP(Op->OutRemainder) = R;
++      break;
++    }
++    case IR::OP_UDIV: {
++      auto Op = IROp->C<IR::IROp_UDiv>();
++      uint64_t Q = 0, R = 0;
++      const uint64_t Lower = RG(Op->Lower);
++      const uint64_t Div = RG(Op->Divisor);
++      if (Op->Upper.NodeOffset == 0) {
++        if (Is64) {
++          Q = Div ? Lower / Div : 0;
++          R = Lower - Q * Div;
++        } else {
++          uint32_t L = static_cast<uint32_t>(Lower), D = static_cast<uint32_t>(Div);
++          uint32_t q = D ? L / D : 0;
++          Q = q;
++          R = static_cast<uint32_t>(L - q * D);
++        }
++      } else {
++        const uint64_t Upper = RG(Op->Upper);
++        if (IROp->Size == IR::OpSize::i16Bit) {
++          uint32_t L = static_cast<uint32_t>((Lower & 0xFFFF) | ((Upper & 0xFFFF) << 16));
++          uint32_t D = static_cast<uint32_t>(Div);
++          uint32_t q = D ? L / D : 0;
++          Q = q;
++          R = static_cast<uint32_t>(L - q * D);
++        } else if (IROp->Size == IR::OpSize::i32Bit) {
++          uint64_t L = (Lower & 0xFFFF'FFFFULL) | (Upper << 32);
++          uint64_t D = static_cast<uint32_t>(Div);
++          Q = D ? L / D : 0;
++          R = L - Q * D;
++        } else {
++          if (Upper == 0 || Div == 0) {
++            Q = Div ? Lower / Div : 0;
++          } else {
++            unsigned __int128 N = (static_cast<unsigned __int128>(Upper) << 64) | Lower;
++            Q = static_cast<uint64_t>(N / Div);
++          }
++          R = Lower - Q * Div;
++        }
++      }
++      *GP(Op->OutQuotient) = Q;
++      *GP(Op->OutRemainder) = R;
++      break;
++    }
++
++    // ---------------------------------------------------------------- bit manipulation
++    case IR::OP_POPCOUNT: {
++      const uint64_t S = RG(IROp->C<IR::IROp_Popcount>()->Src);
++      switch (IROp->Size) {
++      case IR::OpSize::i8Bit: DST_G = Popcnt(S & 0xFF); break;
++      case IR::OpSize::i16Bit: DST_G = Popcnt(S & 0xFFFF); break;
++      case IR::OpSize::i32Bit: DST_G = Popcnt(S & 0xFFFF'FFFF); break;
++      default: DST_G = Popcnt(S); break;
++      }
++      break;
++    }
++    case IR::OP_FINDLSB: {
++      const uint64_t S = RG(IROp->C<IR::IROp_FindLSB>()->Src);
++      DST_G = Is64 ? Clz(true, Rbit64(S)) : Clz(false, Rbit32(static_cast<uint32_t>(S)));
++      break;
++    }
++    case IR::OP_FINDMSB: {
++      const uint64_t S = RG(IROp->C<IR::IROp_FindMSB>()->Src);
++      uint64_t C;
++      if (IROp->Size == IR::OpSize::i16Bit) {
++        C = Clz(false, static_cast<uint32_t>(S << 16));
++      } else {
++        C = Clz(Is64, S);
++      }
++      DST_G = static_cast<uint64_t>(OpBytes * 8 - 1) - C;
++      break;
++    }
++    case IR::OP_FINDTRAILINGZEROES: {
++      const uint64_t S = RG(IROp->C<IR::IROp_FindTrailingZeroes>()->Src);
++      uint64_t R = Is64 ? Rbit64(S) : Rbit32(static_cast<uint32_t>(S));
++      if (IROp->Size == IR::OpSize::i16Bit) {
++        R |= 0x8000;
++      }
++      DST_G = Clz(Is64, R);
++      break;
++    }
++    case IR::OP_COUNTLEADINGZEROES: {
++      const uint64_t S = RG(IROp->C<IR::IROp_CountLeadingZeroes>()->Src);
++      if (IROp->Size == IR::OpSize::i16Bit) {
++        DST_G = Clz(false, static_cast<uint32_t>((S << 16) | 0x8000));
++      } else {
++        DST_G = Clz(Is64, S);
++      }
++      break;
++    }
++    case IR::OP_REV: {
++      const uint64_t S = RG(IROp->C<IR::IROp_Rev>()->Src);
++      if (Is64) {
++        DST_G = __builtin_bswap64(S);
++      } else {
++        uint32_t R = __builtin_bswap32(static_cast<uint32_t>(S));
++        if (IROp->Size == IR::OpSize::i16Bit) {
++          R >>= 16;
++        }
++        DST_G = R;
++      }
++      break;
++    }
++    case IR::OP_RBIT: {
++      const uint64_t S = RG(IROp->C<IR::IROp_Rbit>()->Src);
++      DST_G = Is64 ? Rbit64(S) : Rbit32(static_cast<uint32_t>(S));
++      break;
++    }
++    case IR::OP_BFI: {
++      auto Op = IROp->C<IR::IROp_Bfi>();
++      uint64_t R = Bfi(Is64, RG(Op->Dest), RG(Op->Src), Op->lsb, Op->Width);
++      if (I->Dst != InterpRegRaw(Op->Dest) && I->Dst == InterpRegRaw(Op->Src) && InterpIsReg(Op->Src) &&
++          IROp->Size < IR::OpSize::i32Bit) {
++        R = Ubfx(R, 0, OpBytes * 8);
++      }
++      DST_G = R;
++      break;
++    }
++    case IR::OP_BFXIL: {
++      auto Op = IROp->C<IR::IROp_Bfxil>();
++      DST_G = Bfxil(Is64, RG(Op->Dest), RG(Op->Src), Op->lsb, Op->Width);
++      break;
++    }
++    case IR::OP_BFE: {
++      auto Op = IROp->C<IR::IROp_Bfe>();
++      const uint64_t S = RG(Op->Src);
++      if (Op->lsb == 0 && Op->Width == 32) {
++        DST_G = static_cast<uint32_t>(S);
++      } else if (Op->lsb == 0 && Op->Width == 64) {
++        DST_G = S;
++      } else {
++        DST_G = Mask(Is64, Ubfx(Mask(Is64, S), Op->lsb, Op->Width));
++      }
++      break;
++    }
++    case IR::OP_SBFE: {
++      auto Op = IROp->C<IR::IROp_Sbfe>();
++      DST_G = Sbfx(Is64, Mask(Is64, RG(Op->Src)), Op->lsb, Op->Width);
++      break;
++    }
++    case IR::OP_EXTR: {
++      auto Op = IROp->C<IR::IROp_Extr>();
++      const uint64_t U = RG(Op->Upper), L = RG(Op->Lower);
++      const unsigned Lsb = Op->LSB;
++      if (Is64) {
++        DST_G = Lsb ? (L >> Lsb) | (U << (64 - Lsb)) : L;
++      } else {
++        uint32_t u = static_cast<uint32_t>(U), l = static_cast<uint32_t>(L);
++        DST_G = Lsb ? static_cast<uint32_t>((l >> Lsb) | (u << (32 - Lsb))) : l;
++      }
++      break;
++    }
++    case IR::OP_MASKGENERATEFROMBITWIDTH: {
++      const uint64_t W = RG(IROp->C<IR::IROp_MaskGenerateFromBitWidth>()->BitWidth);
++      DST_G = W == 0 ? ~0ULL : ~(~0ULL << (W & 63));
++      break;
++    }
++    case IR::OP_PDEP: {
++      auto Op = IROp->C<IR::IROp_PDep>();
++      uint64_t In = Mask(Is64, RG(Op->Input)), M = Mask(Is64, RG(Op->Mask)), R = 0;
++      for (uint64_t Bit = 1; M; Bit <<= 1) {
++        uint64_t Low = M & (0 - M);
++        if (In & 1) {
++          R |= Low;
++        }
++        In >>= 1;
++        M &= M - 1;
++        (void)Bit;
++      }
++      DST_G = Mask(Is64, R);
++      break;
++    }
++    case IR::OP_PEXT: {
++      auto Op = IROp->C<IR::IROp_PExt>();
++      uint64_t In = Mask(Is64, RG(Op->Input)), M = Mask(Is64, RG(Op->Mask)), R = 0;
++      unsigned Out = 0;
++      while (M) {
++        uint64_t Low = M & (0 - M);
++        if (In & Low) {
++          R |= 1ULL << Out;
++        }
++        ++Out;
++        M &= M - 1;
++      }
++      DST_G = Mask(Is64, R);
++      break;
++    }
++    case IR::OP_CRC32: {
++      auto Op = IROp->C<IR::IROp_CRC32>();
++      DST_G = Crc32Update(static_cast<uint32_t>(RG(Op->Src1)), RG(Op->Src2), IR::OpSizeToSize(Op->SrcSize), true);
++      break;
++    }
++
++    // ---------------------------------------------------------------- selects
++    case IR::OP_SELECT: {
++      auto Op = IROp->C<IR::IROp_Select>();
++      const bool C64 = Op->CompareSize == IR::OpSize::i64Bit;
++      const auto Class = InterpRegClass(Op->Cmp1);
++      if (InterpIsReg(Op->Cmp1) && (Class == IR::RegClass::FPR || Class == IR::RegClass::FPRFixed)) {
++        const InterpVReg* A = VP(Op->Cmp1);
++        const InterpVReg* Bv = VP(Op->Cmp2);
++        double a, b;
++        if (C64) {
++          memcpy(&a, A->B, 8);
++          memcpy(&b, Bv->B, 8);
++        } else {
++          float fa, fb;
++          memcpy(&fa, A->B, 4);
++          memcpy(&fb, Bv->B, 4);
++          a = fa;
++          b = fb;
++        }
++        if (a != a || b != b) {
++          NZCV = FLAG_C | FLAG_V;
++        } else if (a == b) {
++          NZCV = FLAG_Z | FLAG_C;
++        } else if (a < b) {
++          NZCV = FLAG_N;
++        } else {
++          NZCV = FLAG_C;
++        }
++      } else {
++        SubFlags(C64, RG(Op->Cmp1), RG(Op->Cmp2), &NZCV);
++      }
++      const bool Cond = CondHolds(Op->Cond, NZCV);
++      if (IS_CONST(Op->TrueVal) || IS_CONST(Op->FalseVal)) {
++        DST_G = Cond ? Mask(Is64, RG(Op->TrueVal)) : 0;
++      } else {
++        DST_G = Mask(Is64, Cond ? RG(Op->TrueVal) : RG(Op->FalseVal));
++      }
++      break;
++    }
++    case IR::OP_NZCVSELECT: {
++      auto Op = IROp->C<IR::IROp_NZCVSelect>();
++      const bool Cond = CondHolds(Op->Cond, NZCV);
++      DST_G = Mask(Is64, Cond ? RG(Op->TrueVal) : RG(Op->FalseVal));
++      break;
++    }
++    case IR::OP_NZCVSELECTINCREMENT: {
++      auto Op = IROp->C<IR::IROp_NZCVSelectIncrement>();
++      const bool Cond = CondHolds(Op->Cond, NZCV);
++      DST_G = Mask(Is64, Cond ? RG(Op->TrueVal) : RG(Op->FalseVal) + 1);
++      break;
++    }
++
++    // ---------------------------------------------------------------- context and static registers
++    case IR::OP_LOADCONTEXT: {
++      auto Op = IROp->C<IR::IROp_LoadContext>();
++      const uint64_t Addr = reinterpret_cast<uint64_t>(Frame) + Op->Offset;
++      if (Op->Class == IR::RegClass::GPR) {
++        DST_G = LoadZext(Addr, OpBytes);
++      } else {
++        LoadVecPartial(DST_V, Addr, OpBytes);
++      }
++      break;
++    }
++    case IR::OP_STORECONTEXT: {
++      auto Op = IROp->C<IR::IROp_StoreContext>();
++      const uint64_t Addr = reinterpret_cast<uint64_t>(Frame) + Op->Offset;
++      if (Op->Class == IR::RegClass::GPR) {
++        StoreSize(Addr, RG(Op->Value), OpBytes);
++      } else {
++        memcpy(reinterpret_cast<void*>(Addr), VP(Op->Value)->B, OpBytes > 16 ? 16 : OpBytes);
++      }
++      break;
++    }
++    case IR::OP_LOADCONTEXTPAIR: {
++      auto Op = IROp->C<IR::IROp_LoadContextPair>();
++      const uint64_t Addr = reinterpret_cast<uint64_t>(Frame) + Op->Offset;
++      if (Op->Class == IR::RegClass::GPR) {
++        const uint64_t V1 = LoadZext(Addr, OpBytes), V2 = LoadZext(Addr + OpBytes, OpBytes);
++        *GP(Op->OutValue1) = V1;
++        *GP(Op->OutValue2) = V2;
++      } else {
++        InterpVReg V1, V2;
++        LoadVecPartial(&V1, Addr, OpBytes);
++        LoadVecPartial(&V2, Addr + OpBytes, OpBytes);
++        *VP(Op->OutValue1) = V1;
++        *VP(Op->OutValue2) = V2;
++      }
++      break;
++    }
++    case IR::OP_STORECONTEXTPAIR: {
++      auto Op = IROp->C<IR::IROp_StoreContextPair>();
++      const uint64_t Addr = reinterpret_cast<uint64_t>(Frame) + Op->Offset;
++      if (Op->Class == IR::RegClass::GPR) {
++        StoreSize(Addr, RG(Op->Value1), OpBytes);
++        StoreSize(Addr + OpBytes, RG(Op->Value2), OpBytes);
++      } else {
++        memcpy(reinterpret_cast<void*>(Addr), VP(Op->Value1)->B, OpBytes);
++        memcpy(reinterpret_cast<void*>(Addr + OpBytes), VP(Op->Value2)->B, OpBytes);
++      }
++      break;
++    }
++    case IR::OP_LOADCONTEXTINDEXED: {
++      auto Op = IROp->C<IR::IROp_LoadContextIndexed>();
++      const uint64_t Addr = reinterpret_cast<uint64_t>(Frame) + RG(Op->Index) * Op->Stride + Op->BaseOffset;
++      if (Op->Class == IR::RegClass::GPR) {
++        DST_G = LoadZext(Addr, OpBytes);
++      } else {
++        LoadVecPartial(DST_V, Addr, OpBytes);
++      }
++      break;
++    }
++    case IR::OP_STORECONTEXTINDEXED: {
++      auto Op = IROp->C<IR::IROp_StoreContextIndexed>();
++      const uint64_t Addr = reinterpret_cast<uint64_t>(Frame) + RG(Op->Index) * Op->Stride + Op->BaseOffset;
++      if (Op->Class == IR::RegClass::GPR) {
++        StoreSize(Addr, RG(Op->Value), OpBytes);
++      } else {
++        memcpy(reinterpret_cast<void*>(Addr), VP(Op->Value)->B, OpBytes > 16 ? 16 : OpBytes);
++      }
++      break;
++    }
++    case IR::OP_FORMCONTEXTADDRESS: {
++      auto Op = IROp->C<IR::IROp_FormContextAddress>();
++      DST_G = reinterpret_cast<uint64_t>(Frame) + RG(Op->Index) * Op->Stride;
++      break;
++    }
++    case IR::OP_CONTEXTCLEAR: {
++      auto Op = IROp->C<IR::IROp_ContextClear>();
++      memset(reinterpret_cast<uint8_t*>(Frame) + Op->Offset, 0, Op->Size);
++      break;
++    }
++    case IR::OP_LOADREGISTER: {
++      auto Op = IROp->C<IR::IROp_LoadRegister>();
++      if (Op->Class == IR::RegClass::GPR) {
++        DST_G = *GTab[IR::PhysicalRegister(IR::RegClass::GPRFixed, Op->Reg).Raw];
++      } else if (Op->Class == IR::RegClass::FPR) {
++        *DST_V = *VTab[IR::PhysicalRegister(IR::RegClass::FPRFixed, Op->Reg).Raw];
++      }
++      break;
++    }
++    case IR::OP_STOREREGISTER: {
++      auto Op = IROp->C<IR::IROp_StoreRegister>();
++      const auto Class = IR::RegClass {static_cast<uint32_t>(I->Dst >> 5)};
++      if (Class == IR::RegClass::GPRFixed) {
++        DST_G = RG(Op->Value);
++      } else if (Class == IR::RegClass::FPRFixed) {
++        *DST_V = *VP(Op->Value);
++      }
++      break;
++    }
++    case IR::OP_LOADPF: DST_G = PFAF[0]; break;
++    case IR::OP_LOADAF: DST_G = PFAF[1]; break;
++    case IR::OP_STOREPF: PFAF[0] = RG(IROp->C<IR::IROp_StorePF>()->Value); break;
++    case IR::OP_STOREAF: PFAF[1] = RG(IROp->C<IR::IROp_StoreAF>()->Value); break;
++    case IR::OP_LOADDF: DST_G = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int8_t>(State.flags[X86State::RFLAG_DF_RAW_LOC]))); break;
++
++    case IR::OP_SPILLREGISTER: {
++      auto Op = IROp->C<IR::IROp_SpillRegister>();
++      uint8_t* Slot = Spill + Op->Slot * 32;
++      if (Op->Class == IR::RegClass::GPR) {
++        const uint64_t V = RG(Op->Value);
++        memcpy(Slot, &V, OpBytes > 8 ? 8 : OpBytes);
++      } else {
++        memcpy(Slot, VP(Op->Value)->B, OpBytes > 16 ? 16 : OpBytes);
++      }
++      break;
++    }
++    case IR::OP_FILLREGISTER: {
++      auto Op = IROp->C<IR::IROp_FillRegister>();
++      const uint8_t* Slot = Spill + Op->Slot * 32;
++      if (Op->Class == IR::RegClass::GPR) {
++        DST_G = LoadZext(reinterpret_cast<uint64_t>(Slot), OpBytes);
++      } else {
++        LoadVecPartial(DST_V, reinterpret_cast<uint64_t>(Slot), OpBytes);
++      }
++      break;
++    }
++
++    // ---------------------------------------------------------------- memory
++    case IR::OP_LOADMEM:
++    case IR::OP_LOADMEMTSO: {
++      auto Op = IROp->C<IR::IROp_LoadMem>();
++      const uint64_t Addr = MemAddress(this, B, RG(Op->Addr), Op->Offset, Op->OffsetType, Op->OffsetScale);
++      if (Op->Class == IR::RegClass::GPR) {
++        DST_G = IROp->Op == IR::OP_LOADMEMTSO ? LoadAcquire(Addr, OpBytes) : LoadZext(Addr, OpBytes);
++      } else {
++        LoadVecPartial(DST_V, Addr, OpBytes);
++        if (IROp->Op == IR::OP_LOADMEMTSO) {
++          std::atomic_thread_fence(std::memory_order_acquire);
++        }
++      }
++      break;
++    }
++    case IR::OP_STOREMEM:
++    case IR::OP_STOREMEMTSO: {
++      auto Op = IROp->C<IR::IROp_StoreMem>();
++      const uint64_t Addr = MemAddress(this, B, RG(Op->Addr), Op->Offset, Op->OffsetType, Op->OffsetScale);
++      if (Op->Class == IR::RegClass::GPR) {
++        if (IROp->Op == IR::OP_STOREMEMTSO) {
++          StoreRelease(Addr, RG(Op->Value), OpBytes);
++        } else {
++          StoreSize(Addr, RG(Op->Value), OpBytes);
++        }
++      } else {
++        if (IROp->Op == IR::OP_STOREMEMTSO) {
++          std::atomic_thread_fence(std::memory_order_release);
++        }
++        memcpy(reinterpret_cast<void*>(Addr), VP(Op->Value)->B, OpBytes > 16 ? 16 : OpBytes);
++      }
++      break;
++    }
++    case IR::OP_LOADMEMPAIR: {
++      auto Op = IROp->C<IR::IROp_LoadMemPair>();
++      const uint64_t Addr = RG(Op->Addr) + static_cast<int64_t>(static_cast<int32_t>(Op->Offset));
++      if (Op->Class == IR::RegClass::GPR) {
++        const uint64_t V1 = LoadZext(Addr, OpBytes), V2 = LoadZext(Addr + OpBytes, OpBytes);
++        *GP(Op->OutValue1) = V1;
++        *GP(Op->OutValue2) = V2;
++      } else {
++        InterpVReg V1, V2;
++        LoadVecPartial(&V1, Addr, OpBytes);
++        LoadVecPartial(&V2, Addr + OpBytes, OpBytes);
++        *VP(Op->OutValue1) = V1;
++        *VP(Op->OutValue2) = V2;
++      }
++      break;
++    }
++    case IR::OP_STOREMEMPAIR: {
++      auto Op = IROp->C<IR::IROp_StoreMemPair>();
++      const uint64_t Addr = RG(Op->Addr) + static_cast<int64_t>(static_cast<int32_t>(Op->Offset));
++      if (Op->Class == IR::RegClass::GPR) {
++        StoreSize(Addr, RG(Op->Value1), OpBytes);
++        StoreSize(Addr + OpBytes, RG(Op->Value2), OpBytes);
++      } else {
++        memcpy(reinterpret_cast<void*>(Addr), VP(Op->Value1)->B, OpBytes);
++        memcpy(reinterpret_cast<void*>(Addr + OpBytes), VP(Op->Value2)->B, OpBytes);
++      }
++      break;
++    }
++    case IR::OP_PUSH: {
++      auto Op = IROp->C<IR::IROp_Push>();
++      const unsigned VS = IR::OpSizeToSize(Op->ValueSize);
++      const uint64_t Val = RG(Op->Value);
++      uint64_t Base = RG(Op->Addr);
++      if (I->Dst != InterpRegRaw(Op->Addr) && IROp->Size != IR::OpSize::i64Bit) {
++        Base = static_cast<uint32_t>(Base);
++      }
++      const uint64_t NewAddr = Base - VS;
++      StoreSize(NewAddr, Val, VS);
++      DST_G = IROp->Size == IR::OpSize::i64Bit ? NewAddr : NewAddr;
++      break;
++    }
++    case IR::OP_PUSHTWO: {
++      auto Op = IROp->C<IR::IROp_PushTwo>();
++      const unsigned VS = IR::OpSizeToSize(Op->ValueSize);
++      const uint64_t V1 = RG(Op->Value1), V2 = RG(Op->Value2);
++      uint64_t* AddrReg = GP(Op->Addr);
++      const uint64_t NewAddr = *AddrReg - 2 * VS;
++      StoreSize(NewAddr, V1, VS);
++      StoreSize(NewAddr + VS, V2, VS);
++      *AddrReg = NewAddr;
++      break;
++    }
++    case IR::OP_POP: {
++      auto Op = IROp->C<IR::IROp_Pop>();
++      const unsigned S = IR::OpSizeToSize(Op->Size);
++      uint64_t* AddrReg = GP(Op->InoutAddr);
++      const uint64_t Addr = *AddrReg;
++      const uint64_t V = LoadZext(Addr, S);
++      *AddrReg = Addr + S;
++      *GP(Op->OutValue) = V;
++      break;
++    }
++    case IR::OP_POPTWO: {
++      auto Op = IROp->C<IR::IROp_PopTwo>();
++      const unsigned S = IR::OpSizeToSize(Op->Size);
++      uint64_t* AddrReg = GP(Op->InoutAddr);
++      const uint64_t Addr = *AddrReg;
++      const uint64_t V1 = LoadZext(Addr, S), V2 = LoadZext(Addr + S, S);
++      *AddrReg = Addr + 2 * S;
++      if (Op->OutValue1.NodeOffset != Op->OutValue2.NodeOffset) {
++        *GP(Op->OutValue1) = V1;
++      }
++      *GP(Op->OutValue2) = V2;
++      break;
++    }
++    case IR::OP_MEMSET: {
++      auto Op = IROp->C<IR::IROp_MemSet>();
++      const unsigned S = IR::OpSizeToSize(Op->Size);
++      const bool Atomic = CTX->IsMemcpyAtomicTSOEnabled();
++      const uint64_t MemReg = RG(Op->Addr);
++      const uint64_t Value = RG(Op->Value);
++      const uint64_t Length = RG(Op->Length);
++      const bool Backward = (RG(Op->Direction) >> 1) & 1;
++      uint64_t Ptr = MemReg + (Op->Prefix.NodeOffset ? RG(Op->Prefix) : 0);
++      for (uint64_t n = 0; n < Length; ++n) {
++        if (Atomic) {
++          StoreRelease(Ptr, Value, S);
++        } else {
++          StoreSize(Ptr, Value, S);
++        }
++        Ptr = Backward ? Ptr - S : Ptr + S;
++      }
++      DST_G = Backward ? MemReg - Length * S : MemReg + Length * S;
++      break;
++    }
++    case IR::OP_MEMCPY: {
++      auto Op = IROp->C<IR::IROp_MemCpy>();
++      const unsigned S = IR::OpSizeToSize(Op->Size);
++      const bool Atomic = CTX->IsMemcpyAtomicTSOEnabled();
++      const uint64_t DstBase = RG(Op->Dest), SrcBase = RG(Op->Src);
++      const uint64_t Length = RG(Op->Length);
++      const bool Backward = (RG(Op->Direction) >> 1) & 1;
++      uint64_t D = DstBase, Sp = SrcBase;
++      for (uint64_t n = 0; n < Length; ++n) {
++        if (Atomic) {
++          StoreRelease(D, LoadAcquire(Sp, S), S);
++        } else {
++          StoreSize(D, LoadZext(Sp, S), S);
++        }
++        D = Backward ? D - S : D + S;
++        Sp = Backward ? Sp - S : Sp + S;
++      }
++      *GP(Op->OutDstAddress) = Backward ? DstBase - Length * S : DstBase + Length * S;
++      *GP(Op->OutSrcAddress) = Backward ? SrcBase - Length * S : SrcBase + Length * S;
++      break;
++    }
++    case IR::OP_CACHELINECLEAR:
++    case IR::OP_CACHELINECLEAN: std::atomic_thread_fence(std::memory_order_seq_cst); break;
++    case IR::OP_CACHELINEZERO: {
++      const uint64_t A = RG(IROp->C<IR::IROp_CacheLineZero>()->Addr) & ~uint64_t(63);
++      memset(reinterpret_cast<void*>(A), 0, 64);
++      break;
++    }
++
++    // ---------------------------------------------------------------- atomics
++    case IR::OP_CAS: {
++      auto Op = IROp->C<IR::IROp_CAS>();
++      const uint64_t Addr = RG(Op->Addr);
++      uint64_t Expected = RG(Op->Expected);
++      const uint64_t Desired = RG(Op->Desired);
++      switch (OpBytes) {
++      case 1: {
++        uint8_t E = static_cast<uint8_t>(Expected);
++        __atomic_compare_exchange_n(reinterpret_cast<uint8_t*>(Addr), &E, static_cast<uint8_t>(Desired), false, __ATOMIC_SEQ_CST,
++                                    __ATOMIC_SEQ_CST);
++        DST_G = E;
++        break;
++      }
++      case 2: {
++        uint16_t E = static_cast<uint16_t>(Expected);
++        __atomic_compare_exchange_n(reinterpret_cast<uint16_t*>(Addr), &E, static_cast<uint16_t>(Desired), false, __ATOMIC_SEQ_CST,
++                                    __ATOMIC_SEQ_CST);
++        DST_G = E;
++        break;
++      }
++      case 4: {
++        uint32_t E = static_cast<uint32_t>(Expected);
++        __atomic_compare_exchange_n(reinterpret_cast<uint32_t*>(Addr), &E, static_cast<uint32_t>(Desired), false, __ATOMIC_SEQ_CST,
++                                    __ATOMIC_SEQ_CST);
++        DST_G = E;
++        break;
++      }
++      default: {
++        __atomic_compare_exchange_n(reinterpret_cast<uint64_t*>(Addr), &Expected, Desired, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++        DST_G = Expected;
++        break;
++      }
++      }
++      break;
++    }
++    case IR::OP_CASPAIR: {
++      auto Op = IROp->C<IR::IROp_CASPair>();
++      const uint64_t Addr = RG(Op->Addr);
++      const bool E64 = IROp->ElementSize == IR::OpSize::i64Bit;
++      const uint64_t ELo = RG(Op->ExpectedLo), EHi = RG(Op->ExpectedHi), DLo = RG(Op->DesiredLo), DHi = RG(Op->DesiredHi);
++      if (E64) {
++        unsigned __int128 E = (static_cast<unsigned __int128>(EHi) << 64) | ELo;
++        unsigned __int128 D = (static_cast<unsigned __int128>(DHi) << 64) | DLo;
++        __atomic_compare_exchange_n(reinterpret_cast<unsigned __int128*>(Addr), &E, D, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++        *GP(Op->OutLo) = static_cast<uint64_t>(E);
++        *GP(Op->OutHi) = static_cast<uint64_t>(E >> 64);
++      } else {
++        uint64_t E = (static_cast<uint64_t>(static_cast<uint32_t>(EHi)) << 32) | static_cast<uint32_t>(ELo);
++        uint64_t D = (static_cast<uint64_t>(static_cast<uint32_t>(DHi)) << 32) | static_cast<uint32_t>(DLo);
++        __atomic_compare_exchange_n(reinterpret_cast<uint64_t*>(Addr), &E, D, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++        *GP(Op->OutLo) = static_cast<uint32_t>(E);
++        *GP(Op->OutHi) = static_cast<uint32_t>(E >> 32);
++      }
++      break;
++    }
++#define ATOMIC_RMW(OPNAME, FN)                                                                                                      \
++  case IR::OP_##OPNAME: {                                                                                                           \
++    auto Op = IROp->C<IR::IROp_AtomicFetchAdd>();                                                                                   \
++    const uint64_t Addr = RG(Op->Addr);                                                                                             \
++    const uint64_t V = RG(Op->Value);                                                                                               \
++    switch (OpBytes) {                                                                                                              \
++    case 1: DST_G = FN(reinterpret_cast<uint8_t*>(Addr), static_cast<uint8_t>(V), __ATOMIC_SEQ_CST); break;                       \
++    case 2: DST_G = FN(reinterpret_cast<uint16_t*>(Addr), static_cast<uint16_t>(V), __ATOMIC_SEQ_CST); break;                     \
++    case 4: DST_G = FN(reinterpret_cast<uint32_t*>(Addr), static_cast<uint32_t>(V), __ATOMIC_SEQ_CST); break;                     \
++    default: DST_G = FN(reinterpret_cast<uint64_t*>(Addr), V, __ATOMIC_SEQ_CST); break;                                             \
++    }                                                                                                                               \
++    break;                                                                                                                          \
++  }
++      ATOMIC_RMW(ATOMICFETCHADD, __atomic_fetch_add)
++      ATOMIC_RMW(ATOMICFETCHSUB, __atomic_fetch_sub)
++      ATOMIC_RMW(ATOMICFETCHAND, __atomic_fetch_and)
++      ATOMIC_RMW(ATOMICFETCHOR, __atomic_fetch_or)
++      ATOMIC_RMW(ATOMICFETCHXOR, __atomic_fetch_xor)
++      ATOMIC_RMW(ATOMICSWAP, __atomic_exchange_n)
++#undef ATOMIC_RMW
++    case IR::OP_ATOMICFETCHCLR: {
++      auto Op = IROp->C<IR::IROp_AtomicFetchCLR>();
++      const uint64_t Addr = RG(Op->Addr);
++      const uint64_t V = ~RG(Op->Value);
++      switch (OpBytes) {
++      case 1: DST_G = __atomic_fetch_and(reinterpret_cast<uint8_t*>(Addr), static_cast<uint8_t>(V), __ATOMIC_SEQ_CST); break;
++      case 2: DST_G = __atomic_fetch_and(reinterpret_cast<uint16_t*>(Addr), static_cast<uint16_t>(V), __ATOMIC_SEQ_CST); break;
++      case 4: DST_G = __atomic_fetch_and(reinterpret_cast<uint32_t*>(Addr), static_cast<uint32_t>(V), __ATOMIC_SEQ_CST); break;
++      default: DST_G = __atomic_fetch_and(reinterpret_cast<uint64_t*>(Addr), V, __ATOMIC_SEQ_CST); break;
++      }
++      break;
++    }
++    case IR::OP_ATOMICFETCHNEG: {
++      auto Op = IROp->C<IR::IROp_AtomicFetchNeg>();
++      const uint64_t Addr = RG(Op->Addr);
++      auto Neg = [](auto* P) -> uint64_t {
++        using T = std::remove_pointer_t<decltype(P)>;
++        T Old = __atomic_load_n(P, __ATOMIC_RELAXED);
++        while (!__atomic_compare_exchange_n(P, &Old, static_cast<T>(0 - Old), true, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
++        }
++        return Old;
++      };
++      switch (OpBytes) {
++      case 1: DST_G = Neg(reinterpret_cast<uint8_t*>(Addr)); break;
++      case 2: DST_G = Neg(reinterpret_cast<uint16_t*>(Addr)); break;
++      case 4: DST_G = Neg(reinterpret_cast<uint32_t*>(Addr)); break;
++      default: DST_G = Neg(reinterpret_cast<uint64_t*>(Addr)); break;
++      }
++      break;
++    }
++
++    default:
++      if (!ExecVector(I, B) && !ExecFallback(I, B)) {
++        LogMan::Msg::EFmt("[nojit] unhandled IR op {} at guest {:#x}", IR::GetName(IROp->Op), CurrentGuestRIP);
++        State.rip = CurrentGuestRIP;
++        SyncOut();
++        abort();
++      }
++      break;
++    }
++  }
++}
++
++void InterpCore::RaiseBreak(const IR::IROp_Header* IROp) {
++  auto Op = IROp->C<IR::IROp_Break>();
++  Frame->State.rip = CurrentGuestRIP;
++  Frame->SynchronousFaultData.FaultToTopAndGeneratedException = 1;
++  Frame->SynchronousFaultData.Signal = Op->Reason.Signal;
++  Frame->SynchronousFaultData.TrapNo = Op->Reason.TrapNumber;
++  Frame->SynchronousFaultData.si_code = Op->Reason.si_code;
++  Frame->SynchronousFaultData.err_code = Op->Reason.ErrorRegister;
++  SyncOut();
++
++  // No fault-free path: raise the matching host signal like the JIT's GuestSignal_* trampolines do.
++#ifdef _WIN32
++  // Windows frontends: one access violation for every kind. The frontend sees FaultToTopAndGeneratedException and
++  // HandleGuestException turns it into the guest's exception (SIGILL, SIGTRAP and SIGSEGV alike), as for the JIT.
++  {
++    uintptr_t Zero = 0;
++    __asm__ volatile("" : "+r"(Zero)); // hide the constant, so the compiler can't turn the load into a trap
++    (void)*reinterpret_cast<volatile uint64_t*>(Zero);
++  }
++  abort();
++#endif
++  switch (Op->Reason.Signal) {
++  case Core::FAULT_SIGSEGV: {
++    volatile uint64_t* Null = nullptr;
++    (void)*Null;
++    break;
++  }
++  case Core::FAULT_SIGILL: __builtin_trap();
++  default: raise(SIGTRAP); break;
++  }
++  abort();
++}
++
++} // namespace FEXCore::CPU
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpFallback.cpp b/FEXCore/Source/Interface/Core/Interp/InterpFallback.cpp
+new file mode 100644
+index 000000000..4bef6f2d9
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/Interp/InterpFallback.cpp
+@@ -0,0 +1,191 @@
++// SPDX-License-Identifier: MIT
++/*
++ * Madeira no-JIT interpreter: ops that FEX routes to C++ fallback handlers (x87 softfloat, F64 transcendentals,
++ * SSE4.2 string compares). Mirrors Arm64JITCore::Op_Unhandled (JIT/JIT.cpp; MIT, Copyright FEX-Emu contributors),
++ * but calls the handler directly with the host C++ ABI instead of through the dispatcher's ABI thunks.
++ */
++#include "Interface/Core/Interp/InterpCore.h"
++#include "Interface/Core/Interp/InterpAccess.h"
++#include "Interface/Core/Interpreter/InterpreterOps.h"
++#include "Common/VectorRegType.h"
++#include "Interface/Core/Interpreter/Fallbacks/F80Fallbacks.h"
++
++#include <FEXCore/Core/CoreState.h>
++#include <FEXCore/Utils/LogManager.h>
++
++#ifndef FEXCORE_PRESERVE_ALL_ATTR
++#define FEXCORE_PRESERVE_ALL_ATTR
++#endif
++
++namespace FEXCore::CPU {
++using FEXCore::VectorRegType;
++using FEXCore::VectorRegPairType;
++using FEXCore::VectorScalarF64Pair;
++using FramePtr = FEXCore::Core::CpuStateFrame*;
++
++static inline VectorRegType ToVec(const InterpVReg* V) {
++  VectorRegType R;
++  memcpy(&R, V->B, 16);
++  return R;
++}
++static inline void FromVec(InterpVReg* V, const VectorRegType& R) {
++  memcpy(V->B, &R, 16);
++}
++template<typename T>
++static inline T ScalarFrom(const InterpVReg* V) {
++  T R;
++  memcpy(&R, V->B, sizeof(T));
++  return R;
++}
++template<typename T>
++static inline void ScalarTo(InterpVReg* V, T Val) {
++  InterpVReg Tmp {};
++  memcpy(Tmp.B, &Val, sizeof(T));
++  *V = Tmp;
++}
++
++bool InterpCore::ExecFallback(const InterpInst* I, const InterpBlock* B) {
++  const IR::IROp_Header* IROp = I->Op;
++
++  // F64 x87 helpers that the JIT calls through dispatcher thunks (VectorOps.cpp F64* ops).
++  switch (IROp->Op) {
++#define F64_UNARY(OPNAME, IRSTRUCT)                                                                             \
++  case IR::OP_##OPNAME: {                                                                                     \
++    auto Op = IROp->C<IR::IRSTRUCT>();                                                                        \
++    ScalarTo<double>(DST_V, OpHandlers<IR::OP_##OPNAME>::handle(ScalarFrom<double>(VP(Op->Src)), Frame));     \
++    return true;                                                                                              \
++  }
++#define F64_BINARY(OPNAME, IRSTRUCT, A1, A2)                                                                                       \
++  case IR::OP_##OPNAME: {                                                                                                        \
++    auto Op = IROp->C<IR::IRSTRUCT>();                                                                                           \
++    ScalarTo<double>(DST_V, OpHandlers<IR::OP_##OPNAME>::handle(ScalarFrom<double>(VP(Op->A1)), ScalarFrom<double>(VP(Op->A2)), Frame)); \
++    return true;                                                                                                                 \
++  }
++    F64_UNARY(F64SIN, IROp_F64SIN)
++    F64_UNARY(F64COS, IROp_F64COS)
++    F64_UNARY(F64TAN, IROp_F64TAN)
++    F64_UNARY(F64F2XM1, IROp_F64F2XM1)
++    F64_BINARY(F64ATAN, IROp_F64ATAN, Src1, Src2)
++    F64_BINARY(F64FPREM, IROp_F64FPREM, Src1, Src2)
++    F64_BINARY(F64FPREM1, IROp_F64FPREM1, Src1, Src2)
++    F64_BINARY(F64SCALE, IROp_F64SCALE, Src1, Src2)
++    F64_BINARY(F64FYL2X, IROp_F64FYL2X, Src, Src2)
++    F64_BINARY(F64FYL2XP1, IROp_F64FYL2XP1, Src, Src2)
++#undef F64_UNARY
++#undef F64_BINARY
++  default: break;
++  }
++
++  FallbackInfo Info;
++  if (!InterpreterOps::GetFallbackHandler(IROp, &Info)) {
++    return false;
++  }
++  const uint64_t Func = Fallbacks[Info.HandlerIndex].Func;
++  const uint16_t FCW = Frame->State.FCW;
++  const auto& A = IROp->Args;
++
++  switch (Info.ABI) {
++  case FABI_F80_I16_F32_PTR: {
++    using Fn = VectorRegType (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, float, FramePtr);
++    FromVec(DST_V, reinterpret_cast<Fn>(Func)(FCW, ScalarFrom<float>(VP(A[0])), Frame));
++    return true;
++  }
++  case FABI_F80_I16_F64_PTR: {
++    using Fn = VectorRegType (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, double, FramePtr);
++    FromVec(DST_V, reinterpret_cast<Fn>(Func)(FCW, ScalarFrom<double>(VP(A[0])), Frame));
++    return true;
++  }
++  case FABI_F80_I16_I16_PTR: {
++    using Fn = VectorRegType (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, int16_t, FramePtr);
++    FromVec(DST_V, reinterpret_cast<Fn>(Func)(FCW, static_cast<int16_t>(RG(A[0])), Frame));
++    return true;
++  }
++  case FABI_F80_I16_I32_PTR: {
++    using Fn = VectorRegType (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, int32_t, FramePtr);
++    FromVec(DST_V, reinterpret_cast<Fn>(Func)(FCW, static_cast<int32_t>(RG(A[0])), Frame));
++    return true;
++  }
++  case FABI_F32_I16_F80_PTR: {
++    using Fn = float (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, VectorRegType, FramePtr);
++    ScalarTo<float>(DST_V, reinterpret_cast<Fn>(Func)(FCW, ToVec(VP(A[0])), Frame));
++    return true;
++  }
++  case FABI_F64_I16_F80_PTR: {
++    using Fn = double (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, VectorRegType, FramePtr);
++    ScalarTo<double>(DST_V, reinterpret_cast<Fn>(Func)(FCW, ToVec(VP(A[0])), Frame));
++    return true;
++  }
++  case FABI_F64_F64_PTR: {
++    using Fn = double (FEXCORE_PRESERVE_ALL_ATTR*)(double, FramePtr);
++    ScalarTo<double>(DST_V, reinterpret_cast<Fn>(Func)(ScalarFrom<double>(VP(A[0])), Frame));
++    return true;
++  }
++  case FABI_F64x2_F64_PTR: {
++    using Fn = VectorScalarF64Pair (FEXCORE_PRESERVE_ALL_ATTR*)(double, FramePtr);
++    const auto R = reinterpret_cast<Fn>(Func)(ScalarFrom<double>(VP(A[0])), Frame);
++    ScalarTo<double>(VP(A[1]), R.val[0]);
++    ScalarTo<double>(VP(A[2]), R.val[1]);
++    return true;
++  }
++  case FABI_F64_F64_F64_PTR: {
++    using Fn = double (FEXCORE_PRESERVE_ALL_ATTR*)(double, double, FramePtr);
++    ScalarTo<double>(DST_V, reinterpret_cast<Fn>(Func)(ScalarFrom<double>(VP(A[0])), ScalarFrom<double>(VP(A[1])), Frame));
++    return true;
++  }
++  case FABI_I16_I16_F80_PTR: {
++    using Fn = int16_t (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, VectorRegType, FramePtr);
++    DST_G = static_cast<uint16_t>(reinterpret_cast<Fn>(Func)(FCW, ToVec(VP(A[0])), Frame));
++    return true;
++  }
++  case FABI_I32_I16_F80_PTR: {
++    using Fn = int32_t (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, VectorRegType, FramePtr);
++    DST_G = static_cast<uint32_t>(reinterpret_cast<Fn>(Func)(FCW, ToVec(VP(A[0])), Frame));
++    return true;
++  }
++  case FABI_I64_I16_F80_PTR: {
++    using Fn = int64_t (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, VectorRegType, FramePtr);
++    DST_G = static_cast<uint64_t>(reinterpret_cast<Fn>(Func)(FCW, ToVec(VP(A[0])), Frame));
++    return true;
++  }
++  case FABI_I64_I16_F80_F80_PTR: {
++    using Fn = uint64_t (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, VectorRegType, VectorRegType, FramePtr);
++    DST_G = reinterpret_cast<Fn>(Func)(FCW, ToVec(VP(A[0])), ToVec(VP(A[1])), Frame);
++    return true;
++  }
++  case FABI_F80_I16_F80_PTR: {
++    using Fn = VectorRegType (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, VectorRegType, FramePtr);
++    FromVec(DST_V, reinterpret_cast<Fn>(Func)(FCW, ToVec(VP(A[0])), Frame));
++    return true;
++  }
++  case FABI_F80_I16_F80_F80_PTR: {
++    using Fn = VectorRegType (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, VectorRegType, VectorRegType, FramePtr);
++    FromVec(DST_V, reinterpret_cast<Fn>(Func)(FCW, ToVec(VP(A[0])), ToVec(VP(A[1])), Frame));
++    return true;
++  }
++  case FABI_F80x2_I16_F80_PTR: {
++    using Fn = VectorRegPairType (FEXCORE_PRESERVE_ALL_ATTR*)(uint16_t, VectorRegType, FramePtr);
++    const VectorRegPairType R = reinterpret_cast<Fn>(Func)(FCW, ToVec(VP(A[0])), Frame);
++    uint8_t Raw[32];
++    memcpy(Raw, &R, 32);
++    memcpy(VP(A[1])->B, Raw, 16);
++    memcpy(VP(A[2])->B, Raw + 16, 16);
++    return true;
++  }
++  case FABI_I32_I64_I64_V128_V128_I16: {
++    const auto Op = IROp->C<IR::IROp_VPCMPESTRX>();
++    using Fn = uint32_t (FEXCORE_PRESERVE_ALL_ATTR*)(uint64_t, uint64_t, VectorRegType, VectorRegType, uint16_t);
++    DST_G = reinterpret_cast<Fn>(Func)(RG(Op->RAX), RG(Op->RDX), ToVec(VP(Op->LHS)), ToVec(VP(Op->RHS)), Op->Control);
++    return true;
++  }
++  case FABI_I32_V128_V128_I16: {
++    const auto Op = IROp->C<IR::IROp_VPCMPISTRX>();
++    using Fn = uint32_t (FEXCORE_PRESERVE_ALL_ATTR*)(VectorRegType, VectorRegType, uint16_t);
++    DST_G = reinterpret_cast<Fn>(Func)(ToVec(VP(Op->LHS)), ToVec(VP(Op->RHS)), Op->Control);
++    return true;
++  }
++  default: break;
++  }
++  return false;
++}
++
++} // namespace FEXCore::CPU
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpHelpers.h b/FEXCore/Source/Interface/Core/Interp/InterpHelpers.h
+new file mode 100644
+index 000000000..633f13532
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/Interp/InterpHelpers.h
+@@ -0,0 +1,233 @@
++// SPDX-License-Identifier: MIT
++// Madeira no-JIT interpreter: AArch64 semantics helpers (flags, conditions, bit ops). See InterpCore.h.
++#pragma once
++
++#include "Interface/IR/IR.h"
++
++#include <cstdint>
++#include <cstring>
++#include <type_traits>
++
++namespace FEXCore::CPU::InterpHelpers {
++
++constexpr uint32_t FLAG_N = 1U << 31;
++constexpr uint32_t FLAG_Z = 1U << 30;
++constexpr uint32_t FLAG_C = 1U << 29;
++constexpr uint32_t FLAG_V = 1U << 28;
++
++static inline uint32_t MakeNZCV(bool N, bool Z, bool C, bool V) {
++  return (N ? FLAG_N : 0) | (Z ? FLAG_Z : 0) | (C ? FLAG_C : 0) | (V ? FLAG_V : 0);
++}
++
++// AArch64 AddWithCarry for 32 or 64 bits. Returns the result (zero-extended) and sets Flags.
++static inline uint64_t AddWithCarry(bool Is64, uint64_t A, uint64_t B, bool CarryIn, uint32_t* Flags) {
++  if (Is64) {
++    unsigned __int128 USum = (unsigned __int128)A + B + (CarryIn ? 1 : 0);
++    uint64_t Res = static_cast<uint64_t>(USum);
++    bool C = (USum >> 64) != 0;
++    bool V = (((A ^ Res) & (B ^ Res)) >> 63) & 1;
++    if (Flags) {
++      *Flags = MakeNZCV(Res >> 63, Res == 0, C, V);
++    }
++    return Res;
++  } else {
++    uint32_t a = static_cast<uint32_t>(A), b = static_cast<uint32_t>(B);
++    uint64_t USum = (uint64_t)a + b + (CarryIn ? 1 : 0);
++    uint32_t Res = static_cast<uint32_t>(USum);
++    bool C = (USum >> 32) != 0;
++    bool V = (((a ^ Res) & (b ^ Res)) >> 31) & 1;
++    if (Flags) {
++      *Flags = MakeNZCV(Res >> 31, Res == 0, C, V);
++    }
++    return Res;
++  }
++}
++
++static inline uint64_t AddFlags(bool Is64, uint64_t A, uint64_t B, uint32_t* Flags) {
++  return AddWithCarry(Is64, A, B, false, Flags);
++}
++static inline uint64_t SubFlags(bool Is64, uint64_t A, uint64_t B, uint32_t* Flags) {
++  return AddWithCarry(Is64, A, ~B, true, Flags);
++}
++
++static inline uint32_t LogicFlags(bool Is64, uint64_t Res) {
++  if (Is64) {
++    return MakeNZCV(Res >> 63, Res == 0, false, false);
++  }
++  uint32_t R = static_cast<uint32_t>(Res);
++  return MakeNZCV(R >> 31, R == 0, false, false);
++}
++
++// AArch64 condition codes as FEX maps CondClass (JITClass.h MapCC).
++static inline bool CondHolds(IR::CondClass Cond, uint32_t NZCV) {
++  const bool N = NZCV & FLAG_N, Z = NZCV & FLAG_Z, C = NZCV & FLAG_C, V = NZCV & FLAG_V;
++  switch (Cond) {
++  case IR::CondClass::EQ: return Z;
++  case IR::CondClass::NEQ: return !Z;
++  case IR::CondClass::UGE: return C;
++  case IR::CondClass::ULT: return !C;
++  case IR::CondClass::MI: return N;
++  case IR::CondClass::PL: return !N;
++  case IR::CondClass::FU:
++  case IR::CondClass::VS: return V;
++  case IR::CondClass::FNU:
++  case IR::CondClass::VC: return !V;
++  case IR::CondClass::UGT: return C && !Z;
++  case IR::CondClass::ULE: return !(C && !Z);
++  case IR::CondClass::FGE:
++  case IR::CondClass::SGE: return N == V;
++  case IR::CondClass::FLU:
++  case IR::CondClass::SLT: return N != V;
++  case IR::CondClass::FGT:
++  case IR::CondClass::SGT: return !Z && N == V;
++  case IR::CondClass::FLEU:
++  case IR::CondClass::SLE: return Z || N != V;
++  case IR::CondClass::AL: return true;
++  default: return false;
++  }
++}
++
++static inline uint64_t Ror(bool Is64, uint64_t V, unsigned Amt) {
++  if (Is64) {
++    Amt &= 63;
++    return Amt ? (V >> Amt) | (V << (64 - Amt)) : V;
++  }
++  uint32_t v = static_cast<uint32_t>(V);
++  Amt &= 31;
++  return Amt ? (uint32_t)((v >> Amt) | (v << (32 - Amt))) : v;
++}
++
++static inline uint64_t ShiftOp(bool Is64, IR::ShiftType Type, uint64_t V, unsigned Amt) {
++  if (Is64) {
++    Amt &= 63;
++    switch (Type) {
++    case IR::ShiftType::LSL: return V << Amt;
++    case IR::ShiftType::LSR: return V >> Amt;
++    case IR::ShiftType::ASR: return static_cast<uint64_t>(static_cast<int64_t>(V) >> Amt);
++    default: return Ror(true, V, Amt);
++    }
++  }
++  uint32_t v = static_cast<uint32_t>(V);
++  Amt &= 31;
++  switch (Type) {
++  case IR::ShiftType::LSL: return (uint32_t)(v << Amt);
++  case IR::ShiftType::LSR: return v >> Amt;
++  case IR::ShiftType::ASR: return (uint32_t)(static_cast<int32_t>(v) >> Amt);
++  default: return Ror(false, v, Amt);
++  }
++}
++
++static inline uint64_t Mask(bool Is64, uint64_t V) {
++  return Is64 ? V : static_cast<uint32_t>(V);
++}
++
++static inline uint64_t Rbit64(uint64_t V) {
++  V = ((V >> 1) & 0x5555555555555555ULL) | ((V & 0x5555555555555555ULL) << 1);
++  V = ((V >> 2) & 0x3333333333333333ULL) | ((V & 0x3333333333333333ULL) << 2);
++  V = ((V >> 4) & 0x0F0F0F0F0F0F0F0FULL) | ((V & 0x0F0F0F0F0F0F0F0FULL) << 4);
++  return __builtin_bswap64(V);
++}
++static inline uint32_t Rbit32(uint32_t V) {
++  return static_cast<uint32_t>(Rbit64(V) >> 32);
++}
++
++static inline uint64_t Clz(bool Is64, uint64_t V) {
++  if (Is64) {
++    return V ? __builtin_clzll(V) : 64;
++  }
++  uint32_t v = static_cast<uint32_t>(V);
++  return v ? __builtin_clz(v) : 32;
++}
++
++// AArch64 UBFX/SBFX/BFI/BFXIL helpers.
++static inline uint64_t Ubfx(uint64_t V, unsigned Lsb, unsigned Width) {
++  if (Width >= 64) {
++    return V >> Lsb;
++  }
++  return (V >> Lsb) & ((1ULL << Width) - 1);
++}
++static inline uint64_t Sbfx(bool Is64, uint64_t V, unsigned Lsb, unsigned Width) {
++  uint64_t F = Ubfx(V, Lsb, Width);
++  if (Width < 64 && (F >> (Width - 1)) & 1) {
++    F |= ~0ULL << Width;
++  }
++  return Mask(Is64, F);
++}
++static inline uint64_t Bfi(bool Is64, uint64_t Dst, uint64_t Src, unsigned Lsb, unsigned Width) {
++  uint64_t FieldMask = Width >= 64 ? ~0ULL : ((1ULL << Width) - 1);
++  uint64_t R = (Dst & ~(FieldMask << Lsb)) | ((Src & FieldMask) << Lsb);
++  return Mask(Is64, R);
++}
++static inline uint64_t Bfxil(bool Is64, uint64_t Dst, uint64_t Src, unsigned Lsb, unsigned Width) {
++  uint64_t FieldMask = Width >= 64 ? ~0ULL : ((1ULL << Width) - 1);
++  uint64_t R = (Dst & ~FieldMask) | ((Src >> Lsb) & FieldMask);
++  return Mask(Is64, R);
++}
++
++// rmif: rotate Src right by Rotate and insert the low 4 bits into NZCV under Mask (N=8 Z=4 C=2 V=1).
++static inline uint32_t Rmif(uint32_t NZCV, uint64_t Src, unsigned Rotate, unsigned MaskBits) {
++  uint64_t R = Ror(true, Src, Rotate);
++  uint32_t New = static_cast<uint32_t>(R & 0xF) << 28;
++  uint32_t M = (MaskBits & 0xF) << 28;
++  return (NZCV & ~M) | (New & M);
++}
++
++static inline uint32_t Crc32Update(uint32_t Crc, uint64_t Data, unsigned Bytes, bool Castagnoli) {
++  const uint32_t Poly = Castagnoli ? 0x82F63B78U : 0xEDB88320U;
++  for (unsigned i = 0; i < Bytes; ++i) {
++    Crc ^= static_cast<uint8_t>(Data >> (i * 8));
++    for (int b = 0; b < 8; ++b) {
++      Crc = (Crc >> 1) ^ (Poly & (0U - (Crc & 1)));
++    }
++  }
++  return Crc;
++}
++
++template<typename T>
++static inline T LoadT(uint64_t Addr) {
++  T V;
++  memcpy(&V, reinterpret_cast<const void*>(Addr), sizeof(T));
++  return V;
++}
++template<typename T>
++static inline void StoreT(uint64_t Addr, T V) {
++  memcpy(reinterpret_cast<void*>(Addr), &V, sizeof(T));
++}
++
++// Zero-extending scalar load of Size bytes.
++static inline uint64_t LoadZext(uint64_t Addr, unsigned Size) {
++  switch (Size) {
++  case 1: return LoadT<uint8_t>(Addr);
++  case 2: return LoadT<uint16_t>(Addr);
++  case 4: return LoadT<uint32_t>(Addr);
++  default: return LoadT<uint64_t>(Addr);
++  }
++}
++static inline void StoreSize(uint64_t Addr, uint64_t V, unsigned Size) {
++  switch (Size) {
++  case 1: StoreT<uint8_t>(Addr, V); break;
++  case 2: StoreT<uint16_t>(Addr, V); break;
++  case 4: StoreT<uint32_t>(Addr, V); break;
++  default: StoreT<uint64_t>(Addr, V); break;
++  }
++}
++
++// Acquire / release accesses for TSO emulation.
++static inline uint64_t LoadAcquire(uint64_t Addr, unsigned Size) {
++  switch (Size) {
++  case 1: return __atomic_load_n(reinterpret_cast<uint8_t*>(Addr), __ATOMIC_ACQUIRE);
++  case 2: return __atomic_load_n(reinterpret_cast<uint16_t*>(Addr), __ATOMIC_ACQUIRE);
++  case 4: return __atomic_load_n(reinterpret_cast<uint32_t*>(Addr), __ATOMIC_ACQUIRE);
++  default: return __atomic_load_n(reinterpret_cast<uint64_t*>(Addr), __ATOMIC_ACQUIRE);
++  }
++}
++static inline void StoreRelease(uint64_t Addr, uint64_t V, unsigned Size) {
++  switch (Size) {
++  case 1: __atomic_store_n(reinterpret_cast<uint8_t*>(Addr), (uint8_t)V, __ATOMIC_RELEASE); break;
++  case 2: __atomic_store_n(reinterpret_cast<uint16_t*>(Addr), (uint16_t)V, __ATOMIC_RELEASE); break;
++  case 4: __atomic_store_n(reinterpret_cast<uint32_t*>(Addr), (uint32_t)V, __ATOMIC_RELEASE); break;
++  default: __atomic_store_n(reinterpret_cast<uint64_t*>(Addr), V, __ATOMIC_RELEASE); break;
++  }
++}
++
++} // namespace FEXCore::CPU::InterpHelpers
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpVector.cpp b/FEXCore/Source/Interface/Core/Interp/InterpVector.cpp
+new file mode 100644
+index 000000000..44f88e787
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/Interp/InterpVector.cpp
+@@ -0,0 +1,2025 @@
++// SPDX-License-Identifier: MIT
++/*
++ * Madeira no-JIT interpreter: vector (ASIMD), float conversion and crypto ops.
++ *
++ * Each case mirrors the non-SVE, non-AFP, non-RPRES AArch64 sequence that FEX's JIT emits for the same op
++ * (JIT/VectorOps.cpp, ConversionOps.cpp, EncryptionOps.cpp, MemoryOps.cpp, ALUOps.cpp; MIT, Copyright FEX-Emu
++ * contributors). The interpreter turns SVE, AFP, RPRES and a few optional extensions off at context creation
++ * (see Core.cpp), so FEX never generates the IR ops that would need them.
++ *
++ * Register writes follow AArch64 rules: a D/S/H destination zeroes the rest of the 128-bit register, a Q
++ * destination writes all 16 bytes.
++ */
++#include "Interface/Core/Interp/InterpCore.h"
++#include "Interface/Core/Interp/InterpAccess.h"
++#include "Interface/Core/Interp/InterpHelpers.h"
++
++#include "Interface/Context/Context.h"
++#include "Interface/IR/IR.h"
++
++#include <FEXCore/Core/CoreState.h>
++#include <FEXCore/Utils/LogManager.h>
++
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <cstring>
++#include <limits>
++#include <type_traits>
++
++namespace FEXCore::CPU {
++using namespace InterpHelpers;
++
++namespace {
++using V128 = InterpVReg;
++
++template<typename T>
++inline T E(const V128* V, unsigned i) {
++  T r;
++  memcpy(&r, V->B + i * sizeof(T), sizeof(T));
++  return r;
++}
++template<typename T>
++inline void SE(V128& V, unsigned i, T x) {
++  memcpy(V.B + i * sizeof(T), &x, sizeof(T));
++}
++inline unsigned Bytes(IR::OpSize S) {
++  return IR::OpSizeToSize(S);
++}
++// D-form when the op is 64-bit, otherwise Q-form.
++inline unsigned QD(IR::OpSize S) {
++  return S == IR::OpSize::i64Bit ? 8 : 16;
++}
++template<typename F>
++using CalcT = std::conditional_t<std::is_same_v<F, double>, double, float>;
++
++// Integer element type dispatch. The body sees U (unsigned) and S (signed) of the element size.
++#define DISPATCH_INT(ES, ...)  \
++  switch (ES) {                \
++  case IR::OpSize::i8Bit: {    \
++    using U = uint8_t;         \
++    using S = int8_t;          \
++    __VA_ARGS__;               \
++    break;                     \
++  }                            \
++  case IR::OpSize::i16Bit: {   \
++    using U = uint16_t;        \
++    using S = int16_t;         \
++    __VA_ARGS__;               \
++    break;                     \
++  }                            \
++  case IR::OpSize::i32Bit: {   \
++    using U = uint32_t;        \
++    using S = int32_t;         \
++    __VA_ARGS__;               \
++    break;                     \
++  }                            \
++  case IR::OpSize::i64Bit: {   \
++    using U = uint64_t;        \
++    using S = int64_t;         \
++    __VA_ARGS__;               \
++    break;                     \
++  }                            \
++  default: return false;       \
++  }
++
++// The element size is the destination; UH/SH are the half-size source types (widening ops).
++#define DISPATCH_WIDEN(ES, ...) \
++  switch (ES) {                 \
++  case IR::OpSize::i16Bit: {    \
++    using U = uint16_t;         \
++    using S = int16_t;          \
++    using UH = uint8_t;         \
++    using SH = int8_t;          \
++    __VA_ARGS__;                \
++    break;                      \
++  }                             \
++  case IR::OpSize::i32Bit: {    \
++    using U = uint32_t;         \
++    using S = int32_t;          \
++    using UH = uint16_t;        \
++    using SH = int16_t;         \
++    __VA_ARGS__;                \
++    break;                      \
++  }                             \
++  case IR::OpSize::i64Bit: {    \
++    using U = uint64_t;         \
++    using S = int64_t;          \
++    using UH = uint32_t;        \
++    using SH = int32_t;         \
++    __VA_ARGS__;                \
++    break;                      \
++  }                             \
++  default: return false;        \
++  }
++
++// The element size is the destination; UW/SW are the double-size source types (narrowing ops).
++#define DISPATCH_NARROW(ES, ...) \
++  switch (ES) {                  \
++  case IR::OpSize::i8Bit: {      \
++    using U = uint8_t;           \
++    using S = int8_t;            \
++    using UW = uint16_t;         \
++    using SW = int16_t;          \
++    __VA_ARGS__;                 \
++    break;                       \
++  }                              \
++  case IR::OpSize::i16Bit: {     \
++    using U = uint16_t;          \
++    using S = int16_t;           \
++    using UW = uint32_t;         \
++    using SW = int32_t;          \
++    __VA_ARGS__;                 \
++    break;                       \
++  }                              \
++  case IR::OpSize::i32Bit: {     \
++    using U = uint32_t;          \
++    using S = int32_t;           \
++    using UW = uint64_t;         \
++    using SW = int64_t;          \
++    __VA_ARGS__;                 \
++    break;                       \
++  }                              \
++  default: return false;         \
++  }
++
++// Float element dispatch: F is the float type, U/S the same-size integers.
++#define DISPATCH_FP(ES, ...)   \
++  switch (ES) {                \
++  case IR::OpSize::i16Bit: {   \
++    using F = _Float16;        \
++    using U = uint16_t;        \
++    using S = int16_t;         \
++    __VA_ARGS__;               \
++    break;                     \
++  }                            \
++  case IR::OpSize::i32Bit: {   \
++    using F = float;           \
++    using U = uint32_t;        \
++    using S = int32_t;         \
++    __VA_ARGS__;               \
++    break;                     \
++  }                            \
++  case IR::OpSize::i64Bit: {   \
++    using F = double;          \
++    using U = uint64_t;        \
++    using S = int64_t;         \
++    __VA_ARGS__;               \
++    break;                     \
++  }                            \
++  default: return false;       \
++  }
++
++template<typename T, typename Fn>
++inline V128 Map1(const V128* A, unsigned N, Fn f) {
++  V128 R {};
++  for (unsigned i = 0; i < N / sizeof(T); ++i) {
++    SE<T>(R, i, f(E<T>(A, i)));
++  }
++  return R;
++}
++template<typename T, typename Fn>
++inline V128 Map2(const V128* A, const V128* Bv, unsigned N, Fn f) {
++  V128 R {};
++  for (unsigned i = 0; i < N / sizeof(T); ++i) {
++    SE<T>(R, i, f(E<T>(A, i), E<T>(Bv, i)));
++  }
++  return R;
++}
++template<typename T>
++inline T AllOnes(bool c) {
++  return c ? static_cast<T>(~static_cast<T>(0)) : static_cast<T>(0);
++}
++
++template<typename S>
++inline S SatS(__int128 v) {
++  constexpr __int128 Max = std::numeric_limits<S>::max();
++  constexpr __int128 Min = std::numeric_limits<S>::min();
++  return static_cast<S>(v > Max ? Max : v < Min ? Min : v);
++}
++template<typename U>
++inline U SatU(__int128 v) {
++  constexpr __int128 Max = std::numeric_limits<U>::max();
++  return static_cast<U>(v > Max ? Max : v < 0 ? 0 : v);
++}
++
++// AArch64 USHL/SSHL: the shift is the signed low byte of each element.
++template<typename U>
++inline U UShl(U v, int8_t s) {
++  constexpr int Bits = sizeof(U) * 8;
++  if (s >= 0) {
++    return s >= Bits ? 0 : static_cast<U>(v << s);
++  }
++  const int r = -s;
++  return r >= Bits ? 0 : static_cast<U>(v >> r);
++}
++template<typename S>
++inline S SShl(S v, int8_t s) {
++  constexpr int Bits = sizeof(S) * 8;
++  using UU = std::make_unsigned_t<S>;
++  if (s >= 0) {
++    return s >= Bits ? 0 : static_cast<S>(static_cast<UU>(v) << s);
++  }
++  const int r = -s;
++  return r >= Bits ? (v < 0 ? -1 : 0) : static_cast<S>(v >> r);
++}
++
++// Float to signed integer, AArch64 FCVTZS rules: truncate, saturate, NaN -> 0.
++template<typename I, typename F>
++inline I FCvtZS(F v) {
++  const double d = static_cast<double>(v);
++  if (d != d) {
++    return 0;
++  }
++  constexpr int Bits = sizeof(I) * 8;
++  const double Lim = static_cast<double>(static_cast<uint64_t>(1) << (Bits - 1));
++  if (d >= Lim) {
++    return std::numeric_limits<I>::max();
++  }
++  if (d < -Lim) {
++    return std::numeric_limits<I>::min();
++  }
++  return static_cast<I>(d);
++}
++
++template<typename F>
++inline F RoundF(F v, IR::RoundMode M) {
++  const CalcT<F> x = static_cast<CalcT<F>>(v);
++  CalcT<F> r;
++  switch (M) {
++  case IR::RoundMode::Nearest: r = __builtin_roundeven(x); break;
++  case IR::RoundMode::NegInfinity: r = std::floor(x); break;
++  case IR::RoundMode::PosInfinity: r = std::ceil(x); break;
++  case IR::RoundMode::TowardsZero: r = std::trunc(x); break;
++  case IR::RoundMode::Host:
++  default: r = std::nearbyint(x); break;
++  }
++  return static_cast<F>(r);
++}
++
++// FRINT32X / FRINT64X (Host) and FRINT32Z / FRINT64Z.
++template<typename F>
++inline F FRintSized(F v, bool Host, unsigned IntBits) {
++  const double d = static_cast<double>(v);
++  const double r = Host ? std::nearbyint(d) : std::trunc(d);
++  const double Lim = std::ldexp(1.0, IntBits - 1);
++  if (r != r || r >= Lim || r < -Lim) {
++    return static_cast<F>(-Lim);
++  }
++  return static_cast<F>(r);
++}
++
++inline uint32_t FCmpNZCV(double a, double b) {
++  if (a != a || b != b) {
++    return FLAG_C | FLAG_V;
++  }
++  if (a == b) {
++    return FLAG_Z | FLAG_C;
++  }
++  if (a < b) {
++    return FLAG_N;
++  }
++  return FLAG_C;
++}
++
++// ---- AES (S-boxes generated at startup) ----
++inline uint8_t Rol8(uint8_t v, int s) {
++  return static_cast<uint8_t>((v << s) | (v >> (8 - s)));
++}
++struct AESTables {
++  uint8_t SBox[256];
++  uint8_t InvSBox[256];
++  AESTables() {
++    uint8_t p = 1, q = 1;
++    do {
++      p = static_cast<uint8_t>(p ^ (p << 1) ^ (p & 0x80 ? 0x1B : 0));
++      q = static_cast<uint8_t>(q ^ (q << 1));
++      q = static_cast<uint8_t>(q ^ (q << 2));
++      q = static_cast<uint8_t>(q ^ (q << 4));
++      q = static_cast<uint8_t>(q ^ (q & 0x80 ? 0x09 : 0));
++      const uint8_t x = q ^ Rol8(q, 1) ^ Rol8(q, 2) ^ Rol8(q, 3) ^ Rol8(q, 4);
++      SBox[p] = x ^ 0x63;
++    } while (p != 1);
++    SBox[0] = 0x63;
++    for (int i = 0; i < 256; ++i) {
++      InvSBox[SBox[i]] = static_cast<uint8_t>(i);
++    }
++  }
++};
++const AESTables& AES() {
++  static const AESTables T;
++  return T;
++}
++inline uint8_t GMul(uint8_t a, uint8_t b) {
++  uint8_t r = 0;
++  while (b) {
++    if (b & 1) {
++      r ^= a;
++    }
++    a = static_cast<uint8_t>((a << 1) ^ (a & 0x80 ? 0x1B : 0));
++    b >>= 1;
++  }
++  return r;
++}
++// ARM AESE: SubBytes(ShiftRows(d ^ k)).
++V128 AESE(const V128& D, const V128& K) {
++  V128 X, R;
++  for (int i = 0; i < 16; ++i) {
++    X.B[i] = D.B[i] ^ K.B[i];
++  }
++  for (int c = 0; c < 4; ++c) {
++    for (int r = 0; r < 4; ++r) {
++      R.B[r + 4 * c] = AES().SBox[X.B[r + 4 * ((c + r) % 4)]];
++    }
++  }
++  return R;
++}
++// ARM AESD: InvSubBytes(InvShiftRows(d ^ k)).
++V128 AESD(const V128& D, const V128& K) {
++  V128 X, R;
++  for (int i = 0; i < 16; ++i) {
++    X.B[i] = D.B[i] ^ K.B[i];
++  }
++  for (int c = 0; c < 4; ++c) {
++    for (int r = 0; r < 4; ++r) {
++      R.B[r + 4 * c] = AES().InvSBox[X.B[r + 4 * ((c - r + 4) % 4)]];
++    }
++  }
++  return R;
++}
++V128 AESMC(const V128& D) {
++  V128 R;
++  for (int c = 0; c < 4; ++c) {
++    const uint8_t* s = &D.B[4 * c];
++    R.B[4 * c + 0] = GMul(s[0], 2) ^ GMul(s[1], 3) ^ s[2] ^ s[3];
++    R.B[4 * c + 1] = s[0] ^ GMul(s[1], 2) ^ GMul(s[2], 3) ^ s[3];
++    R.B[4 * c + 2] = s[0] ^ s[1] ^ GMul(s[2], 2) ^ GMul(s[3], 3);
++    R.B[4 * c + 3] = GMul(s[0], 3) ^ s[1] ^ s[2] ^ GMul(s[3], 2);
++  }
++  return R;
++}
++V128 AESIMC(const V128& D) {
++  V128 R;
++  for (int c = 0; c < 4; ++c) {
++    const uint8_t* s = &D.B[4 * c];
++    R.B[4 * c + 0] = GMul(s[0], 14) ^ GMul(s[1], 11) ^ GMul(s[2], 13) ^ GMul(s[3], 9);
++    R.B[4 * c + 1] = GMul(s[0], 9) ^ GMul(s[1], 14) ^ GMul(s[2], 11) ^ GMul(s[3], 13);
++    R.B[4 * c + 2] = GMul(s[0], 13) ^ GMul(s[1], 9) ^ GMul(s[2], 14) ^ GMul(s[3], 11);
++    R.B[4 * c + 3] = GMul(s[0], 11) ^ GMul(s[1], 13) ^ GMul(s[2], 9) ^ GMul(s[3], 14);
++  }
++  return R;
++}
++inline V128 XorV(const V128& A, const V128& K) {
++  V128 R;
++  for (int i = 0; i < 16; ++i) {
++    R.B[i] = A.B[i] ^ K.B[i];
++  }
++  return R;
++}
++
++inline V128 CLMul(uint64_t a, uint64_t b) {
++  unsigned __int128 r = 0;
++  for (int i = 0; i < 64; ++i) {
++    if ((b >> i) & 1) {
++      r ^= static_cast<unsigned __int128>(a) << i;
++    }
++  }
++  V128 R;
++  memcpy(R.B, &r, 16);
++  return R;
++}
++
++// Zip / unzip / transpose over the first N bytes.
++template<typename T>
++V128 ZipOp(IR::IROps Op, const V128* A, const V128* Bv, unsigned N) {
++  V128 R {};
++  const unsigned Cnt = N / sizeof(T);
++  const unsigned Half = Cnt / 2;
++  for (unsigned i = 0; i < Half; ++i) {
++    switch (Op) {
++    case IR::OP_VZIP:
++      SE<T>(R, 2 * i, E<T>(A, i));
++      SE<T>(R, 2 * i + 1, E<T>(Bv, i));
++      break;
++    case IR::OP_VZIP2:
++      SE<T>(R, 2 * i, E<T>(A, Half + i));
++      SE<T>(R, 2 * i + 1, E<T>(Bv, Half + i));
++      break;
++    case IR::OP_VUNZIP:
++      SE<T>(R, i, E<T>(A, 2 * i));
++      SE<T>(R, Half + i, E<T>(Bv, 2 * i));
++      break;
++    case IR::OP_VUNZIP2:
++      SE<T>(R, i, E<T>(A, 2 * i + 1));
++      SE<T>(R, Half + i, E<T>(Bv, 2 * i + 1));
++      break;
++    case IR::OP_VTRN:
++      SE<T>(R, 2 * i, E<T>(A, 2 * i));
++      SE<T>(R, 2 * i + 1, E<T>(Bv, 2 * i));
++      break;
++    case IR::OP_VTRN2:
++      SE<T>(R, 2 * i, E<T>(A, 2 * i + 1));
++      SE<T>(R, 2 * i + 1, E<T>(Bv, 2 * i + 1));
++      break;
++    default: break;
++    }
++  }
++  return R;
++}
++
++template<typename F>
++inline F FAbsBits(F a) {
++  using U = std::conditional_t<sizeof(F) == 8, uint64_t, std::conditional_t<sizeof(F) == 4, uint32_t, uint16_t>>;
++  U u;
++  memcpy(&u, &a, sizeof(u));
++  u &= static_cast<U>(~(static_cast<U>(1) << (sizeof(U) * 8 - 1)));
++  F r;
++  memcpy(&r, &u, sizeof(u));
++  return r;
++}
++template<typename F>
++inline F FNegBits(F a) {
++  using U = std::conditional_t<sizeof(F) == 8, uint64_t, std::conditional_t<sizeof(F) == 4, uint32_t, uint16_t>>;
++  U u;
++  memcpy(&u, &a, sizeof(u));
++  u ^= static_cast<U>(1) << (sizeof(U) * 8 - 1);
++  F r;
++  memcpy(&r, &u, sizeof(u));
++  return r;
++}
++template<typename F>
++inline F FSqrt(F a) {
++  return static_cast<F>(std::sqrt(static_cast<CalcT<F>>(a)));
++}
++
++// ---- SHA (ARM SHA1/SHA256 instruction semantics, from the Arm ARM pseudocode) ----
++inline uint32_t Rol32(uint32_t v, unsigned s) {
++  return (v << s) | (v >> ((32 - s) & 31));
++}
++inline uint32_t Ror32(uint32_t v, unsigned s) {
++  return (v >> s) | (v << ((32 - s) & 31));
++}
++inline uint32_t ShaChoose(uint32_t x, uint32_t y, uint32_t z) {
++  return ((y ^ z) & x) ^ z;
++}
++inline uint32_t ShaMajority(uint32_t x, uint32_t y, uint32_t z) {
++  return (x & y) | ((x | y) & z);
++}
++inline uint32_t ShaParity(uint32_t x, uint32_t y, uint32_t z) {
++  return x ^ y ^ z;
++}
++// SHA1C / SHA1P / SHA1M: X = Qd, Y = Sn, W = Vm.
++template<typename Fn>
++V128 Sha1Hash(const V128& Xv, uint32_t Y, const V128& Wv, Fn f) {
++  uint32_t X[4], W[4];
++  memcpy(X, Xv.B, 16);
++  memcpy(W, Wv.B, 16);
++  for (int e = 0; e < 4; ++e) {
++    const uint32_t t = f(X[1], X[2], X[3]);
++    Y = Y + Rol32(X[0], 5) + t + W[e];
++    X[1] = Rol32(X[1], 30);
++    // <Y, X> = ROL(Y : X, 32)
++    const uint32_t NewY = X[3];
++    X[3] = X[2];
++    X[2] = X[1];
++    X[1] = X[0];
++    X[0] = Y;
++    Y = NewY;
++  }
++  V128 R;
++  memcpy(R.B, X, 16);
++  return R;
++}
++// SHA256H (Part1) returns X, SHA256H2 returns Y.
++V128 Sha256Hash(const V128& Xv, const V128& Yv, const V128& Wv, bool Part1) {
++  uint32_t X[4], Y[4], W[4];
++  memcpy(X, Xv.B, 16);
++  memcpy(Y, Yv.B, 16);
++  memcpy(W, Wv.B, 16);
++  for (int e = 0; e < 4; ++e) {
++    const uint32_t chs = ShaChoose(Y[0], Y[1], Y[2]);
++    const uint32_t maj = ShaMajority(X[0], X[1], X[2]);
++    const uint32_t S1 = Ror32(Y[0], 6) ^ Ror32(Y[0], 11) ^ Ror32(Y[0], 25);
++    const uint32_t S0 = Ror32(X[0], 2) ^ Ror32(X[0], 13) ^ Ror32(X[0], 22);
++    const uint32_t t = Y[3] + S1 + chs + W[e];
++    X[3] = t + X[3];
++    Y[3] = t + S0 + maj;
++    // <Y, X> = ROL(Y : X, 32)
++    const uint32_t TopY = Y[3];
++    const uint32_t TopX = X[3];
++    Y[3] = Y[2];
++    Y[2] = Y[1];
++    Y[1] = Y[0];
++    Y[0] = TopX;
++    X[3] = X[2];
++    X[2] = X[1];
++    X[1] = X[0];
++    X[0] = TopY;
++  }
++  V128 R;
++  memcpy(R.B, Part1 ? X : Y, 16);
++  return R;
++}
++
++} // namespace
++
++bool InterpCore::ExecVector(const InterpInst* I, const InterpBlock* B) {
++  const IR::IROp_Header* IROp = I->Op;
++  const auto OpSize = IROp->Size;
++  const auto ES = IROp->ElementSize;
++  const unsigned OB = Bytes(OpSize);
++  const bool IsScalar = ES == OpSize;
++
++  switch (IROp->Op) {
++  // ---------------- moves and constants ----------------
++  case IR::OP_VECTORIMM: {
++    auto Op = IROp->C<IR::IROp_VectorImm>();
++    V128 R {};
++    if (ES == IR::OpSize::i64Bit) {
++      const uint64_t v = static_cast<uint64_t>(Op->Immediate) << Op->ShiftAmount;
++      SE<uint64_t>(R, 0, v);
++      SE<uint64_t>(R, 1, v);
++    } else {
++      DISPATCH_INT(ES, for (unsigned i = 0; i < 16 / sizeof(U); ++i) SE<U>(R, i, static_cast<U>(static_cast<U>(Op->Immediate) << Op->ShiftAmount)));
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_LOADNAMEDVECTORCONSTANT: {
++    auto Op = IROp->C<IR::IROp_LoadNamedVectorConstant>();
++    V128 R {};
++    if (Op->Constant != IR::NamedVectorConstant::NAMED_VECTOR_ZERO) {
++      const auto Src = reinterpret_cast<const uint8_t*>(Frame->Pointers.NamedVectorConstantPointers[Op->Constant]);
++      memcpy(R.B, Src, OB > 16 ? 16 : OB);
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_LOADNAMEDVECTORINDEXEDCONSTANT: {
++    auto Op = IROp->C<IR::IROp_LoadNamedVectorIndexedConstant>();
++    V128 R {};
++    const auto Src = reinterpret_cast<const uint8_t*>(Frame->Pointers.IndexedNamedVectorConstantPointers[Op->Constant]) + Op->Index;
++    memcpy(R.B, Src, OB > 16 ? 16 : OB);
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VMOV: {
++    auto Op = IROp->C<IR::IROp_VMov>();
++    V128 R {};
++    memcpy(R.B, VP(Op->Source)->B, OB > 16 ? 16 : OB);
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VCASTFROMGPR: {
++    auto Op = IROp->C<IR::IROp_VCastFromGPR>();
++    V128 R {};
++    const uint64_t v = RG(Op->Src);
++    memcpy(R.B, &v, Bytes(ES));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VLOADTWOGPRS: {
++    auto Op = IROp->C<IR::IROp_VLoadTwoGPRs>();
++    V128 R {};
++    SE<uint64_t>(R, 0, RG(Op->Lower));
++    SE<uint64_t>(R, 1, RG(Op->Upper));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VDUPFROMGPR: {
++    auto Op = IROp->C<IR::IROp_VDupFromGPR>();
++    const uint64_t v = RG(Op->Src);
++    V128 R {};
++    DISPATCH_INT(ES, for (unsigned i = 0; i < 16 / sizeof(U); ++i) SE<U>(R, i, static_cast<U>(v)));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VINSGPR: {
++    auto Op = IROp->C<IR::IROp_VInsGPR>();
++    V128 R = *VP(Op->DestVector);
++    const uint64_t v = RG(Op->Src);
++    DISPATCH_INT(ES, SE<U>(R, Op->DestIdx, static_cast<U>(v)));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VINSELEMENT: {
++    auto Op = IROp->C<IR::IROp_VInsElement>();
++    V128 R = *VP(Op->DestVector);
++    const V128* Src = VP(Op->SrcVector);
++    DISPATCH_INT(ES, SE<U>(R, Op->DestIdx, E<U>(Src, Op->SrcIdx)));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VDUPELEMENT: {
++    auto Op = IROp->C<IR::IROp_VDupElement>();
++    const V128* Src = VP(Op->Vector);
++    V128 R {};
++    const unsigned N = OpSize == IR::OpSize::i128Bit ? 16 : 8;
++    DISPATCH_INT(ES, const U v = E<U>(Src, Op->Index); for (unsigned i = 0; i < N / sizeof(U); ++i) SE<U>(R, i, v));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VEXTRACTTOGPR: {
++    auto Op = IROp->C<IR::IROp_VExtractToGPR>();
++    const V128* Src = VP(Op->Vector);
++    uint64_t v = 0;
++    DISPATCH_INT(OpSize, v = E<U>(Src, Op->Index));
++    DST_G = v;
++    return true;
++  }
++  case IR::OP_VEXTR: {
++    auto Op = IROp->C<IR::IROp_VExtr>();
++    V128 Upper = *VP(Op->VectorLower);
++    V128 Lower = *VP(Op->VectorUpper);
++    unsigned Index = Op->Index;
++    if (Index >= OB) {
++      Lower = Upper;
++      Upper = V128 {};
++      Index -= OB;
++    }
++    const unsigned From = Index * Bytes(ES);
++    const unsigned N = OpSize == IR::OpSize::i64Bit ? 8 : 16;
++    uint8_t Cat[32] {};
++    memcpy(Cat, Lower.B, N);
++    memcpy(Cat + N, Upper.B, N);
++    V128 R {};
++    memcpy(R.B, Cat + From, N);
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- bitwise ----------------
++  case IR::OP_VAND:
++  case IR::OP_VANDN:
++  case IR::OP_VOR:
++  case IR::OP_VXOR:
++  case IR::OP_VORN: {
++    auto Op = IROp->C<IR::IROp_VAnd>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const unsigned N = OpSize == IR::OpSize::i128Bit ? 16 : 8;
++    const auto Kind = IROp->Op;
++    *DST_V = Map2<uint8_t>(A, C, N, [Kind](uint8_t a, uint8_t b) -> uint8_t {
++      switch (Kind) {
++      case IR::OP_VAND: return a & b;
++      case IR::OP_VANDN: return a & static_cast<uint8_t>(~b);
++      case IR::OP_VOR: return a | b;
++      case IR::OP_VXOR: return a ^ b;
++      default: return a | static_cast<uint8_t>(~b);
++      }
++    });
++    return true;
++  }
++  case IR::OP_VNOT: {
++    auto Op = IROp->C<IR::IROp_VNot>();
++    *DST_V = Map1<uint8_t>(VP(Op->Vector), 16, [](uint8_t a) -> uint8_t { return static_cast<uint8_t>(~a); });
++    return true;
++  }
++  case IR::OP_VBSL: {
++    auto Op = IROp->C<IR::IROp_VBSL>();
++    const V128* M = VP(Op->VectorMask);
++    const V128* T = VP(Op->VectorTrue);
++    const V128* F = VP(Op->VectorFalse);
++    const unsigned N = OpSize == IR::OpSize::i64Bit ? 8 : 16;
++    V128 R {};
++    for (unsigned i = 0; i < N; ++i) {
++      R.B[i] = (M->B[i] & T->B[i]) | (~M->B[i] & F->B[i]);
++    }
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- integer unary ----------------
++  case IR::OP_VABS:
++  case IR::OP_VPOPCOUNT:
++  case IR::OP_VNEG: {
++    auto Op = IROp->C<IR::IROp_VAbs>();
++    const V128* A = VP(Op->Vector);
++    const bool ScalarCase = IROp->Op != IR::OP_VNEG;
++    const unsigned N = (IsScalar && ScalarCase) ? 8 : 16;
++    V128 R {};
++    const auto Kind = IROp->Op;
++    DISPATCH_INT(ES, R = Map1<U>(A, N, [Kind](U a) -> U {
++      if (Kind == IR::OP_VNEG) {
++        return static_cast<U>(-a);
++      }
++      if (Kind == IR::OP_VABS) {
++        return static_cast<S>(a) < 0 ? static_cast<U>(-a) : a;
++      }
++      return static_cast<U>(__builtin_popcountll(a));
++    }));
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- integer binary ----------------
++  case IR::OP_VADD:
++  case IR::OP_VSUB:
++  case IR::OP_VUQADD:
++  case IR::OP_VUQSUB:
++  case IR::OP_VSQADD:
++  case IR::OP_VSQSUB:
++  case IR::OP_VURAVG:
++  case IR::OP_VUMIN:
++  case IR::OP_VUMAX:
++  case IR::OP_VSMIN:
++  case IR::OP_VSMAX:
++  case IR::OP_VMUL: {
++    auto Op = IROp->C<IR::IROp_VAdd>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const auto Kind = IROp->Op;
++    V128 R {};
++    DISPATCH_INT(ES, R = Map2<U>(A, C, 16, [Kind](U a, U b) -> U {
++      const S sa = static_cast<S>(a), sb = static_cast<S>(b);
++      switch (Kind) {
++      case IR::OP_VADD: return static_cast<U>(a + b);
++      case IR::OP_VSUB: return static_cast<U>(a - b);
++      case IR::OP_VUQADD: return SatU<U>(static_cast<__int128>(a) + b);
++      case IR::OP_VUQSUB: return SatU<U>(static_cast<__int128>(a) - b);
++      case IR::OP_VSQADD: return static_cast<U>(SatS<S>(static_cast<__int128>(sa) + sb));
++      case IR::OP_VSQSUB: return static_cast<U>(SatS<S>(static_cast<__int128>(sa) - sb));
++      case IR::OP_VURAVG: return static_cast<U>((static_cast<unsigned __int128>(a) + b + 1) >> 1);
++      case IR::OP_VUMIN: return a < b ? a : b;
++      case IR::OP_VUMAX: return a > b ? a : b;
++      case IR::OP_VSMIN: return static_cast<U>(sa < sb ? sa : sb);
++      case IR::OP_VSMAX: return static_cast<U>(sa > sb ? sa : sb);
++      default: return static_cast<U>(static_cast<uint64_t>(a) * b);
++      }
++    }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VADDP: {
++    auto Op = IROp->C<IR::IROp_VAddP>();
++    const unsigned N = OpSize == IR::OpSize::i64Bit ? 8 : 16;
++    uint8_t Cat[32];
++    memcpy(Cat, VP(Op->VectorLower)->B, N);
++    memcpy(Cat + N, VP(Op->VectorUpper)->B, N);
++    V128 R {};
++    DISPATCH_INT(ES, for (unsigned i = 0; i < N / sizeof(U); ++i) {
++      U a, b;
++      memcpy(&a, Cat + 2 * i * sizeof(U), sizeof(U));
++      memcpy(&b, Cat + (2 * i + 1) * sizeof(U), sizeof(U));
++      SE<U>(R, i, static_cast<U>(a + b));
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VADDV:
++  case IR::OP_VUMINV:
++  case IR::OP_VUMAXV: {
++    auto Op = IROp->C<IR::IROp_VAddV>();
++    const V128* A = VP(Op->Vector);
++    const auto Kind = IROp->Op;
++    V128 R {};
++    DISPATCH_INT(ES, {
++      U acc = E<U>(A, 0);
++      for (unsigned i = 1; i < 16 / sizeof(U); ++i) {
++        const U v = E<U>(A, i);
++        acc = Kind == IR::OP_VADDV ? static_cast<U>(acc + v) : Kind == IR::OP_VUMINV ? (v < acc ? v : acc) : (v > acc ? v : acc);
++      }
++      SE<U>(R, 0, acc);
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VUMULH:
++  case IR::OP_VSMULH: {
++    auto Op = IROp->C<IR::IROp_VUMulH>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const unsigned N = OpSize == IR::OpSize::i64Bit ? 8 : 16;
++    const bool Signed = IROp->Op == IR::OP_VSMULH;
++    V128 R {};
++    DISPATCH_INT(ES, R = Map2<U>(A, C, N, [Signed](U a, U b) -> U {
++      constexpr unsigned Bits = sizeof(U) * 8;
++      if (Signed) {
++        const __int128 p = static_cast<__int128>(static_cast<S>(a)) * static_cast<S>(b);
++        return static_cast<U>(p >> Bits);
++      }
++      const unsigned __int128 p = static_cast<unsigned __int128>(a) * b;
++      return static_cast<U>(p >> Bits);
++    }));
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- integer compares ----------------
++  case IR::OP_VCMPEQ:
++  case IR::OP_VCMPGT: {
++    auto Op = IROp->C<IR::IROp_VCMPEQ>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const unsigned N = IsScalar ? Bytes(ES) : 16;
++    const auto Kind = IROp->Op;
++    V128 R {};
++    DISPATCH_INT(ES, R = Map2<U>(A, C, N, [Kind](U a, U b) -> U {
++      if (Kind == IR::OP_VCMPEQ) {
++        return AllOnes<U>(a == b);
++      }
++      return AllOnes<U>(static_cast<S>(a) > static_cast<S>(b));
++    }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VCMPEQZ:
++  case IR::OP_VCMPGTZ:
++  case IR::OP_VCMPLTZ: {
++    auto Op = IROp->C<IR::IROp_VCMPEQZ>();
++    const V128* A = VP(Op->Vector);
++    const unsigned N = IsScalar ? Bytes(ES) : 16;
++    const auto Kind = IROp->Op;
++    V128 R {};
++    DISPATCH_INT(ES, R = Map1<U>(A, N, [Kind](U a) -> U {
++      const S s = static_cast<S>(a);
++      const bool c = Kind == IR::OP_VCMPEQZ ? s == 0 : Kind == IR::OP_VCMPGTZ ? s > 0 : s < 0;
++      return AllOnes<U>(c);
++    }));
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- shifts ----------------
++  case IR::OP_VUSHL:
++  case IR::OP_VUSHR:
++  case IR::OP_VSSHR: {
++    auto Op = IROp->C<IR::IROp_VUShl>();
++    const V128* A = VP(Op->Vector);
++    const V128* Sh = VP(Op->ShiftVector);
++    const auto Kind = IROp->Op;
++    const bool RangeCheck = Op->RangeCheck;
++    V128 R {};
++    DISPATCH_INT(ES, R = Map2<U>(A, Sh, 16, [Kind, RangeCheck](U a, U s) -> U {
++      constexpr U Bits = sizeof(U) * 8;
++      if (RangeCheck) {
++        const U Max = Kind == IR::OP_VSSHR ? static_cast<U>(Bits - 1) : Bits;
++        s = s < Max ? s : Max;
++      }
++      if (Kind == IR::OP_VUSHL) {
++        return UShl<U>(a, static_cast<int8_t>(s));
++      }
++      const U n = static_cast<U>(-s);
++      if (Kind == IR::OP_VUSHR) {
++        return UShl<U>(a, static_cast<int8_t>(n));
++      }
++      return static_cast<U>(SShl<S>(static_cast<S>(a), static_cast<int8_t>(n)));
++    }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VUSHLS:
++  case IR::OP_VUSHRS:
++  case IR::OP_VSSHRS:
++  case IR::OP_VUSHRSWIDE:
++  case IR::OP_VSSHRSWIDE:
++  case IR::OP_VUSHLSWIDE: {
++    auto Op = IROp->C<IR::IROp_VUShlS>();
++    const V128* A = VP(Op->Vector);
++    const V128* Sh = VP(Op->ShiftScalar);
++    const auto Kind = IROp->Op;
++    const bool Wide = Kind == IR::OP_VUSHRSWIDE || Kind == IR::OP_VSSHRSWIDE || Kind == IR::OP_VUSHLSWIDE;
++    const bool Left = Kind == IR::OP_VUSHLS || Kind == IR::OP_VUSHLSWIDE;
++    const bool Arith = Kind == IR::OP_VSSHRS || Kind == IR::OP_VSSHRSWIDE;
++    uint64_t Clamped = 0;
++    if (Wide) {
++      const uint64_t s = E<uint64_t>(Sh, 0);
++      Clamped = s > 127 ? 127 : s;
++    }
++    V128 R {};
++    DISPATCH_INT(ES, {
++      U s = Wide ? static_cast<U>(Clamped) : E<U>(Sh, 0);
++      if (!Left) {
++        s = static_cast<U>(-s);
++      }
++      R = Map1<U>(A, 16, [s, Arith](U a) -> U {
++        return Arith ? static_cast<U>(SShl<S>(static_cast<S>(a), static_cast<int8_t>(s))) : UShl<U>(a, static_cast<int8_t>(s));
++      });
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VUSHRI:
++  case IR::OP_VSHLI:
++  case IR::OP_VSSHRI: {
++    auto Op = IROp->C<IR::IROp_VUShrI>();
++    const V128* A = VP(Op->Vector);
++    const unsigned Bits = Bytes(ES) * 8;
++    const auto Kind = IROp->Op;
++    if (Kind != IR::OP_VSSHRI && Op->BitShift >= Bits) {
++      *DST_V = V128 {};
++      return true;
++    }
++    const unsigned Shift = Kind == IR::OP_VSSHRI ? std::min<unsigned>(Bits - 1, Op->BitShift) : Op->BitShift;
++    V128 R {};
++    DISPATCH_INT(ES, R = Map1<U>(A, 16, [Shift, Kind](U a) -> U {
++      if (Kind == IR::OP_VUSHRI) {
++        return static_cast<U>(a >> Shift);
++      }
++      if (Kind == IR::OP_VSHLI) {
++        return static_cast<U>(a << Shift);
++      }
++      return static_cast<U>(static_cast<S>(a) >> Shift);
++    }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VUSHRAI: {
++    // Same as the JIT (VectorOps.cpp VUShraI, non-SVE path): usra on the Q register.
++    auto Op = IROp->C<IR::IROp_VUShraI>();
++    const V128* D = VP(Op->DestVector);
++    const V128* A = VP(Op->Vector);
++    const unsigned Shift = Op->BitShift;
++    V128 R {};
++    DISPATCH_INT(ES, for (unsigned i = 0; i < 16 / sizeof(U); ++i) {
++      const U Sh = Shift >= sizeof(U) * 8 ? U {0} : static_cast<U>(E<U>(A, i) >> Shift);
++      SE<U>(R, i, static_cast<U>(E<U>(D, i) + Sh));
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSRSHR: {
++    auto Op = IROp->C<IR::IROp_VSRSHR>();
++    const V128* A = VP(Op->Vector);
++    const unsigned Shift = Op->BitShift;
++    V128 R {};
++    DISPATCH_INT(ES, R = Map1<S>(A, QD(OpSize), [Shift](S a) -> S {
++      if (Shift == 0) {
++        return a;
++      }
++      const __int128 v = static_cast<__int128>(a) + (static_cast<__int128>(1) << (Shift - 1));
++      return static_cast<S>(v >> Shift);
++    }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSQSHL: {
++    auto Op = IROp->C<IR::IROp_VSQSHL>();
++    const V128* A = VP(Op->Vector);
++    const unsigned Shift = Op->BitShift;
++    V128 R {};
++    DISPATCH_INT(ES, R = Map1<S>(A, QD(OpSize), [Shift](S a) -> S {
++      return SatS<S>(static_cast<__int128>(a) * (static_cast<__int128>(1) << Shift));
++    }));
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- narrowing ----------------
++  case IR::OP_VUSHRNI: {
++    auto Op = IROp->C<IR::IROp_VUShrNI>();
++    const V128* A = VP(Op->Vector);
++    const unsigned Shift = Op->BitShift;
++    const bool Round = false;
++    V128 R {};
++    DISPATCH_NARROW(ES, for (unsigned i = 0; i < 8 / sizeof(U); ++i) {
++      unsigned __int128 v = E<UW>(A, i);
++      if (Round && Shift) {
++        v += static_cast<unsigned __int128>(1) << (Shift - 1);
++      }
++      SE<U>(R, i, static_cast<U>(v >> Shift));
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VUSHRNI2: {
++    auto Op = IROp->C<IR::IROp_VUShrNI2>();
++    const V128* L = VP(Op->VectorLower);
++    const V128* Up = VP(Op->VectorUpper);
++    const unsigned Shift = Op->BitShift;
++    const bool Pair = false;
++    V128 R = Pair ? V128 {} : *L;
++    DISPATCH_NARROW(ES, {
++      const unsigned Half = 8 / sizeof(U);
++      for (unsigned i = 0; i < Half; ++i) {
++        if (Pair) {
++          unsigned __int128 lo = E<UW>(L, i);
++          if (Shift) {
++            lo += static_cast<unsigned __int128>(1) << (Shift - 1);
++          }
++          SE<U>(R, i, static_cast<U>(lo >> Shift));
++        }
++        unsigned __int128 hi = E<UW>(Up, i);
++        if (Pair && Shift) {
++          hi += static_cast<unsigned __int128>(1) << (Shift - 1);
++        }
++        SE<U>(R, Half + i, static_cast<U>(hi >> Shift));
++      }
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSQXTN:
++  case IR::OP_VSQXTUN: {
++    auto Op = IROp->C<IR::IROp_VSQXTN>();
++    const V128* A = VP(Op->Vector);
++    const bool Unsigned = IROp->Op == IR::OP_VSQXTUN;
++    V128 R {};
++    DISPATCH_NARROW(ES, for (unsigned i = 0; i < 8 / sizeof(U); ++i) {
++      const SW v = E<SW>(A, i);
++      SE<U>(R, i, Unsigned ? SatU<U>(v) : static_cast<U>(SatS<S>(v)));
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSQXTN2:
++  case IR::OP_VSQXTUN2:
++  case IR::OP_VSQXTNPAIR:
++  case IR::OP_VSQXTUNPAIR: {
++    auto Op = IROp->C<IR::IROp_VSQXTN2>();
++    const V128* L = VP(Op->VectorLower);
++    const V128* Up = VP(Op->VectorUpper);
++    const bool Unsigned = IROp->Op == IR::OP_VSQXTUN2 || IROp->Op == IR::OP_VSQXTUNPAIR;
++    const bool Pair = IROp->Op == IR::OP_VSQXTNPAIR || IROp->Op == IR::OP_VSQXTUNPAIR;
++    V128 R {};
++    DISPATCH_NARROW(ES, {
++      auto Narrow = [Unsigned](SW v) -> U {
++        return Unsigned ? SatU<U>(v) : static_cast<U>(SatS<S>(v));
++      };
++      if (OpSize == IR::OpSize::i64Bit) {
++        // 64-bit: narrow the low 64 bits of each source.
++        const unsigned Cnt = 8 / sizeof(SW);
++        if (Pair) {
++          for (unsigned i = 0; i < Cnt; ++i) {
++            SE<U>(R, i, Narrow(E<SW>(L, i)));
++            SE<U>(R, Cnt + i, Narrow(E<SW>(Up, i)));
++          }
++        } else {
++          R = *L;
++          V128 T {};
++          for (unsigned i = 0; i < Cnt; ++i) {
++            SE<U>(T, i, Narrow(E<SW>(Up, i)));
++          }
++          SE<uint32_t>(R, 1, E<uint32_t>(&T, 0));
++        }
++      } else {
++        const unsigned Cnt = 16 / sizeof(SW);
++        if (Pair) {
++          for (unsigned i = 0; i < Cnt; ++i) {
++            SE<U>(R, i, Narrow(E<SW>(L, i)));
++          }
++        } else {
++          memcpy(R.B, L->B, 8);
++        }
++        for (unsigned i = 0; i < Cnt; ++i) {
++          SE<U>(R, Cnt + i, Narrow(E<SW>(Up, i)));
++        }
++      }
++    });
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- widening ----------------
++  case IR::OP_VSXTL:
++  case IR::OP_VSXTL2:
++  case IR::OP_VUXTL:
++  case IR::OP_VUXTL2:
++  case IR::OP_VSSHLL:
++  case IR::OP_VSSHLL2: {
++    auto Op = IROp->C<IR::IROp_VSXTL>();
++    const V128* A = VP(Op->Vector);
++    const auto Kind = IROp->Op;
++    const bool High = Kind == IR::OP_VSXTL2 || Kind == IR::OP_VUXTL2 || Kind == IR::OP_VSSHLL2;
++    const bool Signed = Kind != IR::OP_VUXTL && Kind != IR::OP_VUXTL2;
++    unsigned Shift = 0;
++    if (Kind == IR::OP_VSSHLL || Kind == IR::OP_VSSHLL2) {
++      Shift = IROp->C<IR::IROp_VSSHLL>()->BitShift;
++    }
++    V128 R {};
++    DISPATCH_WIDEN(ES, {
++      const unsigned Cnt = 8 / sizeof(UH);
++      for (unsigned i = 0; i < Cnt; ++i) {
++        const unsigned Idx = High ? Cnt + i : i;
++        const U v = Signed ? static_cast<U>(static_cast<S>(E<SH>(A, Idx))) : static_cast<U>(E<UH>(A, Idx));
++        SE<U>(R, i, static_cast<U>(v << Shift));
++      }
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VUMULL:
++  case IR::OP_VSMULL:
++  case IR::OP_VUMULL2:
++  case IR::OP_VSMULL2:
++  case IR::OP_VUABDL:
++  case IR::OP_VUABDL2: {
++    auto Op = IROp->C<IR::IROp_VUMull>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const auto Kind = IROp->Op;
++    const bool High = Kind == IR::OP_VUMULL2 || Kind == IR::OP_VSMULL2 || Kind == IR::OP_VUABDL2;
++    V128 R {};
++    DISPATCH_WIDEN(ES, {
++      const unsigned Cnt = 8 / sizeof(UH);
++      for (unsigned i = 0; i < Cnt; ++i) {
++        const unsigned Idx = High ? Cnt + i : i;
++        U v;
++        if (Kind == IR::OP_VSMULL || Kind == IR::OP_VSMULL2) {
++          v = static_cast<U>(static_cast<int64_t>(E<SH>(A, Idx)) * static_cast<int64_t>(E<SH>(C, Idx)));
++        } else if (Kind == IR::OP_VUMULL || Kind == IR::OP_VUMULL2) {
++          v = static_cast<U>(static_cast<uint64_t>(E<UH>(A, Idx)) * static_cast<uint64_t>(E<UH>(C, Idx)));
++        } else {
++          const UH a = E<UH>(A, Idx), b = E<UH>(C, Idx);
++          v = a > b ? static_cast<U>(a - b) : static_cast<U>(b - a);
++        }
++        SE<U>(R, i, v);
++      }
++    });
++    *DST_V = R;
++    return true;
++  }
++  // ---------------- permutes ----------------
++  case IR::OP_VZIP:
++  case IR::OP_VZIP2:
++  case IR::OP_VUNZIP:
++  case IR::OP_VUNZIP2:
++  case IR::OP_VTRN:
++  case IR::OP_VTRN2: {
++    auto Op = IROp->C<IR::IROp_VZip>();
++    const V128* A = VP(Op->VectorLower);
++    const V128* C = VP(Op->VectorUpper);
++    const unsigned N = OpSize == IR::OpSize::i64Bit ? 8 : 16;
++    V128 R {};
++    DISPATCH_INT(ES, R = ZipOp<U>(IROp->Op, A, C, N));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VTBL1:
++  case IR::OP_VTBL2:
++  case IR::OP_VTBX1: {
++    const auto Kind = IROp->Op;
++    uint8_t Table[32] {};
++    const V128* Idx;
++    V128 Old {};
++    unsigned TableSize = 16;
++    if (Kind == IR::OP_VTBL1) {
++      auto Op = IROp->C<IR::IROp_VTBL1>();
++      memcpy(Table, VP(Op->VectorTable)->B, 16);
++      Idx = VP(Op->VectorIndices);
++    } else if (Kind == IR::OP_VTBL2) {
++      auto Op = IROp->C<IR::IROp_VTBL2>();
++      memcpy(Table, VP(Op->VectorTable1)->B, 16);
++      memcpy(Table + 16, VP(Op->VectorTable2)->B, 16);
++      Idx = VP(Op->VectorIndices);
++      TableSize = 32;
++    } else {
++      auto Op = IROp->C<IR::IROp_VTBX1>();
++      memcpy(Table, VP(Op->VectorTable)->B, 16);
++      Idx = VP(Op->VectorIndices);
++      Old = *VP(Op->VectorSrcDst);
++    }
++    const unsigned N = OpSize == IR::OpSize::i64Bit ? 8 : 16;
++    V128 Out {};
++    for (unsigned i = 0; i < N; ++i) {
++      const uint8_t ix = Idx->B[i];
++      Out.B[i] = ix < TableSize ? Table[ix] : (Kind == IR::OP_VTBX1 ? Old.B[i] : 0);
++    }
++    *DST_V = Out;
++    return true;
++  }
++  case IR::OP_VREV32:
++  case IR::OP_VREV64: {
++    auto Op = IROp->C<IR::IROp_VRev32>();
++    const V128* A = VP(Op->Vector);
++    const unsigned N = OpSize == IR::OpSize::i64Bit ? 8 : 16;
++    const unsigned Container = IROp->Op == IR::OP_VREV32 ? 4 : 8;
++    const unsigned Es = IROp->Op == IR::OP_VREV32 ? (ES == IR::OpSize::i8Bit ? 1 : 2) : Bytes(ES);
++    V128 R {};
++    for (unsigned c = 0; c < N; c += Container) {
++      const unsigned Cnt = Container / Es;
++      for (unsigned e = 0; e < Cnt; ++e) {
++        memcpy(R.B + c + e * Es, A->B + c + (Cnt - 1 - e) * Es, Es);
++      }
++    }
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- float arithmetic ----------------
++  case IR::OP_VFADD:
++  case IR::OP_VFSUB:
++  case IR::OP_VFMUL:
++  case IR::OP_VFDIV: {
++    auto Op = IROp->C<IR::IROp_VFAdd>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const unsigned N = IsScalar ? Bytes(ES) : 16;
++    const auto Kind = IROp->Op;
++    V128 R {};
++    DISPATCH_FP(ES, R = Map2<F>(A, C, N, [Kind](F a, F b) -> F {
++      switch (Kind) {
++      case IR::OP_VFADD: return a + b;
++      case IR::OP_VFSUB: return a - b;
++      case IR::OP_VFMUL: return a * b;
++      default: return a / b;
++      }
++    }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFMIN:
++  case IR::OP_VFMAX: {
++    auto Op = IROp->C<IR::IROp_VFMin>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const bool Min = IROp->Op == IR::OP_VFMIN;
++    V128 R {};
++    // Non-AFP JIT: fcmgt + bsl, always on the full Q register.
++    DISPATCH_FP(ES, R = Map2<F>(A, C, 16, [Min](F a, F b) -> F { return Min ? (b > a ? a : b) : (a > b ? a : b); }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFSQRT:
++  case IR::OP_VFABS:
++  case IR::OP_VFNEG:
++  case IR::OP_VFRECP:
++  case IR::OP_VFRSQRT:
++  case IR::OP_VFRECPPRECISION:
++  case IR::OP_VFRSQRTPRECISION: {
++    auto Op = IROp->C<IR::IROp_VFSqrt>();
++    const V128* A = VP(Op->Vector);
++    const auto Kind = IROp->Op;
++    // VFNeg is never scalar in the JIT (DEF_UNOP without the scalar case).
++    const unsigned N = (IsScalar && Kind != IR::OP_VFNEG) ? Bytes(ES) : 16;
++    V128 R {};
++    DISPATCH_FP(ES, R = Map1<F>(A, N, [Kind](F a) -> F {
++      switch (Kind) {
++      case IR::OP_VFSQRT: return FSqrt<F>(a);
++      case IR::OP_VFABS: return FAbsBits<F>(a);
++      case IR::OP_VFNEG: return FNegBits<F>(a);
++      case IR::OP_VFRECP:
++      case IR::OP_VFRECPPRECISION: return static_cast<F>(1) / a;
++      default: return static_cast<F>(1) / FSqrt<F>(a);
++      }
++    }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFADDP: {
++    auto Op = IROp->C<IR::IROp_VFAddP>();
++    const unsigned N = OpSize == IR::OpSize::i64Bit ? 8 : 16;
++    uint8_t Cat[32];
++    memcpy(Cat, VP(Op->VectorLower)->B, N);
++    memcpy(Cat + N, VP(Op->VectorUpper)->B, N);
++    V128 R {};
++    DISPATCH_FP(ES, for (unsigned i = 0; i < N / sizeof(F); ++i) {
++      F a, b;
++      memcpy(&a, Cat + 2 * i * sizeof(F), sizeof(F));
++      memcpy(&b, Cat + (2 * i + 1) * sizeof(F), sizeof(F));
++      SE<F>(R, i, a + b);
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFADDV: {
++    auto Op = IROp->C<IR::IROp_VFAddV>();
++    const V128* A = VP(Op->Vector);
++    V128 R {};
++    DISPATCH_FP(ES, {
++      if (ES == IR::OpSize::i32Bit) {
++        const F p0 = E<F>(A, 0) + E<F>(A, 1);
++        const F p1 = E<F>(A, 2) + E<F>(A, 3);
++        SE<F>(R, 0, p0 + p1);
++      } else {
++        SE<F>(R, 0, E<F>(A, 0) + E<F>(A, 1));
++      }
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFCOPYSIGN: {
++    auto Op = IROp->C<IR::IROp_VFCopySign>();
++    const V128* Mag = VP(Op->Vector1);
++    const V128* Sgn = VP(Op->Vector2);
++    const unsigned N = OpSize == IR::OpSize::i64Bit ? 8 : 16;
++    V128 R {};
++    DISPATCH_INT(ES, R = Map2<U>(Mag, Sgn, N, [](U m, U s) -> U {
++      constexpr U Bit = static_cast<U>(static_cast<U>(1) << (sizeof(U) * 8 - 1));
++      return static_cast<U>((m & static_cast<U>(~Bit)) | (s & Bit));
++    }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFMLA:
++  case IR::OP_VFMLS:
++  case IR::OP_VFNMLA:
++  case IR::OP_VFNMLS: {
++    auto Op = IROp->C<IR::IROp_VFMLA>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const V128* Ad = VP(Op->Addend);
++    const auto Kind = IROp->Op;
++    const unsigned N = IsScalar ? Bytes(ES) : (OpSize == IR::OpSize::i128Bit ? 16 : 8);
++    V128 R {};
++    DISPATCH_FP(ES, for (unsigned i = 0; i < N / sizeof(F); ++i) {
++      using CT = CalcT<F>;
++      const CT a = static_cast<CT>(E<F>(A, i)), b = static_cast<CT>(E<F>(C, i)), c = static_cast<CT>(E<F>(Ad, i));
++      CT r;
++      switch (Kind) {
++      case IR::OP_VFMLA: r = std::fma(a, b, c); break;
++      case IR::OP_VFMLS: r = std::fma(a, b, -c); break;
++      case IR::OP_VFNMLA: r = std::fma(-a, b, c); break;
++      default: r = std::fma(-a, b, -c); break;
++      }
++      SE<F>(R, i, static_cast<F>(r));
++    });
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- float compares ----------------
++  case IR::OP_VFCMPEQ:
++  case IR::OP_VFCMPNEQ:
++  case IR::OP_VFCMPLT:
++  case IR::OP_VFCMPGT:
++  case IR::OP_VFCMPLE:
++  case IR::OP_VFCMPORD:
++  case IR::OP_VFCMPUNO: {
++    auto Op = IROp->C<IR::IROp_VFCMPEQ>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const auto Kind = IROp->Op;
++    V128 R {};
++    DISPATCH_FP(ES, {
++      const unsigned Cnt = IsScalar ? 1 : 16 / sizeof(F);
++      for (unsigned i = 0; i < Cnt; ++i) {
++        const F a = E<F>(A, i), b = E<F>(C, i);
++        bool c;
++        switch (Kind) {
++        case IR::OP_VFCMPEQ: c = a == b; break;
++        case IR::OP_VFCMPNEQ: c = !(a == b); break;
++        case IR::OP_VFCMPLT: c = b > a; break;
++        case IR::OP_VFCMPGT: c = a > b; break;
++        case IR::OP_VFCMPLE: c = b >= a; break;
++        case IR::OP_VFCMPORD: c = (a >= b) || (b > a); break;
++        default: c = !((a >= b) || (b > a)); break;
++        }
++        SE<U>(R, i, AllOnes<U>(c));
++      }
++      if (IsScalar && (Kind == IR::OP_VFCMPNEQ || Kind == IR::OP_VFCMPUNO)) {
++        // mvn on the D register also inverts the zeroed bytes above the element inside the low 64 bits.
++        for (unsigned i = sizeof(F); i < 8; ++i) {
++          R.B[i] = 0xFF;
++        }
++      }
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_FCMP: {
++    auto Op = IROp->C<IR::IROp_FCmp>();
++    const V128* A = VP(Op->Scalar1);
++    const V128* C = VP(Op->Scalar2);
++    if (Op->ElementSize == IR::OpSize::i64Bit) {
++      NZCV = FCmpNZCV(E<double>(A, 0), E<double>(C, 0));
++    } else {
++      NZCV = FCmpNZCV(E<float>(A, 0), E<float>(C, 0));
++    }
++    return true;
++  }
++  case IR::OP_NZCVSELECTV: {
++    auto Op = IROp->C<IR::IROp_NZCVSelectV>();
++    const V128* Src = CondHolds(Op->Cond, NZCV) ? VP(Op->TrueVal) : VP(Op->FalseVal);
++    V128 R {};
++    memcpy(R.B, Src->B, Bytes(ES));
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- scalar-insert float ops ----------------
++  case IR::OP_VFADDSCALARINSERT:
++  case IR::OP_VFSUBSCALARINSERT:
++  case IR::OP_VFMULSCALARINSERT:
++  case IR::OP_VFDIVSCALARINSERT:
++  case IR::OP_VFMINSCALARINSERT:
++  case IR::OP_VFMAXSCALARINSERT:
++  case IR::OP_VFCMPSCALARINSERT: {
++    auto Op = IROp->C<IR::IROp_VFAddScalarInsert>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const auto Kind = IROp->Op;
++    V128 R = *A;
++    DISPATCH_FP(ES, {
++      const F a = E<F>(A, 0), b = E<F>(C, 0);
++      switch (Kind) {
++      case IR::OP_VFADDSCALARINSERT: SE<F>(R, 0, a + b); break;
++      case IR::OP_VFSUBSCALARINSERT: SE<F>(R, 0, a - b); break;
++      case IR::OP_VFMULSCALARINSERT: SE<F>(R, 0, a * b); break;
++      case IR::OP_VFDIVSCALARINSERT: SE<F>(R, 0, a / b); break;
++      case IR::OP_VFMINSCALARINSERT:
++        // Non-AFP JIT: fcmp + fcsel MI (clobbers NZCV).
++        NZCV = FCmpNZCV(static_cast<double>(a), static_cast<double>(b));
++        SE<F>(R, 0, (NZCV & FLAG_N) ? a : b);
++        break;
++      case IR::OP_VFMAXSCALARINSERT:
++        // Non-AFP JIT: fcmp + fcsel GT (clobbers NZCV).
++        NZCV = FCmpNZCV(static_cast<double>(a), static_cast<double>(b));
++        SE<F>(R, 0, (!(NZCV & FLAG_Z) && (!!(NZCV & FLAG_N) == !!(NZCV & FLAG_V))) ? a : b);
++        break;
++      default: {
++        const auto Cmp = IROp->C<IR::IROp_VFCMPScalarInsert>()->Op;
++        bool c;
++        switch (Cmp) {
++        case IR::FloatCompareOp::EQ: c = b == a; break;
++        case IR::FloatCompareOp::LT: c = b > a; break;
++        case IR::FloatCompareOp::LE: c = b >= a; break;
++        case IR::FloatCompareOp::UNO: c = !((a >= b) || (b > a)); break;
++        case IR::FloatCompareOp::NEQ: c = !(b == a); break;
++        default: c = (a >= b) || (b > a); break;
++        }
++        SE<U>(R, 0, AllOnes<U>(c));
++        break;
++      }
++      }
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFSQRTSCALARINSERT:
++  case IR::OP_VFRSQRTSCALARINSERT:
++  case IR::OP_VFRECPSCALARINSERT:
++  case IR::OP_VFTOISCALARINSERT: {
++    auto Op = IROp->C<IR::IROp_VFSqrtScalarInsert>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const auto Kind = IROp->Op;
++    V128 R = *A;
++    DISPATCH_FP(ES, {
++      const F b = E<F>(C, 0);
++      F r;
++      switch (Kind) {
++      case IR::OP_VFSQRTSCALARINSERT: r = FSqrt<F>(b); break;
++      case IR::OP_VFRSQRTSCALARINSERT: r = static_cast<F>(1) / FSqrt<F>(b); break;
++      case IR::OP_VFRECPSCALARINSERT: r = static_cast<F>(1) / b; break;
++      default: r = RoundF<F>(b, IROp->C<IR::IROp_VFToIScalarInsert>()->Round); break;
++      }
++      SE<F>(R, 0, r);
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFTOFSCALARINSERT: {
++    auto Op = IROp->C<IR::IROp_VFToFScalarInsert>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    V128 R = *A;
++    const uint16_t Conv = (Bytes(ES) << 8) | Bytes(Op->SrcElementSize);
++    switch (Conv) {
++    case 0x0204: SE<_Float16>(R, 0, static_cast<_Float16>(E<float>(C, 0))); break;
++    case 0x0208: SE<_Float16>(R, 0, static_cast<_Float16>(E<double>(C, 0))); break;
++    case 0x0402: SE<float>(R, 0, static_cast<float>(E<_Float16>(C, 0))); break;
++    case 0x0802: SE<double>(R, 0, static_cast<double>(E<_Float16>(C, 0))); break;
++    case 0x0804: SE<double>(R, 0, static_cast<double>(E<float>(C, 0))); break;
++    case 0x0408: SE<float>(R, 0, static_cast<float>(E<double>(C, 0))); break;
++    default: return false;
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSTOFVECTORINSERT: {
++    auto Op = IROp->C<IR::IROp_VSToFVectorInsert>();
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    V128 R = *A;
++    if (ES == IR::OpSize::i32Bit) {
++      SE<float>(R, 0, static_cast<float>(E<int32_t>(C, 0)));
++      if (Op->HasTwoElements) {
++        SE<float>(R, 1, static_cast<float>(E<int32_t>(C, 1)));
++      }
++    } else {
++      SE<double>(R, 0, static_cast<double>(E<int64_t>(C, 0)));
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSTOFGPRINSERT: {
++    auto Op = IROp->C<IR::IROp_VSToFGPRInsert>();
++    V128 R = *VP(Op->Vector);
++    const uint64_t g = RG(Op->Src);
++    const int64_t s = Op->SrcElementSize == IR::OpSize::i64Bit ? static_cast<int64_t>(g) : static_cast<int64_t>(static_cast<int32_t>(g));
++    switch (ES) {
++    case IR::OpSize::i16Bit: SE<_Float16>(R, 0, static_cast<_Float16>(s)); break;
++    case IR::OpSize::i32Bit: SE<float>(R, 0, static_cast<float>(s)); break;
++    case IR::OpSize::i64Bit: SE<double>(R, 0, static_cast<double>(s)); break;
++    default: return false;
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFMLASCALARINSERT:
++  case IR::OP_VFMLSSCALARINSERT:
++  case IR::OP_VFNMLASCALARINSERT:
++  case IR::OP_VFNMLSSCALARINSERT: {
++    auto Op = IROp->C<IR::IROp_VFMLAScalarInsert>();
++    V128 R = *VP(Op->Upper);
++    const V128* A = VP(Op->Vector1);
++    const V128* C = VP(Op->Vector2);
++    const V128* Ad = VP(Op->Addend);
++    const auto Kind = IROp->Op;
++    DISPATCH_FP(ES, {
++      using CT = CalcT<F>;
++      const CT a = static_cast<CT>(E<F>(A, 0)), b = static_cast<CT>(E<F>(C, 0)), c = static_cast<CT>(E<F>(Ad, 0));
++      CT r;
++      switch (Kind) {
++      case IR::OP_VFMLASCALARINSERT: r = std::fma(a, b, c); break;   // fmadd
++      case IR::OP_VFMLSSCALARINSERT: r = std::fma(a, b, -c); break;  // fnmsub
++      case IR::OP_VFNMLASCALARINSERT: r = std::fma(-a, b, c); break; // fmsub
++      default: r = std::fma(-a, b, -c); break;                       // fnmadd
++      }
++      SE<F>(R, 0, static_cast<F>(r));
++    });
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- conversions ----------------
++  case IR::OP_FLOAT_FROMGPR_S: {
++    auto Op = IROp->C<IR::IROp_Float_FromGPR_S>();
++    const uint64_t g = RG(Op->Src);
++    const int64_t s = Op->SrcElementSize == IR::OpSize::i64Bit ? static_cast<int64_t>(g) : static_cast<int64_t>(static_cast<int32_t>(g));
++    V128 R {};
++    switch (ES) {
++    case IR::OpSize::i16Bit: SE<_Float16>(R, 0, static_cast<_Float16>(s)); break;
++    case IR::OpSize::i32Bit: SE<float>(R, 0, static_cast<float>(s)); break;
++    case IR::OpSize::i64Bit: SE<double>(R, 0, static_cast<double>(s)); break;
++    default: return false;
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_FLOAT_FTOF: {
++    auto Op = IROp->C<IR::IROp_Float_FToF>();
++    const V128* C = VP(Op->Scalar);
++    V128 R {};
++    const uint16_t Conv = (Bytes(ES) << 8) | Bytes(Op->SrcElementSize);
++    switch (Conv) {
++    case 0x0204: SE<_Float16>(R, 0, static_cast<_Float16>(E<float>(C, 0))); break;
++    case 0x0208: SE<_Float16>(R, 0, static_cast<_Float16>(E<double>(C, 0))); break;
++    case 0x0402: SE<float>(R, 0, static_cast<float>(E<_Float16>(C, 0))); break;
++    case 0x0802: SE<double>(R, 0, static_cast<double>(E<_Float16>(C, 0))); break;
++    case 0x0804: SE<double>(R, 0, static_cast<double>(E<float>(C, 0))); break;
++    case 0x0408: SE<float>(R, 0, static_cast<float>(E<double>(C, 0))); break;
++    default: return false;
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_FLOAT_TOGPR_ZS:
++  case IR::OP_FLOAT_TOGPR_S: {
++    auto Op = IROp->C<IR::IROp_Float_ToGPR_ZS>();
++    const V128* C = VP(Op->Scalar);
++    const bool Round = IROp->Op == IR::OP_FLOAT_TOGPR_S;
++    const bool Dst64 = OpSize == IR::OpSize::i64Bit;
++    uint64_t r;
++    if (Op->SrcElementSize == IR::OpSize::i64Bit) {
++      double v = E<double>(C, 0);
++      if (Round) {
++        v = std::nearbyint(v);
++      }
++      r = Dst64 ? static_cast<uint64_t>(FCvtZS<int64_t>(v)) : static_cast<uint32_t>(FCvtZS<int32_t>(v));
++    } else {
++      float v = E<float>(C, 0);
++      if (Round) {
++        v = std::nearbyint(v);
++      }
++      r = Dst64 ? static_cast<uint64_t>(FCvtZS<int64_t>(v)) : static_cast<uint32_t>(FCvtZS<int32_t>(v));
++    }
++    DST_G = r;
++    return true;
++  }
++  case IR::OP_VECTOR_STOF: {
++    auto Op = IROp->C<IR::IROp_Vector_SToF>();
++    const V128* A = VP(Op->Vector);
++    const unsigned N = IsScalar ? Bytes(ES) : QD(OpSize);
++    V128 R {};
++    DISPATCH_FP(ES, for (unsigned i = 0; i < N / sizeof(F); ++i) SE<F>(R, i, static_cast<F>(E<S>(A, i))));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VECTOR_FTOZS:
++  case IR::OP_VECTOR_FTOS: {
++    auto Op = IROp->C<IR::IROp_Vector_FToZS>();
++    const V128* A = VP(Op->Vector);
++    const bool Round = IROp->Op == IR::OP_VECTOR_FTOS;
++    const unsigned N = (IsScalar && !Round) ? Bytes(ES) : QD(OpSize);
++    V128 R {};
++    DISPATCH_FP(ES, for (unsigned i = 0; i < N / sizeof(F); ++i) {
++      F v = E<F>(A, i);
++      if (Round) {
++        v = RoundF<F>(v, IR::RoundMode::Host);
++      }
++      SE<S>(R, i, FCvtZS<S>(v));
++    });
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VECTOR_FTOF: {
++    auto Op = IROp->C<IR::IROp_Vector_FToF>();
++    const V128* A = VP(Op->Vector);
++    V128 R {};
++    const uint16_t Conv = (Bytes(ES) << 8) | Bytes(Op->SrcElementSize);
++    switch (Conv) {
++    case 0x0402:
++      for (unsigned i = 0; i < 4; ++i) {
++        SE<float>(R, i, static_cast<float>(E<_Float16>(A, i)));
++      }
++      break;
++    case 0x0804:
++      for (unsigned i = 0; i < 2; ++i) {
++        SE<double>(R, i, static_cast<double>(E<float>(A, i)));
++      }
++      break;
++    case 0x0204:
++      for (unsigned i = 0; i < 4; ++i) {
++        SE<_Float16>(R, i, static_cast<_Float16>(E<float>(A, i)));
++      }
++      break;
++    case 0x0408:
++      for (unsigned i = 0; i < 2; ++i) {
++        SE<float>(R, i, static_cast<float>(E<double>(A, i)));
++      }
++      break;
++    default: return false;
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFCVTL2: {
++    auto Op = IROp->C<IR::IROp_VFCVTL2>();
++    const V128* A = VP(Op->Vector);
++    V128 R {};
++    if (ES == IR::OpSize::i64Bit) {
++      for (unsigned i = 0; i < 2; ++i) {
++        SE<double>(R, i, static_cast<double>(E<float>(A, 2 + i)));
++      }
++    } else {
++      for (unsigned i = 0; i < 4; ++i) {
++        SE<float>(R, i, static_cast<float>(E<_Float16>(A, 4 + i)));
++      }
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VFCVTN2: {
++    auto Op = IROp->C<IR::IROp_VFCVTN2>();
++    V128 R = *VP(Op->VectorLower);
++    const V128* Up = VP(Op->VectorUpper);
++    if (ES == IR::OpSize::i32Bit) {
++      for (unsigned i = 0; i < 2; ++i) {
++        SE<float>(R, 2 + i, static_cast<float>(E<double>(Up, i)));
++      }
++    } else {
++      for (unsigned i = 0; i < 4; ++i) {
++        SE<_Float16>(R, 4 + i, static_cast<_Float16>(E<float>(Up, i)));
++      }
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VECTOR_FTOI: {
++    auto Op = IROp->C<IR::IROp_Vector_FToI>();
++    const V128* A = VP(Op->Vector);
++    const unsigned N = IsScalar ? Bytes(ES) : 16;
++    const auto Mode = Op->Round;
++    V128 R {};
++    DISPATCH_FP(ES, R = Map1<F>(A, N, [Mode](F v) -> F { return RoundF<F>(v, Mode); }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VECTOR_FTOISIZED: {
++    auto Op = IROp->C<IR::IROp_Vector_FToISized>();
++    const V128* A = VP(Op->Vector);
++    const unsigned N = IsScalar ? Bytes(ES) : 16;
++    const bool Host = Op->HostRound;
++    const unsigned IntBits = Bytes(Op->IntSize) * 8;
++    V128 R {};
++    DISPATCH_FP(ES, R = Map1<F>(A, N, [Host, IntBits](F v) -> F { return FRintSized<F>(v, Host, IntBits); }));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VECTOR_F64TOI32: {
++    auto Op = IROp->C<IR::IROp_Vector_F64ToI32>();
++    const V128* A = VP(Op->Vector);
++    V128 R {};
++    for (unsigned i = 0; i < 2; ++i) {
++      double v = E<double>(A, i);
++      if (Op->Round != IR::RoundMode::TowardsZero) {
++        v = RoundF<double>(v, Op->Round);
++      }
++      SE<int32_t>(R, i, SatS<int32_t>(FCvtZS<int64_t>(v)));
++    }
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- vector memory ----------------
++  case IR::OP_VLOADVECTORELEMENT: {
++    auto Op = IROp->C<IR::IROp_VLoadVectorElement>();
++    const uint64_t Addr = RG(Op->Addr);
++    V128 R = ES == IR::OpSize::i128Bit ? V128 {} : *VP(Op->DstSrc);
++    const unsigned Es = Bytes(ES);
++    memcpy(R.B + Op->Index * Es, reinterpret_cast<const void*>(Addr), Es);
++    if (CTX->IsVectorAtomicTSOEnabled()) {
++      std::atomic_thread_fence(std::memory_order_acquire);
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSTOREVECTORELEMENT: {
++    auto Op = IROp->C<IR::IROp_VStoreVectorElement>();
++    if (CTX->IsVectorAtomicTSOEnabled()) {
++      std::atomic_thread_fence(std::memory_order_seq_cst);
++    }
++    const uint64_t Addr = RG(Op->Addr);
++    const unsigned Es = Bytes(ES);
++    memcpy(reinterpret_cast<void*>(Addr), VP(Op->Value)->B + Op->Index * Es, Es);
++    return true;
++  }
++  case IR::OP_VBROADCASTFROMMEM: {
++    auto Op = IROp->C<IR::IROp_VBroadcastFromMem>();
++    const uint64_t Addr = RG(Op->Address);
++    const unsigned Es = Bytes(ES);
++    V128 R {};
++    for (unsigned i = 0; i < 16; i += Es) {
++      memcpy(R.B + i, reinterpret_cast<const void*>(Addr), Es);
++    }
++    if (CTX->IsVectorAtomicTSOEnabled()) {
++      std::atomic_thread_fence(std::memory_order_acquire);
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VLOADNONTEMPORAL: {
++    auto Op = IROp->C<IR::IROp_VLoadNonTemporal>();
++    const uint64_t Addr = RG(Op->Addr) + static_cast<int64_t>(Op->Offset);
++    V128 R {};
++    memcpy(R.B, reinterpret_cast<const void*>(Addr), 16);
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSTORENONTEMPORAL: {
++    auto Op = IROp->C<IR::IROp_VStoreNonTemporal>();
++    const uint64_t Addr = RG(Op->Addr) + static_cast<int64_t>(Op->Offset);
++    memcpy(reinterpret_cast<void*>(Addr), VP(Op->Value)->B, 16);
++    return true;
++  }
++  case IR::OP_VSTORENONTEMPORALPAIR: {
++    auto Op = IROp->C<IR::IROp_VStoreNonTemporalPair>();
++    const uint64_t Addr = RG(Op->Addr) + static_cast<int64_t>(Op->Offset);
++    memcpy(reinterpret_cast<void*>(Addr), VP(Op->ValueLow)->B, 16);
++    memcpy(reinterpret_cast<void*>(Addr + 16), VP(Op->ValueHigh)->B, 16);
++    return true;
++  }
++  case IR::OP_VLOADVECTORMASKED:
++  case IR::OP_VSTOREVECTORMASKED: {
++    const bool Store = IROp->Op == IR::OP_VSTOREVECTORMASKED;
++    IR::OrderedNodeWrapper MaskW, AddrW, OffW;
++    if (Store) {
++      auto Op = IROp->C<IR::IROp_VStoreVectorMasked>();
++      MaskW = Op->Mask;
++      AddrW = Op->Addr;
++      OffW = Op->Offset;
++    } else {
++      auto Op = IROp->C<IR::IROp_VLoadVectorMasked>();
++      MaskW = Op->Mask;
++      AddrW = Op->Addr;
++      OffW = Op->Offset;
++    }
++    uint64_t Addr = RG(AddrW);
++    if (IS_CONST(OffW)) {
++      Addr += B->Consts[OffW.NodeOffset];
++    }
++    const V128* M = VP(MaskW);
++    const unsigned Es = Bytes(ES);
++    const unsigned Cnt = std::min<unsigned>(OB, 16) / Es;
++    if (Store) {
++      const V128* D = VP(IROp->C<IR::IROp_VStoreVectorMasked>()->Data);
++      for (unsigned i = 0; i < Cnt; ++i) {
++        if (M->B[i * Es + Es - 1] & 0x80) {
++          memcpy(reinterpret_cast<void*>(Addr + i * Es), D->B + i * Es, Es);
++        }
++      }
++    } else {
++      V128 R {};
++      for (unsigned i = 0; i < Cnt; ++i) {
++        if (M->B[i * Es + Es - 1] & 0x80) {
++          memcpy(R.B + i * Es, reinterpret_cast<const void*>(Addr + i * Es), Es);
++        }
++      }
++      *DST_V = R;
++    }
++    return true;
++  }
++  case IR::OP_VLOADVECTORGATHERMASKED:
++  case IR::OP_VLOADVECTORGATHERMASKEDQPS: {
++    const bool QPS = IROp->Op == IR::OP_VLOADVECTORGATHERMASKEDQPS;
++    IR::OrderedNodeWrapper IncW, MaskW, BaseW, LowW, HighW;
++    IR::OpSize IndexSize, AddrSize, DataES;
++    unsigned DataStart = 0, IndexStart = 0, Scale, Size;
++    bool AllOnesMask;
++    if (QPS) {
++      auto Op = IROp->C<IR::IROp_VLoadVectorGatherMaskedQPS>();
++      IncW = Op->Incoming;
++      MaskW = Op->MaskReg;
++      BaseW = Op->AddrBase;
++      LowW = Op->VectorIndexLow;
++      HighW = Op->VectorIndexHigh;
++      IndexSize = IR::OpSize::i64Bit;
++      AddrSize = Op->AddrSize;
++      Scale = Op->OffsetScale;
++      AllOnesMask = false;
++      DataES = IR::OpSize::i32Bit;
++      Size = 16;
++    } else {
++      auto Op = IROp->C<IR::IROp_VLoadVectorGatherMasked>();
++      IncW = Op->Incoming;
++      MaskW = Op->Mask;
++      BaseW = Op->AddrBase;
++      LowW = Op->VectorIndexLow;
++      HighW = Op->VectorIndexHigh;
++      IndexSize = Op->VectorIndexElementSize;
++      AddrSize = Op->AddrSize;
++      Scale = Op->OffsetScale;
++      AllOnesMask = false;
++      DataStart = Op->DataElementOffsetStart;
++      IndexStart = Op->IndexElementOffsetStart;
++      DataES = ES;
++      Size = OB;
++    }
++    const bool HasHigh = HighW.NodeOffset != 0;
++    const bool HasBase = BaseW.NodeOffset != 0;
++    const uint64_t Base = HasBase ? RG(BaseW) : 0;
++    const unsigned Is = Bytes(IndexSize);
++    const unsigned De = Bytes(DataES);
++    const unsigned NumAddr = (HasHigh ? 32 : 16) / Is;
++    const unsigned NumData = std::min<unsigned>(std::min<unsigned>(Size, 16) / De, NumAddr);
++    uint8_t Idx[32] {};
++    memcpy(Idx, VP(LowW)->B, 16);
++    if (HasHigh) {
++      memcpy(Idx + 16, VP(HighW)->B, 16);
++    }
++    const V128* M = VP(MaskW);
++    V128 R = *VP(IncW);
++    const unsigned Shift = __builtin_ctz(Scale ? Scale : 1);
++    for (unsigned i = DataStart, Ix = IndexStart; i < NumData; ++i, ++Ix) {
++      if (!AllOnesMask && !(M->B[i * De + De - 1] & 0x80)) {
++        continue;
++      }
++      int64_t Index;
++      if (Is == 4) {
++        int32_t v;
++        memcpy(&v, Idx + Ix * 4, 4);
++        Index = v;
++      } else {
++        memcpy(&Index, Idx + Ix * 8, 8);
++      }
++      uint64_t Addr = Base + (static_cast<uint64_t>(Index) << Shift);
++      if (AddrSize == IR::OpSize::i32Bit) {
++        Addr = static_cast<uint32_t>(Addr);
++      }
++      memcpy(R.B + i * De, reinterpret_cast<const void*>(Addr), De);
++    }
++    *DST_V = R;
++    return true;
++  }
++
++  // ---------------- crypto ----------------
++  case IR::OP_VAESIMC: {
++    auto Op = IROp->C<IR::IROp_VAESImc>();
++    *DST_V = AESIMC(*VP(Op->Vector));
++    return true;
++  }
++  case IR::OP_VAESENC:
++  case IR::OP_VAESENCLAST:
++  case IR::OP_VAESDEC:
++  case IR::OP_VAESDECLAST: {
++    auto Op = IROp->C<IR::IROp_VAESEnc>();
++    const V128 State = *VP(Op->State);
++    const V128 Key = *VP(Op->Key);
++    const V128 Zero = *VP(Op->ZeroReg);
++    V128 X;
++    switch (IROp->Op) {
++    case IR::OP_VAESENC: X = AESMC(AESE(State, Zero)); break;
++    case IR::OP_VAESENCLAST: X = AESE(State, Zero); break;
++    case IR::OP_VAESDEC: X = AESIMC(AESD(State, Zero)); break;
++    default: X = AESD(State, Zero); break;
++    }
++    *DST_V = XorV(X, Key);
++    return true;
++  }
++  case IR::OP_VAESKEYGENASSIST: {
++    auto Op = IROp->C<IR::IROp_VAESKeyGenAssist>();
++    const V128 X = AESE(*VP(Op->Src), *VP(Op->ZeroReg));
++    const V128* Sw = VP(Op->KeyGenTBLSwizzle);
++    V128 R {};
++    for (unsigned i = 0; i < 16; ++i) {
++      R.B[i] = Sw->B[i] < 16 ? X.B[Sw->B[i]] : 0;
++    }
++    if (Op->RCON) {
++      const uint64_t Rc = static_cast<uint64_t>(Op->RCON) << 32;
++      SE<uint64_t>(R, 0, E<uint64_t>(&R, 0) ^ Rc);
++      SE<uint64_t>(R, 1, E<uint64_t>(&R, 1) ^ Rc);
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSHA1H: {
++    auto Op = IROp->C<IR::IROp_VSha1H>();
++    V128 R {};
++    SE<uint32_t>(R, 0, Rol32(E<uint32_t>(VP(Op->Src), 0), 30));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSHA1C:
++  case IR::OP_VSHA1M:
++  case IR::OP_VSHA1P: {
++    auto Op = IROp->C<IR::IROp_VSha1C>();
++    const V128 X = *VP(Op->Src1);
++    const uint32_t Y = E<uint32_t>(VP(Op->Src2), 0);
++    const V128 W = *VP(Op->Src3);
++    if (IROp->Op == IR::OP_VSHA1C) {
++      *DST_V = Sha1Hash(X, Y, W, ShaChoose);
++    } else if (IROp->Op == IR::OP_VSHA1M) {
++      *DST_V = Sha1Hash(X, Y, W, ShaMajority);
++    } else {
++      *DST_V = Sha1Hash(X, Y, W, ShaParity);
++    }
++    return true;
++  }
++  case IR::OP_VSHA1SU1: {
++    auto Op = IROp->C<IR::IROp_VSha1SU1>();
++    const V128* X = VP(Op->Src1);
++    const V128* Y = VP(Op->Src2);
++    uint32_t T[4];
++    for (unsigned i = 0; i < 4; ++i) {
++      T[i] = E<uint32_t>(X, i) ^ (i < 3 ? E<uint32_t>(Y, i + 1) : 0);
++    }
++    V128 R;
++    SE<uint32_t>(R, 0, Rol32(T[0], 1));
++    SE<uint32_t>(R, 1, Rol32(T[1], 1));
++    SE<uint32_t>(R, 2, Rol32(T[2], 1));
++    SE<uint32_t>(R, 3, Rol32(T[3], 1) ^ Rol32(T[0], 2));
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSHA256H:
++  case IR::OP_VSHA256H2: {
++    auto Op = IROp->C<IR::IROp_VSha256H>();
++    const V128 D = *VP(Op->Src1);
++    const V128 N = *VP(Op->Src2);
++    const V128 W = *VP(Op->Src3);
++    *DST_V = IROp->Op == IR::OP_VSHA256H ? Sha256Hash(D, N, W, true) : Sha256Hash(N, D, W, false);
++    return true;
++  }
++  case IR::OP_VSHA256U0: {
++    auto Op = IROp->C<IR::IROp_VSha256U0>();
++    const V128* Op1 = VP(Op->Src1);
++    const V128* Op2 = VP(Op->Src2);
++    const uint32_t T[4] = {E<uint32_t>(Op1, 1), E<uint32_t>(Op1, 2), E<uint32_t>(Op1, 3), E<uint32_t>(Op2, 0)};
++    V128 R;
++    for (unsigned e = 0; e < 4; ++e) {
++      const uint32_t elt = Ror32(T[e], 7) ^ Ror32(T[e], 18) ^ (T[e] >> 3);
++      SE<uint32_t>(R, e, elt + E<uint32_t>(Op1, e));
++    }
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_VSHA256U1: {
++    // The JIT zeroes the destination first, so operand1 is zero: sha256su1(0, Src1, Src2).
++    auto Op = IROp->C<IR::IROp_VSha256U1>();
++    const V128* Op2 = VP(Op->Src1);
++    const V128* Op3 = VP(Op->Src2);
++    const uint32_t T0[4] = {E<uint32_t>(Op2, 1), E<uint32_t>(Op2, 2), E<uint32_t>(Op2, 3), E<uint32_t>(Op3, 0)};
++    uint32_t Res[4];
++    auto Sig = [](uint32_t x) {
++      return Ror32(x, 17) ^ Ror32(x, 19) ^ (x >> 10);
++    };
++    Res[0] = Sig(E<uint32_t>(Op3, 2)) + T0[0];
++    Res[1] = Sig(E<uint32_t>(Op3, 3)) + T0[1];
++    Res[2] = Sig(Res[0]) + T0[2];
++    Res[3] = Sig(Res[1]) + T0[3];
++    V128 R;
++    memcpy(R.B, Res, 16);
++    *DST_V = R;
++    return true;
++  }
++  case IR::OP_PCLMUL: {
++    auto Op = IROp->C<IR::IROp_PCLMUL>();
++    const V128* A = VP(Op->Src1);
++    const V128* C = VP(Op->Src2);
++    switch (Op->Selector) {
++    case 0b00000000: *DST_V = CLMul(E<uint64_t>(A, 0), E<uint64_t>(C, 0)); break;
++    case 0b00000001: *DST_V = CLMul(E<uint64_t>(A, 1), E<uint64_t>(C, 0)); break;
++    case 0b00010000: *DST_V = CLMul(E<uint64_t>(C, 1), E<uint64_t>(A, 0)); break;
++    case 0b00010001: *DST_V = CLMul(E<uint64_t>(A, 1), E<uint64_t>(C, 1)); break;
++    default: break;
++    }
++    return true;
++  }
++  default: break;
++  }
++  return false;
++}
++
++} // namespace FEXCore::CPU
+diff --git a/Source/Windows/ARM64EC/CMakeLists.txt b/Source/Windows/ARM64EC/CMakeLists.txt
+index 187f90e25..3edb4499d 100644
+--- a/Source/Windows/ARM64EC/CMakeLists.txt
++++ b/Source/Windows/ARM64EC/CMakeLists.txt
+@@ -38,6 +38,12 @@ target_link_libraries(arm64ecfex PRIVATE
+ # The resulting DLL is slightly larger.
+ if (FEX_IOS_HOST_BUILD)
+   target_link_options(arm64ecfex PRIVATE -static)
++  # Madeira no-JIT side builds only (Fix Book: nojit-x64-interp): 64K sections, so tools/pe2dylib.py can pack
++  # xtajit64.dll into a signed iOS dylib (code and data never share a 16K page). Off in every other build.
++  option(MADEIRA_NOJIT_SECTION_ALIGN "Link xtajit64 with 64K section alignment (no-JIT side build)" OFF)
++  if (MADEIRA_NOJIT_SECTION_ALIGN)
++    target_link_options(arm64ecfex PRIVATE -Wl,--section-alignment=0x10000)
++  endif()
+ else()
+   target_link_options(arm64ecfex PRIVATE -static -nostdlib -nostartfiles -nodefaultlibs -lc++ -lc++abi -lunwind)
+   target_link_libraries(arm64ecfex PRIVATE ${LIBGCC_PATH})
+diff --git a/Source/Windows/ARM64EC/Module.S b/Source/Windows/ARM64EC/Module.S
+index 668b1d20d..1e8db5ad3 100644
+--- a/Source/Windows/ARM64EC/Module.S
++++ b/Source/Windows/ARM64EC/Module.S
+@@ -343,6 +343,82 @@ ios_ec_jit_xlate_loop:
+   b ios_ec_xlate_hit
+ #endif
+ 
++#ifdef FEX_IOS_HOST
++// Madeira no-JIT (env.MADEIRA_NOJIT = 1; Fix Book: nojit-x64-interp). FEXCore::CpuStateFrame offsets; Module.cpp
++// checks them with static_asserts.
++#define NOJIT_FRAME_RIP 0x18
++#define NOJIT_FRAME_GREGS 0x20
++#define NOJIT_FRAME_XMM 0x1c0
++#define NOJIT_FRAME_NZCV 0x408
++
++  // Replaces the JIT dispatcher's generated EnterEC (CPU area EmulatorData[2]) when FEX runs as an interpreter:
++  // without JIT there is no executable memory to generate it in, so this one is signed into the module. Same
++  // contract: entered by branch from enter_jit (Module.S) with the target RIP in x9, the CPU area in x17, sp = the
++  // x64 RSP and the x64 registers in the ARM64EC mapping (FEX x64::SRA: RAX x8, RCX x0, RDX x1, RBX x27, RSP sp,
++  // RBP x29, RSI x25, RDI x26, R8-R11 x2-x5, R12-R15 x19-x22; XMM0-15 = v0-v15; flags in NZCV). Stores all of it in
++  // the CpuStateFrame (the layout the JIT's SpillStaticRegs writes), moves to the emulator stack, runs the
++  // interpreter until the guest RIP is ARM64EC code, then leaves through ExitFunctionEC like the JIT does.
++  // Clobbers x10, x16 (scratch at this boundary, as in the JIT's EnterEC).
++.global InterpEnterEC
++InterpEnterEC:
++  ldr x16, [x17, #0x30]                       // ChpeV2CpuAreaInfo->EmulatorData[0] = CpuStateFrame
++  str x9, [x16, #NOJIT_FRAME_RIP]
++  mrs x10, nzcv
++  str w10, [x16, #NOJIT_FRAME_NZCV]
++  mov x10, sp
++  stp x8, x0, [x16, #(NOJIT_FRAME_GREGS + 0x00)]   // RAX, RCX
++  stp x1, x27, [x16, #(NOJIT_FRAME_GREGS + 0x10)]  // RDX, RBX
++  stp x10, x29, [x16, #(NOJIT_FRAME_GREGS + 0x20)] // RSP, RBP
++  stp x25, x26, [x16, #(NOJIT_FRAME_GREGS + 0x30)] // RSI, RDI
++  stp x2, x3, [x16, #(NOJIT_FRAME_GREGS + 0x40)]   // R8, R9
++  stp x4, x5, [x16, #(NOJIT_FRAME_GREGS + 0x50)]   // R10, R11
++  stp x19, x20, [x16, #(NOJIT_FRAME_GREGS + 0x60)] // R12, R13
++  stp x21, x22, [x16, #(NOJIT_FRAME_GREGS + 0x70)] // R14, R15
++  add x10, x16, #NOJIT_FRAME_XMM
++  st1 {v0.2d, v1.2d, v2.2d, v3.2d}, [x10], #64
++  st1 {v4.2d, v5.2d, v6.2d, v7.2d}, [x10], #64
++  st1 {v8.2d, v9.2d, v10.2d, v11.2d}, [x10], #64
++  st1 {v12.2d, v13.2d, v14.2d, v15.2d}, [x10]
++  ldr x10, [x17, #0x8]                        // ChpeV2CpuAreaInfo->EmulatorStackBase
++  mov sp, x10
++  mov x0, x16
++  mov w1, #0
++  bl InterpRunEC                              // Module.cpp; returns the CpuStateFrame in x0
++  b interp_exit_ec
++
++  // Replaces the generated EnterECFillSRA (EmulatorData[3]): entered from BeginSimulation with the guest state
++  // already in the frame (SyncThreadContext), the CPU area in x17 and the single-step request in x11.
++.global InterpEnterECFillSRA
++InterpEnterECFillSRA:
++  ldr x10, [x17, #0x8]                        // ChpeV2CpuAreaInfo->EmulatorStackBase
++  mov sp, x10
++  ldr x0, [x17, #0x30]                        // CpuStateFrame
++  mov w1, w11
++  bl InterpRunEC
++
++interp_exit_ec:
++  // x0 = CpuStateFrame with the full x64 state and State.rip = the ARM64EC target. Fill the ARM64EC mapping (the
++  // JIT's FillStaticRegs layout), switch to the x64 stack and take the JIT's exit path.
++  add x10, x0, #NOJIT_FRAME_XMM
++  ld1 {v0.2d, v1.2d, v2.2d, v3.2d}, [x10], #64
++  ld1 {v4.2d, v5.2d, v6.2d, v7.2d}, [x10], #64
++  ld1 {v8.2d, v9.2d, v10.2d, v11.2d}, [x10], #64
++  ld1 {v12.2d, v13.2d, v14.2d, v15.2d}, [x10]
++  ldr w10, [x0, #NOJIT_FRAME_NZCV]
++  msr nzcv, x10
++  ldr x9, [x0, #NOJIT_FRAME_RIP]
++  ldp x1, x27, [x0, #(NOJIT_FRAME_GREGS + 0x10)]
++  ldp x10, x29, [x0, #(NOJIT_FRAME_GREGS + 0x20)]
++  ldp x25, x26, [x0, #(NOJIT_FRAME_GREGS + 0x30)]
++  ldp x2, x3, [x0, #(NOJIT_FRAME_GREGS + 0x40)]
++  ldp x4, x5, [x0, #(NOJIT_FRAME_GREGS + 0x50)]
++  ldp x19, x20, [x0, #(NOJIT_FRAME_GREGS + 0x60)]
++  ldp x21, x22, [x0, #(NOJIT_FRAME_GREGS + 0x70)]
++  ldp x8, x0, [x0, #(NOJIT_FRAME_GREGS + 0x00)]    // base register last
++  mov sp, x10
++  b ExitFunctionEC
++#endif
++
+   // Called into by FEXCore
+   // Expects the target code address in x9
+ .global ExitFunctionEC
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index 2a76ec203..00d1c779c 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -136,9 +136,25 @@ extern void* ExitFunctionECJit;
+ #endif
+ extern void* CheckCall;
+ extern void* ExitFunctionSuspendPoint;
++#ifdef FEX_IOS_HOST
++// Madeira no-JIT (env.MADEIRA_NOJIT = 1; Fix Book: nojit-x64-interp). Signed glue in Module.S that replaces the
++// JIT dispatcher's generated EC entry points, and the interpreter's C entry points (FEXCore Interp/InterpCore.cpp).
++extern void* InterpEnterEC;
++extern void* InterpEnterECFillSRA;
++uint32_t MadeiraInterpEnabled();
++void MadeiraInterpRunEC(FEXCore::Core::CpuStateFrame* Frame, uint32_t SingleInst);
++uint32_t MadeiraInterpInGuest(FEXCore::Core::InternalThreadState* Thread, uint64_t* GuestRIP);
++void MadeiraInterpAbandon(FEXCore::Core::InternalThreadState* Thread);
++extern uint64_t MadeiraInterpEcCodeBitMap;
++extern void (*MadeiraInterpSuspend)(FEXCore::Core::CpuStateFrame* Frame);
++#endif
+ extern void* ExitFunctionSuspendResumePoint;
+ 
+ void* X64ReturnInstr; // See Module.S
++#ifdef FEX_IOS_HOST
++// Madeira no-JIT: FEX runs as an IR interpreter (no dispatcher, no generated code). Set in ProcessInit.
++static bool IosNoJitInterp = false;
++#endif
+ uintptr_t NtDllBase;
+ 
+ // Exports on ARM64EC point to x64 fast forward sequences to allow for redirecting to the JIT if functions are hotpatched. This LUT is from their addresses to the relative addresses of the native code exports.
+@@ -680,15 +696,18 @@ static ARM64_NT_CONTEXT StoreStateToPackedECContext(FEXCore::Core::InternalThrea
+   return ECContext;
+ }
+ 
+-static void RethrowGuestException(const EXCEPTION_RECORD& Rec, ARM64_NT_CONTEXT& Context) {
++// FromInterp (Madeira no-JIT): the fault came from the interpreter, whose guest state is already complete in the
++// frame (MadeiraInterpAbandon); the native registers hold nothing of the guest.
++static void RethrowGuestException(const EXCEPTION_RECORD& Rec, ARM64_NT_CONTEXT& Context, bool FromInterp = false) {
+   const auto& Config = SignalDelegator->GetConfig();
+   auto* Thread = GetCPUArea().ThreadState();
+   auto& Fault = Thread->CurrentFrame->SynchronousFaultData;
+-  uint64_t GuestSp = Context.X[Config.SRAGPRMapping[static_cast<size_t>(FEXCore::X86State::REG_RSP)]];
++  uint64_t GuestSp = FromInterp ? Thread->CurrentFrame->State.gregs[FEXCore::X86State::REG_RSP] :
++                                  Context.X[Config.SRAGPRMapping[static_cast<size_t>(FEXCore::X86State::REG_RSP)]];
+   auto* Args = reinterpret_cast<KiUserExceptionDispatcherStackLayout*>(FEXCore::AlignDown(GuestSp, 64)) - 1;
+ 
+   LogMan::Msg::DFmt("Reconstructing context");
+-  if (!IsDispatcherAddress(Context.Pc)) {
++  if (!FromInterp && !IsDispatcherAddress(Context.Pc)) {
+     ReconstructThreadState(Thread, Context);
+   }
+   Args->Context = StoreStateToPackedECContext(Thread, Context.Fpcr, Context.Fpsr);
+@@ -877,6 +896,30 @@ extern "C" void SyncThreadContext(CONTEXT* Context) {
+   Exception::LoadStateFromECContext(Thread, *Context);
+ }
+ 
++#ifdef FEX_IOS_HOST
++// Madeira no-JIT (Fix Book: nojit-x64-interp). Called by Module.S's InterpEnterEC/InterpEnterECFillSRA on the
++// emulator stack; returns the frame, which then holds the full x64 state and the ARM64EC target in State.rip.
++extern "C" FEXCore::Core::CpuStateFrame* InterpRunEC(FEXCore::Core::CpuStateFrame* Frame, uint32_t SingleInst) {
++  MadeiraInterpRunEC(Frame, SingleInst);
++  return Frame;
++}
++
++// The interpreter's cooperative suspend, at a block boundary with the guest state complete in the frame. Same
++// result as the JIT's brk #0xCAFE path in ResetToConsistentStateImpl: continue from the packed x64 context, out of
++// simulation, so the suspend lands in NtContinue and the thread later re-enters through BeginSimulation.
++static void InterpSuspend(FEXCore::Core::CpuStateFrame* Frame) {
++  const auto CPUArea = GetCPUArea();
++  uint64_t FPCR, FPSR;
++  __asm volatile("mrs %[fpcr], fpcr" : [fpcr] "=r"(FPCR));
++  __asm volatile("mrs %[fpsr], fpsr" : [fpsr] "=r"(FPSR));
++  ARM64_NT_CONTEXT Context = Exception::StoreStateToPackedECContext(Frame->Thread, static_cast<uint32_t>(FPCR), static_cast<uint32_t>(FPSR));
++  LogMan::Msg::DFmt("[nojit-x64] Suspending: RIP: {:X} SP: {:X}", Context.Pc, Context.Sp);
++  CPUArea.Area->InSimulation = 0;
++  *CPUArea.Area->SuspendDoorbell = 0;
++  NtContinueNative(&Context, false);
++}
++#endif
++
+ #ifdef FEX_IOS_HOST
+ /* iOS-Madeira 2026-05-19: define FEXCore::DualMap::WriteOffset for THIS PE.
+  * xtajit64.dll has its own statically-linked copy of FEXCore separate from
+@@ -1181,6 +1224,10 @@ NTSTATUS ProcessInit() {
+           "[FEX-iOS] fast-write ENABLED (WriteOffset=0x%llx RW=0x%llx RX=0x%llx)\n",
+           (unsigned long long)off, (unsigned long long)rw, (unsigned long long)rx);
+       if (stderr_h) { ULONG w = 0; WriteFile(stderr_h, buf, n, &w, nullptr); }
++    } else if (MadeiraInterpEnabled()) {
++      // Madeira no-JIT: there is no JIT pool and nothing is written through a write alias.
++      int n = snprintf(buf, sizeof(buf), "[nojit-x64] no JIT pool (interpreter mode): WriteOffset stays 0\n");
++      if (stderr_h) { ULONG w = 0; WriteFile(stderr_h, buf, n, &w, nullptr); }
+     } else {
+       int n = snprintf(buf, sizeof(buf),
+           "[FEX-iOS] FATAL: WINE_IOS_JIT_RW/RX missing (RW=%s RX=%s) — JIT pool writes will corrupt!\n",
+@@ -1199,6 +1246,18 @@ NTSTATUS ProcessInit() {
+     IosCallRetStackElided = !(CallRetOpt && strcmp(CallRetOpt, "0") == 0);
+     LogMan::Msg::IFmt("FEX: callret-elide-v1 madeira-bcd enabled={}", IosCallRetStackElided != 0);
+   }
++#endif
++#ifdef FEX_IOS_HOST
++  IosNoJitInterp = MadeiraInterpEnabled() != 0;
++  if (IosNoJitInterp) {
++    // The interpreter's loop top tests the EC code bitmap itself (as the dispatcher's loop top does) and suspends
++    // cooperatively through InterpSuspend when the doorbell rings.
++    MadeiraInterpEcCodeBitMap = reinterpret_cast<uint64_t>(reinterpret_cast<__TEB*>(IOSLoadTEB())->Peb->EcCodeBitMap);
++    MadeiraInterpSuspend = &InterpSuspend;
++    LogMan::Msg::IFmt("[nojit-x64] FEX interpreter mode (env.MADEIRA_NOJIT = 1): no dispatcher, EC bitmap {:#x}, "
++                      "entry glue InterpEnterEC={} FillSRA={}",
++                      MadeiraInterpEcCodeBitMap, static_cast<void*>(&InterpEnterEC), static_cast<void*>(&InterpEnterECFillSRA));
++  }
+ #endif
+   CTX->InitCore();
+   Exception::HandlerConfig.emplace(*CTX);
+@@ -1273,10 +1332,22 @@ NTSTATUS ProcessInit() {
+ 
+   CPUFeatures.emplace(*CTX);
+ 
++#ifdef FEX_IOS_HOST
++  if (IosNoJitInterp) {
++    // Madeira no-JIT: the interpreter only reads this RET byte, and a no-JIT process gets no executable memory.
++    // Written before the tracker is told it is code, so the write never meets the tracker's write protection.
++    X64ReturnInstr = ::VirtualAlloc(nullptr, FEXCore::Utils::FEX_PAGE_SIZE, MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
++    *reinterpret_cast<uint8_t*>(X64ReturnInstr) = 0xc3;
++    InvalidationTracker->HandleMemoryProtectionNotification(reinterpret_cast<uint64_t>(X64ReturnInstr), FEXCore::Utils::FEX_PAGE_SIZE,
++                                                            PAGE_EXECUTE_READ);
++  } else
++#endif
++  {
+   X64ReturnInstr = ::VirtualAlloc(nullptr, FEXCore::Utils::FEX_PAGE_SIZE, MEM_COMMIT | MEM_TOP_DOWN, PAGE_EXECUTE_READWRITE);
+   InvalidationTracker->HandleMemoryProtectionNotification(reinterpret_cast<uint64_t>(X64ReturnInstr), FEXCore::Utils::FEX_PAGE_SIZE,
+                                                           PAGE_EXECUTE_READ);
+   *reinterpret_cast<uint8_t*>(X64ReturnInstr) = 0xc3;
++  }
+ 
+   /* iOS-Madeira ml199: state this address explicitly.
+    *
+@@ -1445,6 +1516,19 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
+          * and it would need a different fix rather than a wider net here. */
+         const uint64_t SmcPc = NativeContext->Pc;
+ 
++        if (IosNoJitInterp) {
++          /* Madeira no-JIT: the write came from the interpreter's own compiled C++ (signed, read-only), so none
++           * of the JIT store rewrites below may touch it. The tracker has invalidated the blocks of that page and
++           * unprotected it: retry the store. If iOS keeps the page read-only this repeats, and the redelivery
++           * guard reports it. */
++          static std::atomic<uint32_t> InterpSmcCount {0};
++          if (InterpSmcCount.fetch_add(1, std::memory_order_relaxed) < 16) {
++            LogMan::Msg::EFmt("[nojit-x64] guest code write from the interpreter: pc {:X} fault {:X}: blocks dropped, retrying",
++                              SmcPc, FaultAddress);
++          }
++          return true;
++        }
++
+         /* ml1018: A BYTE RELEASE STORE MUST NEVER ENTER THE BACKPATCHER.
+          *
+          * ml657 hands this fault to HandleUnalignedAccess. For an STLR/STLUR that
+@@ -1536,6 +1620,29 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
+     return true;
+   }
+ 
++#ifdef FEX_IOS_HOST
++  if (IosNoJitInterp) {
++    uint64_t GuestRip = 0;
++    if (MadeiraInterpInGuest(Thread, &GuestRip)) {
++      // Madeira no-JIT: a fault while the interpreter runs guest code is the guest's (a memory access of the
++      // instruction at GuestRip, or a Break op's deliberate access with FaultToTopAndGeneratedException set).
++      // The interpreter keeps the guest registers in the frame; sync its flags there, drop its C++ frames (the
++      // next entry starts from the frame on a fresh emulator stack) and raise it to the guest, as the JIT does.
++      MadeiraInterpAbandon(Thread);
++      if (!Thread->CurrentFrame->SynchronousFaultData.FaultToTopAndGeneratedException) {
++        Thread->CurrentFrame->State.rip = GuestRip;
++      }
++      static std::atomic<uint32_t> InterpFaultCount {0};
++      if (InterpFaultCount.fetch_add(1, std::memory_order_relaxed) < 32) {
++        LogMan::Msg::EFmt("[nojit-x64] guest exception {:X} at rip {:X} (interpreter pc {:X}), raised to the guest",
++                          Exception->ExceptionCode, Thread->CurrentFrame->State.rip, NativeContext->Pc);
++      }
++      Exception::RethrowGuestException(*Exception, *NativeContext, true);
++      return true;
++    }
++  }
++#endif
++
+   if (!IsJIT && !IsDispatcherAddress(NativeContext->Pc)) {
+     LogMan::Msg::DFmt("Passing through exception");
+     return false;
+@@ -2176,6 +2283,14 @@ NTSTATUS ThreadInit() {
+ #endif
+ #ifdef FEX_IOS_HOST
+   static_assert(offsetof(FEXCore::Core::CpuStateFrame, SuspendDoorbell) == 1512, "IOS_FRAME_SUSPEND_DOORBELL in Module.S");
++  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.rip) == 0x18, "NOJIT_FRAME_RIP in Module.S");
++  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.gregs) == 0x20, "NOJIT_FRAME_GREGS in Module.S");
++  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.xmm.sse.data) == 0x1c0, "NOJIT_FRAME_XMM in Module.S");
++  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.flags[24]) == 0x408, "NOJIT_FRAME_NZCV in Module.S");
++  static_assert(FEXCore::X86State::REG_RAX == 0 && FEXCore::X86State::REG_RCX == 1 && FEXCore::X86State::REG_RDX == 2 &&
++                FEXCore::X86State::REG_RBX == 3 && FEXCore::X86State::REG_RSP == 4 && FEXCore::X86State::REG_RBP == 5 &&
++                FEXCore::X86State::REG_RSI == 6 && FEXCore::X86State::REG_RDI == 7 && FEXCore::X86State::REG_R8 == 8 &&
++                FEXCore::X86State::REG_R15 == 15, "gregs order used by InterpEnterEC in Module.S");
+   static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosCpuArea) == 4080, "IOS_FRAME_CPU_AREA in Module.S");
+   static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosXpCallCount) == 4088, "IOS_FRAME_XP_COUNT in Module.S");
+   static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosAliasHint) == 4096, "IOS_FRAME_ALIAS_HINT in Module.S");
+@@ -2189,10 +2304,19 @@ NTSTATUS ThreadInit() {
+   CPUArea.StateFrame() = Thread->CurrentFrame;
+ 
+   uint64_t EnterEC = Thread->CurrentFrame->Pointers.DispatcherLoopTopEnterEC;
++#ifdef FEX_IOS_HOST
++  if (IosNoJitInterp) {
++    // Madeira no-JIT: no dispatcher; Module.S's signed glue enters the interpreter.
++    EnterEC = reinterpret_cast<uint64_t>(&InterpEnterEC);
++    Thread->CurrentFrame->Pointers.DispatcherLoopTopEnterEC = EnterEC;
++    Thread->CurrentFrame->Pointers.DispatcherLoopTopEnterECFillSRA = reinterpret_cast<uint64_t>(&InterpEnterECFillSRA);
++  }
++#endif
+   CPUArea.DispatcherLoopTopEnterEC() = EnterEC;
+ 
+ #ifdef FEX_IOS_HOST
+   /* iOS-Madeira: PATCH FEX dispatcher's broken SpillStaticRegs.
++   * Madeira no-JIT: skipped in interpreter mode (there is no dispatcher code to scan).
+    *
+    * FEX's emitter on iOS produces 7 stale `madd`/`mul` instructions where
+    * 7 `stp` should be (pairs 1-7: RDX/RBX, RSP/RBP, RSI/RDI, R8/R9, R10/R11,
+@@ -2207,7 +2331,7 @@ NTSTATUS ThreadInit() {
+    * but the ntdll-unix Mach STR emulator catches each fault and redirects
+    * the store to the JIT pool's RW alias (located at a runtime-chosen
+    * address, NOT a fixed offset from RX).                                   */
+-  {
++  if (!IosNoJitInterp) {
+     /* Expected stp instructions for pairs 1..7 of SpillStaticRegs.
+      * ARM64EC SRA: RAX=x8 (pair0=RAX,RCX), RDX=x1, RBX=x27 (pair1),
+      * RSP=x23, RBP=x29 (pair2), RSI=x25, RDI=x26 (pair3),

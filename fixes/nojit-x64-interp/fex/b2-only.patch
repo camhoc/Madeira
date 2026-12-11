@@ -1,0 +1,712 @@
+diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+index 0cf5d2c65..88c92bf7a 100644
+--- a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
++++ b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+@@ -2,6 +2,7 @@
+ #include "Interface/Core/ArchHelpers/Arm64Emitter.h"
+ #include "Interface/Core/Dispatcher/Dispatcher.h"
+ #include "Interface/Context/Context.h"
++#include "Interface/Core/Interp/InterpCore.h"
+ 
+ #include <FEXCore/Core/CoreState.h>
+ #include <FEXCore/Core/X86Enums.h>
+@@ -20,6 +21,7 @@
+ #endif
+ 
+ #include <array>
++#include <span>
+ #include <tuple>
+ #include <utility>
+ 
+@@ -405,6 +407,25 @@ namespace x32 {
+     ARMEmitter::VReg::v29, ARMEmitter::VReg::v30, ARMEmitter::VReg::v31};
+ } // namespace x32
+ 
++// Madeira no-JIT: the SRA part of Dispatcher::MakeSignalDelegatorConfig, for a process without a dispatcher.
++FEXCore::SignalDelegatorConfig MakeInterpSignalDelegatorConfig(bool Is64Bit) {
++  const std::span<const ARMEmitter::Register> GPRs = Is64Bit ? std::span<const ARMEmitter::Register> {x64::SRA} :
++                                                               std::span<const ARMEmitter::Register> {x32::SRA};
++  const std::span<const ARMEmitter::VRegister> FPRs = Is64Bit ? std::span<const ARMEmitter::VRegister> {x64::SRAFPR} :
++                                                                std::span<const ARMEmitter::VRegister> {x32::SRAFPR};
++  FEXCore::SignalDelegatorConfig Config {};
++  // PF/AF are the final two SRA registers. We only want GPRs
++  Config.SRAGPRCount = uint16_t(GPRs.size() - 2);
++  Config.SRAFPRCount = uint16_t(FPRs.size());
++  for (size_t i = 0; i < Config.SRAGPRCount; ++i) {
++    Config.SRAGPRMapping[i] = GPRs[i].Idx();
++  }
++  for (size_t i = 0; i < Config.SRAFPRCount; ++i) {
++    Config.SRAFPRMapping[i] = FPRs[i].Idx();
++  }
++  return Config;
++}
++
+ // We want vixl to not allocate a default buffer. Jit and dispatcher will manually create one.
+ Arm64Emitter::Arm64Emitter(FEXCore::Context::ContextImpl* ctx, void* EmissionPtr, size_t size)
+   : Emitter(static_cast<uint8_t*>(EmissionPtr), size)
+diff --git a/FEXCore/Source/Interface/Core/CPUBackend.cpp b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+index 05895e90d..9ed934c84 100644
+--- a/FEXCore/Source/Interface/Core/CPUBackend.cpp
++++ b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: MIT
++#include "Interface/Core/Interp/InterpCore.h"
+ #include "FEXCore/Config/Config.h"
+ #include "Interface/Context/Context.h"
+ #include "Interface/Core/CPUBackend.h"
+@@ -507,7 +508,10 @@ namespace CPU {
+ 
+   CodeBuffer::CodeBuffer(size_t Size)
+     : AllocatedSize(Size) {
+-    Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, true));
++    // Madeira no-JIT: the interpreter never runs code from a code buffer (it only keeps one for the lookup cache and
++    // IsAddressInCodeBuffer bookkeeping), and a no-JIT process cannot have executable memory: ask for plain RW.
++    const bool Exec = !FEXCore::CPU::InterpreterEnabled();
++    Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, Exec));
+ #ifdef FEX_IOS_HOST
+     /* iOS-Madeira ml364: exec allocations come from the finite JIT pool, and
+      * ml363 died exactly here — the pool was exhausted (bump 858/896MB,
+@@ -519,7 +523,7 @@ namespace CPU {
+      * fault pipeline reports it instead of a random-looking wild write. */
+     while (!Ptr && Size > 0x100000) {
+       Size >>= 1;
+-      Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, true));
++      Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, Exec));
+     }
+     if (Ptr && Size != AllocatedSize) {
+       LogMan::Msg::EFmt("[code-buffer] rev=ml364 exec alloc degraded 0x{:x} -> 0x{:x} (pool pressure)", AllocatedSize, Size);
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 6a877041f..4aee157fa 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -472,10 +472,16 @@ void ContextImpl::SetFlagsFromCompactedEFLAGS(FEXCore::Core::InternalThreadState
+ 
+ bool ContextImpl::InitCore() {
+   // Initialize the CPU core signal handlers & DispatcherConfig
+-  Dispatcher = FEXCore::CPU::Dispatcher::Create(this);
++  if (FEXCore::CPU::InterpreterEnabled()) {
++    // Madeira no-JIT (env.MADEIRA_NOJIT = 1): no dispatcher. It is generated code, and a no-JIT process has no
++    // executable memory to put it in. The SRA layout the frontends read comes from the emitter's static tables.
++    SignalDelegation->SetConfig(FEXCore::CPU::MakeInterpSignalDelegatorConfig(Config.Is64BitMode));
++  } else {
++    Dispatcher = FEXCore::CPU::Dispatcher::Create(this);
+ 
+-  // Set up the SignalDelegator config since core is initialized.
+-  SignalDelegation->SetConfig(Dispatcher->MakeSignalDelegatorConfig());
++    // Set up the SignalDelegator config since core is initialized.
++    SignalDelegation->SetConfig(Dispatcher->MakeSignalDelegatorConfig());
++  }
+ 
+ #if defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
+   // WOW64 always needs the interrupt fault check to be enabled.
+@@ -538,7 +544,9 @@ void ContextImpl::InitializeCompiler(FEXCore::Core::InternalThreadState* Thread)
+ 
+   Thread->CurrentFrame->Pointers.L2Pointer = Thread->LookupCache->GetPagePointer();
+ 
+-  Dispatcher->InitThreadPointers(Thread);
++  if (Dispatcher) {
++    Dispatcher->InitThreadPointers(Thread);
++  }
+ 
+   Thread->PassManager->AddDefaultPasses(this);
+   Thread->PassManager->AddDefaultValidationPasses();
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpCore.cpp b/FEXCore/Source/Interface/Core/Interp/InterpCore.cpp
+index 309bd4d3d..eb2b92c73 100644
+--- a/FEXCore/Source/Interface/Core/Interp/InterpCore.cpp
++++ b/FEXCore/Source/Interface/Core/Interp/InterpCore.cpp
+@@ -281,6 +281,120 @@ void InterpCore::RunCallback(uint64_t RIP) {
+   LogMan::Msg::EFmt("[nojit] guest callbacks are not supported yet (RIP {:#x})", RIP);
+ }
+ 
++#ifdef ARCHITECTURE_arm64ec
++extern "C" uint64_t MadeiraInterpEcCodeBitMap = 0;
++extern "C" void (*MadeiraInterpSuspend)(FEXCore::Core::CpuStateFrame* Frame) = nullptr;
++
++static inline bool IsECCode(uint64_t RIP) {
++  const auto* BitMap = reinterpret_cast<const uint64_t*>(MadeiraInterpEcCodeBitMap);
++  if (!BitMap || RIP >= (1ULL << 47)) {
++    return false;
++  }
++  // Same test as the JIT dispatcher's loop top: word RIP >> 18, bit (RIP >> 12) & 63.
++  return (BitMap[RIP >> 18] >> ((RIP >> 12) & 63)) & 1;
++}
++
++void InterpCore::RunEC(uint32_t SingleInst) {
++  auto Thread = ThreadState;
++  // The glue stored the native NZCV in flags[24] and the x64 registers in the frame; the native FPCR carries
++  // MXCSR's rounding mode and FZ in ARM64EC, so the guest starts from it.
++  {
++    uint64_t Host;
++    __asm__ volatile("mrs %0, fpcr" : "=r"(Host));
++    FPCR = Host;
++  }
++  SyncIn();
++  InGuest = 1;
++
++  if (SingleInst) {
++    // As the JIT's CompileSingleStep: one instruction, compiled for this run only.
++    SyncOut();
++    uintptr_t Ptr = CTX->CompileBlock(Frame, Frame->State.rip, 1);
++    SyncIn();
++    if (Ptr && reinterpret_cast<const InterpEntry*>(Ptr)->Magic == INTERP_ENTRY_MAGIC) {
++      ExecuteEntry(reinterpret_cast<const InterpEntry*>(Ptr));
++    } else {
++      LogMan::Msg::EFmt("[nojit] single step at {:#x} could not be compiled", Frame->State.rip);
++    }
++  }
++
++  while (true) {
++    const uint64_t RIP = Frame->State.rip;
++    if (IsECCode(RIP)) {
++      break;
++    }
++    if (Frame->SuspendDoorbell && MadeiraInterpSuspend) {
++      InGuest = 0;
++      SyncOut();
++      MadeiraInterpSuspend(Frame); // does not return
++      SyncIn();
++      InGuest = 1;
++    }
++    uintptr_t Ptr = Thread->LookupCache->FindBlock(Thread, RIP);
++    if (!Ptr) {
++      InGuest = 0;
++      SyncOut();
++      Ptr = CTX->CompileBlock(Frame, RIP, 0);
++      SyncIn();
++      InGuest = 1;
++      if (!Ptr) {
++        // Leaving now would hand x64 code to ExitFunctionEC as if it were ARM64EC, and a native jump to a page
++        // without exec is an uncatchable kill with JIT off. Stop here with the reason instead.
++        LogMan::Msg::EFmt("[nojit] could not compile block at {:#x}", RIP);
++        abort();
++      }
++    }
++    auto Entry = reinterpret_cast<const InterpEntry*>(Ptr);
++    if (Entry->Magic != INTERP_ENTRY_MAGIC) {
++      LogMan::Msg::EFmt("[nojit] lookup for {:#x} returned non-interpreter code", RIP);
++      abort();
++    }
++    ExecuteEntry(Entry);
++  }
++
++  InGuest = 0;
++  SyncOut();
++}
++
++} // namespace FEXCore::CPU
++
++// C entry points for the ARM64EC frontend (Source/Windows/ARM64EC/Module.cpp), which does not see FEXCore's
++// internal headers.
++extern "C" uint32_t MadeiraInterpEnabled() {
++  return FEXCore::CPU::InterpreterEnabled() ? 1 : 0;
++}
++
++extern "C" void MadeiraInterpRunEC(FEXCore::Core::CpuStateFrame* Frame, uint32_t SingleInst) {
++  static_cast<FEXCore::CPU::InterpCore*>(Frame->Thread->CPUBackend.get())->RunEC(SingleInst);
++}
++
++// 1 while the thread is inside guest code in RunEC (not while it compiles a block). A fault taken then belongs to
++// the guest instruction at CurrentGuestRIP, with the guest state in the frame.
++extern "C" uint32_t MadeiraInterpInGuest(FEXCore::Core::InternalThreadState* Thread, uint64_t* GuestRIP) {
++  if (!FEXCore::CPU::InterpreterEnabled() || !Thread || !Thread->CPUBackend) {
++    return 0;
++  }
++  auto* Core = static_cast<FEXCore::CPU::InterpCore*>(Thread->CPUBackend.get());
++  if (!Core->InGuest) {
++    return 0;
++  }
++  if (GuestRIP) {
++    *GuestRIP = Core->CurrentGuestRIP;
++  }
++  return 1;
++}
++
++// Write the interpreter's virtual NZCV/PF/AF to the frame and mark the thread as out of guest code (fault path:
++// the interpreter's C++ frames are abandoned there, the next entry starts from the frame).
++extern "C" void MadeiraInterpAbandon(FEXCore::Core::InternalThreadState* Thread) {
++  auto* Core = static_cast<FEXCore::CPU::InterpCore*>(Thread->CPUBackend.get());
++  Core->SyncOut();
++  Core->InGuest = 0;
++}
++
++namespace FEXCore::CPU {
++#endif
++
+ fextl::unique_ptr<CPUBackend> CreateInterpCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::InternalThreadState* Thread) {
+   LogMan::Msg::IFmt("[nojit] FEX interpreter backend active (MADEIRA_NOJIT=1)");
+   return fextl::make_unique<InterpCore>(ctx, Thread);
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpCore.h b/FEXCore/Source/Interface/Core/Interp/InterpCore.h
+index 49a29ab7d..af7abd420 100644
+--- a/FEXCore/Source/Interface/Core/Interp/InterpCore.h
++++ b/FEXCore/Source/Interface/Core/Interp/InterpCore.h
+@@ -5,7 +5,7 @@
+  * Runs FEX's post-RA IR directly in C++ instead of emitting ARM64 code, so guest x86 code can execute on a
+  * device where the app may not map executable memory (no JIT entitlement, no get-task-allow).
+  *
+- * Each IR op is emulated with the exact AArch64 semantics the FEX JIT backend uses for it (see JIT/*.cpp),
++ * Each IR op is emulated with the exact AArch64 semantics the FEX JIT backend uses for it (see the JIT sources),
+  * on a virtual register file that mirrors the JIT's: dynamic GPR/FPR registers, the static guest registers
+  * (which live directly in the CpuStateFrame), and a virtual NZCV/FPCR.
+  *
+@@ -29,6 +29,7 @@
+ #include <cstdint>
+ #include <cstring>
+ #include <FEXCore/Core/CoreState.h>
++#include <FEXCore/Core/SignalDelegator.h>
+ 
+ namespace FEXCore::Context {
+ class ContextImpl;
+@@ -96,6 +97,17 @@ public:
+   // Execute one guest call made from the host (thunk callbacks); runs until the guest returns to ReturnRIP.
+   void RunCallback(uint64_t RIP);
+ 
++#ifdef ARCHITECTURE_arm64ec
++  // ARM64EC (Madeira no-JIT): run guest x64 code from Frame->State until the guest RIP is ARM64EC code, then return
++  // with the frame holding the full x64 state (NZCV in flags[24], PF/AF in pf_raw/af_raw) and State.rip = the EC
++  // target. Called from the signed glue in ARM64EC/Module.S (InterpEnterEC / InterpEnterECFillSRA) on the emulator
++  // stack. SingleInst != 0 runs the first instruction as its own uncached block (SMC single step).
++  void RunEC(uint32_t SingleInst);
++
++  // True while RunEC is running guest code on this thread; the frontend's fault handler reads it.
++  volatile uint32_t InGuest {};
++#endif
++
+   // Run one compiled entry until the block exits.
+   void ExecuteEntry(const InterpEntry* Entry);
+ 
+@@ -137,6 +149,18 @@ private:
+   void SetupRegisterTables();
+ };
+ 
++// SignalDelegatorConfig without a dispatcher: SRA counts and mappings from the emitter's static register tables,
++// every dispatcher address 0 (Arm64Emitter.cpp).
++FEXCore::SignalDelegatorConfig MakeInterpSignalDelegatorConfig(bool Is64Bit);
++
++#ifdef ARCHITECTURE_arm64ec
++// Set by the ARM64EC frontend before any thread runs: PEB->EcCodeBitMap (one bit per 4K page, set = ARM64EC code).
++extern "C" uint64_t MadeiraInterpEcCodeBitMap;
++// Set by the ARM64EC frontend: called at a block boundary when Frame->SuspendDoorbell is set, with the frame
++// holding the consistent guest state. Does not return (it continues the thread from a packed EC context).
++extern "C" void (*MadeiraInterpSuspend)(FEXCore::Core::CpuStateFrame* Frame);
++#endif
++
+ fextl::unique_ptr<CPUBackend> CreateInterpCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::InternalThreadState* Thread);
+ 
+ } // namespace FEXCore::CPU
+diff --git a/FEXCore/Source/Interface/Core/Interp/InterpExec.cpp b/FEXCore/Source/Interface/Core/Interp/InterpExec.cpp
+index 86e02e3bb..184d7e6c0 100644
+--- a/FEXCore/Source/Interface/Core/Interp/InterpExec.cpp
++++ b/FEXCore/Source/Interface/Core/Interp/InterpExec.cpp
+@@ -18,12 +18,24 @@
+ #include <FEXCore/HLE/SyscallHandler.h>
+ #include <FEXCore/Utils/LogManager.h>
+ 
++#ifdef _WIN32
++#include <malloc.h>
++#else
+ #include <alloca.h>
++#endif
+ #include <atomic>
+ #include <cfenv>
+ #include <csignal>
++#ifndef SIGTRAP
++#define SIGTRAP 5 // not in the Windows CRT; the _WIN32 path in RaiseBreak never reaches raise()
++#endif
+ 
+-#if defined(_M_X64) || defined(__x86_64__)
++// ARM64EC (the iOS xtajit64.dll) defines __x86_64__ and __arm64ec__ but not __aarch64__: treat it as the AArch64
++// host it is.
++#if defined(__aarch64__) || defined(__arm64ec__)
++#define INTERP_HOST_ARM64 1
++#endif
++#if !defined(INTERP_HOST_ARM64) && (defined(_M_X64) || defined(__x86_64__))
+ #include <xmmintrin.h>
+ #endif
+ 
+@@ -32,7 +44,7 @@ using namespace InterpHelpers;
+ 
+ void InterpCore::ApplyHostFPCR() {
+   const uint32_t RMode = (FPCR >> 22) & 3;
+-#if defined(__aarch64__)
++#if defined(INTERP_HOST_ARM64)
+   uint64_t Host;
+   __asm__ volatile("mrs %0, fpcr" : "=r"(Host));
+   Host &= ~((3ULL << 22) | (1ULL << 24) | 1ULL);
+@@ -153,9 +165,17 @@ void InterpCore::ExecuteEntry(const InterpEntry* Entry) {
+         }
+       }
+       SyncOut();
++#ifdef ARCHITECTURE_arm64ec
++      // The ARM64EC handler leaves through KiUserExceptionDispatcher and never returns here: from now on a fault
++      // on this thread is not the interpreter's.
++      InGuest = 0;
++#endif
+       Frame->InSyscallInfo = 0xFFFF;
+       const uint64_t Result = CTX->SyscallHandler->HandleSyscall(Frame, &Args);
+       Frame->InSyscallInfo = 0;
++#ifdef ARCHITECTURE_arm64ec
++      InGuest = 1;
++#endif
+       SyncIn();
+       if (CTX->SyscallHandler->GetOSABI() != FEXCore::HLE::SyscallOSABI::OS_GENERIC) {
+         DST_G = Result;
+@@ -217,7 +237,7 @@ void InterpCore::ExecuteEntry(const InterpEntry* Entry) {
+     }
+     case IR::OP_FENCE: std::atomic_thread_fence(std::memory_order_seq_cst); break;
+     case IR::OP_CYCLECOUNTER: {
+-#if defined(__aarch64__)
++#if defined(INTERP_HOST_ARM64)
+       uint64_t T;
+       __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(T));
+       DST_G = T;
+@@ -1401,6 +1421,16 @@ void InterpCore::RaiseBreak(const IR::IROp_Header* IROp) {
+   SyncOut();
+ 
+   // No fault-free path: raise the matching host signal like the JIT's GuestSignal_* trampolines do.
++#ifdef _WIN32
++  // Windows frontends: one access violation for every kind. The frontend sees FaultToTopAndGeneratedException and
++  // HandleGuestException turns it into the guest's exception (SIGILL, SIGTRAP and SIGSEGV alike), as for the JIT.
++  {
++    uintptr_t Zero = 0;
++    __asm__ volatile("" : "+r"(Zero)); // hide the constant, so the compiler can't turn the load into a trap
++    (void)*reinterpret_cast<volatile uint64_t*>(Zero);
++  }
++  abort();
++#endif
+   switch (Op->Reason.Signal) {
+   case Core::FAULT_SIGSEGV: {
+     volatile uint64_t* Null = nullptr;
+diff --git a/Source/Windows/ARM64EC/CMakeLists.txt b/Source/Windows/ARM64EC/CMakeLists.txt
+index 187f90e25..3edb4499d 100644
+--- a/Source/Windows/ARM64EC/CMakeLists.txt
++++ b/Source/Windows/ARM64EC/CMakeLists.txt
+@@ -38,6 +38,12 @@ target_link_libraries(arm64ecfex PRIVATE
+ # The resulting DLL is slightly larger.
+ if (FEX_IOS_HOST_BUILD)
+   target_link_options(arm64ecfex PRIVATE -static)
++  # Madeira no-JIT side builds only (Fix Book: nojit-x64-interp): 64K sections, so tools/pe2dylib.py can pack
++  # xtajit64.dll into a signed iOS dylib (code and data never share a 16K page). Off in every other build.
++  option(MADEIRA_NOJIT_SECTION_ALIGN "Link xtajit64 with 64K section alignment (no-JIT side build)" OFF)
++  if (MADEIRA_NOJIT_SECTION_ALIGN)
++    target_link_options(arm64ecfex PRIVATE -Wl,--section-alignment=0x10000)
++  endif()
+ else()
+   target_link_options(arm64ecfex PRIVATE -static -nostdlib -nostartfiles -nodefaultlibs -lc++ -lc++abi -lunwind)
+   target_link_libraries(arm64ecfex PRIVATE ${LIBGCC_PATH})
+diff --git a/Source/Windows/ARM64EC/Module.S b/Source/Windows/ARM64EC/Module.S
+index 668b1d20d..1e8db5ad3 100644
+--- a/Source/Windows/ARM64EC/Module.S
++++ b/Source/Windows/ARM64EC/Module.S
+@@ -343,6 +343,82 @@ ios_ec_jit_xlate_loop:
+   b ios_ec_xlate_hit
+ #endif
+ 
++#ifdef FEX_IOS_HOST
++// Madeira no-JIT (env.MADEIRA_NOJIT = 1; Fix Book: nojit-x64-interp). FEXCore::CpuStateFrame offsets; Module.cpp
++// checks them with static_asserts.
++#define NOJIT_FRAME_RIP 0x18
++#define NOJIT_FRAME_GREGS 0x20
++#define NOJIT_FRAME_XMM 0x1c0
++#define NOJIT_FRAME_NZCV 0x408
++
++  // Replaces the JIT dispatcher's generated EnterEC (CPU area EmulatorData[2]) when FEX runs as an interpreter:
++  // without JIT there is no executable memory to generate it in, so this one is signed into the module. Same
++  // contract: entered by branch from enter_jit (Module.S) with the target RIP in x9, the CPU area in x17, sp = the
++  // x64 RSP and the x64 registers in the ARM64EC mapping (FEX x64::SRA: RAX x8, RCX x0, RDX x1, RBX x27, RSP sp,
++  // RBP x29, RSI x25, RDI x26, R8-R11 x2-x5, R12-R15 x19-x22; XMM0-15 = v0-v15; flags in NZCV). Stores all of it in
++  // the CpuStateFrame (the layout the JIT's SpillStaticRegs writes), moves to the emulator stack, runs the
++  // interpreter until the guest RIP is ARM64EC code, then leaves through ExitFunctionEC like the JIT does.
++  // Clobbers x10, x16 (scratch at this boundary, as in the JIT's EnterEC).
++.global InterpEnterEC
++InterpEnterEC:
++  ldr x16, [x17, #0x30]                       // ChpeV2CpuAreaInfo->EmulatorData[0] = CpuStateFrame
++  str x9, [x16, #NOJIT_FRAME_RIP]
++  mrs x10, nzcv
++  str w10, [x16, #NOJIT_FRAME_NZCV]
++  mov x10, sp
++  stp x8, x0, [x16, #(NOJIT_FRAME_GREGS + 0x00)]   // RAX, RCX
++  stp x1, x27, [x16, #(NOJIT_FRAME_GREGS + 0x10)]  // RDX, RBX
++  stp x10, x29, [x16, #(NOJIT_FRAME_GREGS + 0x20)] // RSP, RBP
++  stp x25, x26, [x16, #(NOJIT_FRAME_GREGS + 0x30)] // RSI, RDI
++  stp x2, x3, [x16, #(NOJIT_FRAME_GREGS + 0x40)]   // R8, R9
++  stp x4, x5, [x16, #(NOJIT_FRAME_GREGS + 0x50)]   // R10, R11
++  stp x19, x20, [x16, #(NOJIT_FRAME_GREGS + 0x60)] // R12, R13
++  stp x21, x22, [x16, #(NOJIT_FRAME_GREGS + 0x70)] // R14, R15
++  add x10, x16, #NOJIT_FRAME_XMM
++  st1 {v0.2d, v1.2d, v2.2d, v3.2d}, [x10], #64
++  st1 {v4.2d, v5.2d, v6.2d, v7.2d}, [x10], #64
++  st1 {v8.2d, v9.2d, v10.2d, v11.2d}, [x10], #64
++  st1 {v12.2d, v13.2d, v14.2d, v15.2d}, [x10]
++  ldr x10, [x17, #0x8]                        // ChpeV2CpuAreaInfo->EmulatorStackBase
++  mov sp, x10
++  mov x0, x16
++  mov w1, #0
++  bl InterpRunEC                              // Module.cpp; returns the CpuStateFrame in x0
++  b interp_exit_ec
++
++  // Replaces the generated EnterECFillSRA (EmulatorData[3]): entered from BeginSimulation with the guest state
++  // already in the frame (SyncThreadContext), the CPU area in x17 and the single-step request in x11.
++.global InterpEnterECFillSRA
++InterpEnterECFillSRA:
++  ldr x10, [x17, #0x8]                        // ChpeV2CpuAreaInfo->EmulatorStackBase
++  mov sp, x10
++  ldr x0, [x17, #0x30]                        // CpuStateFrame
++  mov w1, w11
++  bl InterpRunEC
++
++interp_exit_ec:
++  // x0 = CpuStateFrame with the full x64 state and State.rip = the ARM64EC target. Fill the ARM64EC mapping (the
++  // JIT's FillStaticRegs layout), switch to the x64 stack and take the JIT's exit path.
++  add x10, x0, #NOJIT_FRAME_XMM
++  ld1 {v0.2d, v1.2d, v2.2d, v3.2d}, [x10], #64
++  ld1 {v4.2d, v5.2d, v6.2d, v7.2d}, [x10], #64
++  ld1 {v8.2d, v9.2d, v10.2d, v11.2d}, [x10], #64
++  ld1 {v12.2d, v13.2d, v14.2d, v15.2d}, [x10]
++  ldr w10, [x0, #NOJIT_FRAME_NZCV]
++  msr nzcv, x10
++  ldr x9, [x0, #NOJIT_FRAME_RIP]
++  ldp x1, x27, [x0, #(NOJIT_FRAME_GREGS + 0x10)]
++  ldp x10, x29, [x0, #(NOJIT_FRAME_GREGS + 0x20)]
++  ldp x25, x26, [x0, #(NOJIT_FRAME_GREGS + 0x30)]
++  ldp x2, x3, [x0, #(NOJIT_FRAME_GREGS + 0x40)]
++  ldp x4, x5, [x0, #(NOJIT_FRAME_GREGS + 0x50)]
++  ldp x19, x20, [x0, #(NOJIT_FRAME_GREGS + 0x60)]
++  ldp x21, x22, [x0, #(NOJIT_FRAME_GREGS + 0x70)]
++  ldp x8, x0, [x0, #(NOJIT_FRAME_GREGS + 0x00)]    // base register last
++  mov sp, x10
++  b ExitFunctionEC
++#endif
++
+   // Called into by FEXCore
+   // Expects the target code address in x9
+ .global ExitFunctionEC
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index 2a76ec203..00d1c779c 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -136,9 +136,25 @@ extern void* ExitFunctionECJit;
+ #endif
+ extern void* CheckCall;
+ extern void* ExitFunctionSuspendPoint;
++#ifdef FEX_IOS_HOST
++// Madeira no-JIT (env.MADEIRA_NOJIT = 1; Fix Book: nojit-x64-interp). Signed glue in Module.S that replaces the
++// JIT dispatcher's generated EC entry points, and the interpreter's C entry points (FEXCore Interp/InterpCore.cpp).
++extern void* InterpEnterEC;
++extern void* InterpEnterECFillSRA;
++uint32_t MadeiraInterpEnabled();
++void MadeiraInterpRunEC(FEXCore::Core::CpuStateFrame* Frame, uint32_t SingleInst);
++uint32_t MadeiraInterpInGuest(FEXCore::Core::InternalThreadState* Thread, uint64_t* GuestRIP);
++void MadeiraInterpAbandon(FEXCore::Core::InternalThreadState* Thread);
++extern uint64_t MadeiraInterpEcCodeBitMap;
++extern void (*MadeiraInterpSuspend)(FEXCore::Core::CpuStateFrame* Frame);
++#endif
+ extern void* ExitFunctionSuspendResumePoint;
+ 
+ void* X64ReturnInstr; // See Module.S
++#ifdef FEX_IOS_HOST
++// Madeira no-JIT: FEX runs as an IR interpreter (no dispatcher, no generated code). Set in ProcessInit.
++static bool IosNoJitInterp = false;
++#endif
+ uintptr_t NtDllBase;
+ 
+ // Exports on ARM64EC point to x64 fast forward sequences to allow for redirecting to the JIT if functions are hotpatched. This LUT is from their addresses to the relative addresses of the native code exports.
+@@ -680,15 +696,18 @@ static ARM64_NT_CONTEXT StoreStateToPackedECContext(FEXCore::Core::InternalThrea
+   return ECContext;
+ }
+ 
+-static void RethrowGuestException(const EXCEPTION_RECORD& Rec, ARM64_NT_CONTEXT& Context) {
++// FromInterp (Madeira no-JIT): the fault came from the interpreter, whose guest state is already complete in the
++// frame (MadeiraInterpAbandon); the native registers hold nothing of the guest.
++static void RethrowGuestException(const EXCEPTION_RECORD& Rec, ARM64_NT_CONTEXT& Context, bool FromInterp = false) {
+   const auto& Config = SignalDelegator->GetConfig();
+   auto* Thread = GetCPUArea().ThreadState();
+   auto& Fault = Thread->CurrentFrame->SynchronousFaultData;
+-  uint64_t GuestSp = Context.X[Config.SRAGPRMapping[static_cast<size_t>(FEXCore::X86State::REG_RSP)]];
++  uint64_t GuestSp = FromInterp ? Thread->CurrentFrame->State.gregs[FEXCore::X86State::REG_RSP] :
++                                  Context.X[Config.SRAGPRMapping[static_cast<size_t>(FEXCore::X86State::REG_RSP)]];
+   auto* Args = reinterpret_cast<KiUserExceptionDispatcherStackLayout*>(FEXCore::AlignDown(GuestSp, 64)) - 1;
+ 
+   LogMan::Msg::DFmt("Reconstructing context");
+-  if (!IsDispatcherAddress(Context.Pc)) {
++  if (!FromInterp && !IsDispatcherAddress(Context.Pc)) {
+     ReconstructThreadState(Thread, Context);
+   }
+   Args->Context = StoreStateToPackedECContext(Thread, Context.Fpcr, Context.Fpsr);
+@@ -877,6 +896,30 @@ extern "C" void SyncThreadContext(CONTEXT* Context) {
+   Exception::LoadStateFromECContext(Thread, *Context);
+ }
+ 
++#ifdef FEX_IOS_HOST
++// Madeira no-JIT (Fix Book: nojit-x64-interp). Called by Module.S's InterpEnterEC/InterpEnterECFillSRA on the
++// emulator stack; returns the frame, which then holds the full x64 state and the ARM64EC target in State.rip.
++extern "C" FEXCore::Core::CpuStateFrame* InterpRunEC(FEXCore::Core::CpuStateFrame* Frame, uint32_t SingleInst) {
++  MadeiraInterpRunEC(Frame, SingleInst);
++  return Frame;
++}
++
++// The interpreter's cooperative suspend, at a block boundary with the guest state complete in the frame. Same
++// result as the JIT's brk #0xCAFE path in ResetToConsistentStateImpl: continue from the packed x64 context, out of
++// simulation, so the suspend lands in NtContinue and the thread later re-enters through BeginSimulation.
++static void InterpSuspend(FEXCore::Core::CpuStateFrame* Frame) {
++  const auto CPUArea = GetCPUArea();
++  uint64_t FPCR, FPSR;
++  __asm volatile("mrs %[fpcr], fpcr" : [fpcr] "=r"(FPCR));
++  __asm volatile("mrs %[fpsr], fpsr" : [fpsr] "=r"(FPSR));
++  ARM64_NT_CONTEXT Context = Exception::StoreStateToPackedECContext(Frame->Thread, static_cast<uint32_t>(FPCR), static_cast<uint32_t>(FPSR));
++  LogMan::Msg::DFmt("[nojit-x64] Suspending: RIP: {:X} SP: {:X}", Context.Pc, Context.Sp);
++  CPUArea.Area->InSimulation = 0;
++  *CPUArea.Area->SuspendDoorbell = 0;
++  NtContinueNative(&Context, false);
++}
++#endif
++
+ #ifdef FEX_IOS_HOST
+ /* iOS-Madeira 2026-05-19: define FEXCore::DualMap::WriteOffset for THIS PE.
+  * xtajit64.dll has its own statically-linked copy of FEXCore separate from
+@@ -1181,6 +1224,10 @@ NTSTATUS ProcessInit() {
+           "[FEX-iOS] fast-write ENABLED (WriteOffset=0x%llx RW=0x%llx RX=0x%llx)\n",
+           (unsigned long long)off, (unsigned long long)rw, (unsigned long long)rx);
+       if (stderr_h) { ULONG w = 0; WriteFile(stderr_h, buf, n, &w, nullptr); }
++    } else if (MadeiraInterpEnabled()) {
++      // Madeira no-JIT: there is no JIT pool and nothing is written through a write alias.
++      int n = snprintf(buf, sizeof(buf), "[nojit-x64] no JIT pool (interpreter mode): WriteOffset stays 0\n");
++      if (stderr_h) { ULONG w = 0; WriteFile(stderr_h, buf, n, &w, nullptr); }
+     } else {
+       int n = snprintf(buf, sizeof(buf),
+           "[FEX-iOS] FATAL: WINE_IOS_JIT_RW/RX missing (RW=%s RX=%s) — JIT pool writes will corrupt!\n",
+@@ -1199,6 +1246,18 @@ NTSTATUS ProcessInit() {
+     IosCallRetStackElided = !(CallRetOpt && strcmp(CallRetOpt, "0") == 0);
+     LogMan::Msg::IFmt("FEX: callret-elide-v1 madeira-bcd enabled={}", IosCallRetStackElided != 0);
+   }
++#endif
++#ifdef FEX_IOS_HOST
++  IosNoJitInterp = MadeiraInterpEnabled() != 0;
++  if (IosNoJitInterp) {
++    // The interpreter's loop top tests the EC code bitmap itself (as the dispatcher's loop top does) and suspends
++    // cooperatively through InterpSuspend when the doorbell rings.
++    MadeiraInterpEcCodeBitMap = reinterpret_cast<uint64_t>(reinterpret_cast<__TEB*>(IOSLoadTEB())->Peb->EcCodeBitMap);
++    MadeiraInterpSuspend = &InterpSuspend;
++    LogMan::Msg::IFmt("[nojit-x64] FEX interpreter mode (env.MADEIRA_NOJIT = 1): no dispatcher, EC bitmap {:#x}, "
++                      "entry glue InterpEnterEC={} FillSRA={}",
++                      MadeiraInterpEcCodeBitMap, static_cast<void*>(&InterpEnterEC), static_cast<void*>(&InterpEnterECFillSRA));
++  }
+ #endif
+   CTX->InitCore();
+   Exception::HandlerConfig.emplace(*CTX);
+@@ -1273,10 +1332,22 @@ NTSTATUS ProcessInit() {
+ 
+   CPUFeatures.emplace(*CTX);
+ 
++#ifdef FEX_IOS_HOST
++  if (IosNoJitInterp) {
++    // Madeira no-JIT: the interpreter only reads this RET byte, and a no-JIT process gets no executable memory.
++    // Written before the tracker is told it is code, so the write never meets the tracker's write protection.
++    X64ReturnInstr = ::VirtualAlloc(nullptr, FEXCore::Utils::FEX_PAGE_SIZE, MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
++    *reinterpret_cast<uint8_t*>(X64ReturnInstr) = 0xc3;
++    InvalidationTracker->HandleMemoryProtectionNotification(reinterpret_cast<uint64_t>(X64ReturnInstr), FEXCore::Utils::FEX_PAGE_SIZE,
++                                                            PAGE_EXECUTE_READ);
++  } else
++#endif
++  {
+   X64ReturnInstr = ::VirtualAlloc(nullptr, FEXCore::Utils::FEX_PAGE_SIZE, MEM_COMMIT | MEM_TOP_DOWN, PAGE_EXECUTE_READWRITE);
+   InvalidationTracker->HandleMemoryProtectionNotification(reinterpret_cast<uint64_t>(X64ReturnInstr), FEXCore::Utils::FEX_PAGE_SIZE,
+                                                           PAGE_EXECUTE_READ);
+   *reinterpret_cast<uint8_t*>(X64ReturnInstr) = 0xc3;
++  }
+ 
+   /* iOS-Madeira ml199: state this address explicitly.
+    *
+@@ -1445,6 +1516,19 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
+          * and it would need a different fix rather than a wider net here. */
+         const uint64_t SmcPc = NativeContext->Pc;
+ 
++        if (IosNoJitInterp) {
++          /* Madeira no-JIT: the write came from the interpreter's own compiled C++ (signed, read-only), so none
++           * of the JIT store rewrites below may touch it. The tracker has invalidated the blocks of that page and
++           * unprotected it: retry the store. If iOS keeps the page read-only this repeats, and the redelivery
++           * guard reports it. */
++          static std::atomic<uint32_t> InterpSmcCount {0};
++          if (InterpSmcCount.fetch_add(1, std::memory_order_relaxed) < 16) {
++            LogMan::Msg::EFmt("[nojit-x64] guest code write from the interpreter: pc {:X} fault {:X}: blocks dropped, retrying",
++                              SmcPc, FaultAddress);
++          }
++          return true;
++        }
++
+         /* ml1018: A BYTE RELEASE STORE MUST NEVER ENTER THE BACKPATCHER.
+          *
+          * ml657 hands this fault to HandleUnalignedAccess. For an STLR/STLUR that
+@@ -1536,6 +1620,29 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
+     return true;
+   }
+ 
++#ifdef FEX_IOS_HOST
++  if (IosNoJitInterp) {
++    uint64_t GuestRip = 0;
++    if (MadeiraInterpInGuest(Thread, &GuestRip)) {
++      // Madeira no-JIT: a fault while the interpreter runs guest code is the guest's (a memory access of the
++      // instruction at GuestRip, or a Break op's deliberate access with FaultToTopAndGeneratedException set).
++      // The interpreter keeps the guest registers in the frame; sync its flags there, drop its C++ frames (the
++      // next entry starts from the frame on a fresh emulator stack) and raise it to the guest, as the JIT does.
++      MadeiraInterpAbandon(Thread);
++      if (!Thread->CurrentFrame->SynchronousFaultData.FaultToTopAndGeneratedException) {
++        Thread->CurrentFrame->State.rip = GuestRip;
++      }
++      static std::atomic<uint32_t> InterpFaultCount {0};
++      if (InterpFaultCount.fetch_add(1, std::memory_order_relaxed) < 32) {
++        LogMan::Msg::EFmt("[nojit-x64] guest exception {:X} at rip {:X} (interpreter pc {:X}), raised to the guest",
++                          Exception->ExceptionCode, Thread->CurrentFrame->State.rip, NativeContext->Pc);
++      }
++      Exception::RethrowGuestException(*Exception, *NativeContext, true);
++      return true;
++    }
++  }
++#endif
++
+   if (!IsJIT && !IsDispatcherAddress(NativeContext->Pc)) {
+     LogMan::Msg::DFmt("Passing through exception");
+     return false;
+@@ -2176,6 +2283,14 @@ NTSTATUS ThreadInit() {
+ #endif
+ #ifdef FEX_IOS_HOST
+   static_assert(offsetof(FEXCore::Core::CpuStateFrame, SuspendDoorbell) == 1512, "IOS_FRAME_SUSPEND_DOORBELL in Module.S");
++  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.rip) == 0x18, "NOJIT_FRAME_RIP in Module.S");
++  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.gregs) == 0x20, "NOJIT_FRAME_GREGS in Module.S");
++  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.xmm.sse.data) == 0x1c0, "NOJIT_FRAME_XMM in Module.S");
++  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.flags[24]) == 0x408, "NOJIT_FRAME_NZCV in Module.S");
++  static_assert(FEXCore::X86State::REG_RAX == 0 && FEXCore::X86State::REG_RCX == 1 && FEXCore::X86State::REG_RDX == 2 &&
++                FEXCore::X86State::REG_RBX == 3 && FEXCore::X86State::REG_RSP == 4 && FEXCore::X86State::REG_RBP == 5 &&
++                FEXCore::X86State::REG_RSI == 6 && FEXCore::X86State::REG_RDI == 7 && FEXCore::X86State::REG_R8 == 8 &&
++                FEXCore::X86State::REG_R15 == 15, "gregs order used by InterpEnterEC in Module.S");
+   static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosCpuArea) == 4080, "IOS_FRAME_CPU_AREA in Module.S");
+   static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosXpCallCount) == 4088, "IOS_FRAME_XP_COUNT in Module.S");
+   static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosAliasHint) == 4096, "IOS_FRAME_ALIAS_HINT in Module.S");
+@@ -2189,10 +2304,19 @@ NTSTATUS ThreadInit() {
+   CPUArea.StateFrame() = Thread->CurrentFrame;
+ 
+   uint64_t EnterEC = Thread->CurrentFrame->Pointers.DispatcherLoopTopEnterEC;
++#ifdef FEX_IOS_HOST
++  if (IosNoJitInterp) {
++    // Madeira no-JIT: no dispatcher; Module.S's signed glue enters the interpreter.
++    EnterEC = reinterpret_cast<uint64_t>(&InterpEnterEC);
++    Thread->CurrentFrame->Pointers.DispatcherLoopTopEnterEC = EnterEC;
++    Thread->CurrentFrame->Pointers.DispatcherLoopTopEnterECFillSRA = reinterpret_cast<uint64_t>(&InterpEnterECFillSRA);
++  }
++#endif
+   CPUArea.DispatcherLoopTopEnterEC() = EnterEC;
+ 
+ #ifdef FEX_IOS_HOST
+   /* iOS-Madeira: PATCH FEX dispatcher's broken SpillStaticRegs.
++   * Madeira no-JIT: skipped in interpreter mode (there is no dispatcher code to scan).
+    *
+    * FEX's emitter on iOS produces 7 stale `madd`/`mul` instructions where
+    * 7 `stp` should be (pairs 1-7: RDX/RBX, RSP/RBP, RSI/RDI, R8/R9, R10/R11,
+@@ -2207,7 +2331,7 @@ NTSTATUS ThreadInit() {
+    * but the ntdll-unix Mach STR emulator catches each fault and redirects
+    * the store to the JIT pool's RW alias (located at a runtime-chosen
+    * address, NOT a fixed offset from RX).                                   */
+-  {
++  if (!IosNoJitInterp) {
+     /* Expected stp instructions for pairs 1..7 of SpillStaticRegs.
+      * ARM64EC SRA: RAX=x8 (pair0=RAX,RCX), RDX=x1, RBX=x27 (pair1),
+      * RSP=x23, RBP=x29 (pair2), RSI=x25, RDI=x26 (pair3),

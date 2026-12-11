@@ -653,6 +653,11 @@ static int pk_fill_from_file( struct pk_copy *c, int fd, int *fixups, int *code_
     return 0;
 }
 
+/* rev 5: ARM64EC images (step B). Both are defined further down virtual_ios.c. */
+static void update_arm64ec_ranges( struct file_view *view, IMAGE_NT_HEADERS *nt,
+                                   const IMAGE_DATA_DIRECTORY *dir, UINT *entry_point );
+static IMAGE_DATA_DIRECTORY *get_data_dir( IMAGE_NT_HEADERS *nt, SIZE_T total_size, ULONG dir );
+
 /* virtual_map_image's first step when the switch is on, inside virtual_mutex. 0 = *view_ret is a
  * new view over a signed copy, filled and relocated; 1 = not packed here (the normal map runs). */
 static int ios_nojit_packed_map( struct file_view **view_ret, struct pe_image_info *image_info, SIZE_T size,
@@ -665,19 +670,24 @@ static int ios_nojit_packed_map( struct file_view **view_ret, struct pe_image_in
     int fixups, code_skipped, i;
     unsigned int status;
     ssize_t got;
+    char want;
     void *peb = ios_jit_current_peb();
 
-    if (image_info->machine != IMAGE_FILE_MACHINE_ARM64) return 1;
+    /* rev 5: ARM64EC (machine AMD64 + .hexpthk/.a64xrm) as well as ARM64. Pure x64 images (pk_arch 0) keep
+     * the normal map: the interpreter only reads their code. */
+    if (image_info->machine == IMAGE_FILE_MACHINE_ARM64) want = 'a';
+    else if (image_info->machine == IMAGE_FILE_MACHINE_AMD64) want = 'e';
+    else return 1;
     memset( hdr, 0, sizeof(hdr) );
     if ((got = pread( fd, hdr, sizeof(hdr), 0 )) < 0x200 || hdr[0] != 'M' || hdr[1] != 'Z') return 1;
     lf = *(const uint32_t *)(hdr + 0x3c);
     if (lf + 0x108 > sizeof(hdr) || memcmp( hdr + lf, "PE\0\0", 4 )) return 1;
-    if (pk_arch( (const char *)hdr, sizeof(hdr) ) != 'a') return 1;
+    if (pk_arch( (const char *)hdr, sizeof(hdr) ) != want) return 1;
     image_size = *(const uint32_t *)(hdr + lf + 0x18 + 0x38);
     if (!image_size || (image_size & 0x3fff) || size > image_size) return 1;
 
     pthread_mutex_lock( &pk_lock );
-    c = pk_take( hdr, sizeof(hdr), 'a', peb, NULL );
+    c = pk_take( hdr, sizeof(hdr), want, peb, NULL );
     if (c)
     {
         c->view = c->base;          /* busy */
@@ -733,6 +743,18 @@ static int ios_nojit_packed_map( struct file_view **view_ret, struct pe_image_in
             set_page_vprot( c->base + rva, vs, vprot );
         }
     }
+#if defined(__aarch64__) || defined(NOJIT_HARNESS)
+    if (want == 'e')
+    {
+        /* what map_image_into_view does for an ARM64EC image: its native code ranges go into the EC
+         * code bitmap, and the entry point is redirected to its ARM64EC body */
+        IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(c->base + lf);
+        IMAGE_DATA_DIRECTORY *dir = get_data_dir( nt, size, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG );
+        if (dir) update_arm64ec_ranges( *view_ret, nt, dir, &image_info->entry_point );
+        else dprintf( 2, "[nojit-packed] %s: ARM64EC image without a load config, no EC ranges\n",
+                      nt_name ? debugstr_us( nt_name ) : "?" );
+    }
+#endif
     pthread_mutex_lock( &pk_lock );
     c->wview = *view_ret;
     pthread_mutex_unlock( &pk_lock );

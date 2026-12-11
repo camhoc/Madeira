@@ -74,7 +74,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('app')
     ap.add_argument('--copies', type=int, default=8)
-    ap.add_argument('--copies-rest', type=int, default=2, help='copies of everything outside the common set')
+    ap.add_argument('--copies-rest', type=int, default=2, help='copies of everything outside the common set (0 = not packed)')
+    ap.add_argument('--ec-copies', type=int, default=None, help='ARM64EC common set copies (default: --copies)')
+    ap.add_argument('--ec-copies-rest', type=int, default=None, help='ARM64EC rest copies (default: --copies-rest; 0 = not packed)')
     ap.add_argument('--arch', default='a64', help='a64, ec or a64,ec (ec = ARM64EC: only useful with the interpreter)')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     a = ap.parse_args()
@@ -84,7 +86,8 @@ def main():
     for arch in a.arch.split(','):
         src_dir = os.path.join(a.app, ARCH_DIRS[arch])
         if not os.path.isdir(src_dir): sys.exit(f'{src_dir} missing')
-        common = closure(src_dir, ROOTS + DYNAMIC) if arch == 'a64' else set()
+        # step B (rev 5): ARM64EC gets the same common set plus FEX itself (xtajit64.dll), for x64 programs
+        common = closure(src_dir, ROOTS + DYNAMIC + (['xtajit64.dll'] if arch == 'ec' else []))
         os.makedirs(os.path.join(nojit, arch), exist_ok=True)
         for f in sorted(os.listdir(src_dir)):
             if not f.lower().endswith(('.dll', '.exe')): continue
@@ -95,7 +98,12 @@ def main():
                 continue
             if p.FILE_HEADER.Machine not in (0xAA64, 0x8664): continue
             oh = p.OPTIONAL_HEADER
-            n = a.copies if f in common else a.copies_rest
+            if arch == 'ec':
+                n = (a.ec_copies if a.ec_copies is not None else a.copies) if f in common else \
+                    (a.ec_copies_rest if a.ec_copies_rest is not None else a.copies_rest)
+            else:
+                n = a.copies if f in common else a.copies_rest
+            if n < 1: continue
             info[(arch, f)] = (p.FILE_HEADER.TimeDateStamp, oh.SizeOfImage, oh.CheckSum, oh.AddressOfEntryPoint, n)
             for k in range(n):
                 name = f'{f}.dylib' if k == 0 else f'{f}.c{k}.dylib'

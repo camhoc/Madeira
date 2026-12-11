@@ -174,6 +174,17 @@ def main():
             n = (sec.Misc_VirtualSize + 3) // 4
             words = list(struct.unpack_from(f'<{n}I', blob.ljust(n * 4, b'\0')))
             dm = data_map(words)
+            # FEX's hand-written TEB read (Module.S): mrs xN, TPIDRRO_EL0; and xN, xN, #~7; ldr xN, [xN, #<placeholder>].
+            # Wine retargets the immediate at load time today (virtual_ios.c "Pass 0"); a signed copy can't be patched
+            # then, so point it at TSD slot a.slot here, where Wine mirrors the TEB (ios_nojit_teb_mirror).
+            for i in range(len(words) - 2):
+                w0 = words[i]
+                if (w0 & 0xffffffe0) != 0xd53bd060 or dm[i] or dm[i + 1] or dm[i + 2]: continue
+                r = w0 & 0x1f
+                if words[i + 1] != (0x927df000 | (r << 5) | r): continue
+                if (words[i + 2] & 0xffc003ff) != (0xf9400000 | (r << 5) | r): continue
+                words[i + 2] = 0xf9400000 | (a.slot << 10) | (r << 5) | r
+                stats['tsd'] = stats.get('tsd', 0) + 1
             out = []
             for i, w in enumerate(words):
                 if lo + i * 4 in lit_fix:
@@ -201,7 +212,8 @@ def main():
     subprocess.check_call([os.environ.get('PE2DYLIB_LD') or ('/usr/bin/ld64.lld' if os.path.exists('/usr/bin/ld64.lld') else _tool('ld64.lld')), '-arch', 'arm64', '-platform_version', 'ios', '16.0', '16.0', '-dylib',
                            '-install_name', a.install_name or f'@rpath/{name}', '-adhoc_codesign', o_path, '-o', a.out_dylib] + segargs)
     print(f'{a.dll}: x18 sites rewritten {sum(stats[k] for k in ("mov","dest","x18"))} '
-          f'(mov {stats["mov"]}, dest-reg {stats["dest"]}, via-x18 {stats["x18"]}; literal words skipped {stats["lit"]})')
+          f'(mov {stats["mov"]}, dest-reg {stats["dest"]}, via-x18 {stats["x18"]}; literal words skipped {stats["lit"]}; '
+          f'TEB-from-TSD reads retargeted {stats.get("tsd", 0)})')
     verify(a.out_dylib, a.symbol, oh.SizeOfImage, bounds, image, [i for i in range(len(bounds) - 1)])
 
 def _blob(work, nm, data):

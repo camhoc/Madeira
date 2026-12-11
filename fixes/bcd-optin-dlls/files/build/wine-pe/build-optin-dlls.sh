@@ -17,6 +17,7 @@
 #   xpsprint       Animal Well
 #   ntdsapi        Sony PsPcSdk.dll (Ghost of Tsushima)
 #   bluetoothapis  bthprops.cpl's import (Dolphin)
+#   gamingtcui     api-ms-win-gaming-tcui-l1-1-0 (Forza Horizon 4/5); in 187/188, but NOT in the 199/200 farm (listing Dec 11)
 #   (wmvdecod and mfasfsrcsnk are left out: BCD runs them with a patched mfasfsrcsnk + its FFmpeg winedmo, not ported)
 # A name the farm already ships as <name>.dll is skipped (nothing to opt into). A name with no
 # wine/dlls/<name> is skipped with a note. OPTIN_NAMES="a b" overrides the list. MADEIRA_OPTIN_BUILD=0 skips all.
@@ -25,7 +26,7 @@ set -eu
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SHIP="$R/app/Madeira/arm64ec-windows"
 [ "${MADEIRA_OPTIN_BUILD:-1}" != 0 ] || { echo "build-optin-dlls: MADEIRA_OPTIN_BUILD=0, skipped"; exit 0; }
-NAMES="${OPTIN_NAMES:-evr mfplay avicap32 xpsprint ntdsapi bluetoothapis}"
+NAMES="${OPTIN_NAMES:-evr mfplay avicap32 xpsprint ntdsapi bluetoothapis gamingtcui}"
 
 shipped() { [ -n "$(find "$SHIP" -maxdepth 1 -iname "$1.dll" 2>/dev/null)" ]; }
 todo=()

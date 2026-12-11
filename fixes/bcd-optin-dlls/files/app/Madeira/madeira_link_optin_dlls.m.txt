@@ -54,6 +54,9 @@ static void madeira_link_optin_dlls(NSFileManager *fm, NSString *prefix, NSStrin
         NSString *lower = file.lowercaseString;
         if (![lower hasSuffix:@"-optin.dll"]) continue;
         NSString *name = [lower substringToIndex:lower.length - 10];
+        /* dbgcore-optin.dll is Madeira's own (fix dbgcore-optin, build 183) with its own switch and linking code:
+         * this loop never links or removes it, so the two cannot fight. */
+        if ([name isEqualToString:@"dbgcore"]) continue;
         NSString *src = [ecDir stringByAppendingPathComponent:file];
         NSString *dll = [name stringByAppendingString:@".dll"];
         if ([wanted containsObject:name]) {
@@ -89,7 +92,7 @@ static void madeira_link_optin_dlls(NSFileManager *fm, NSString *prefix, NSStrin
     {
         NSString *dbghelp = [ecDir stringByAppendingPathComponent:@"dbghelp.dll"];
         BOOL want = [wanted containsObject:@"dbgcore"] && ![ecLower containsObject:@"dbgcore.dll"]
-                    && [fm fileExistsAtPath:dbghelp];
+                    && ![ecLower containsObject:@"dbgcore-optin.dll"] && [fm fileExistsAtPath:dbghelp];
         for (NSString *dir in @[ sysx64, sys32Dir ]) {
             NSString *dst = [dir stringByAppendingPathComponent:@"dbgcore.dll"];
             NSString *to = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
@@ -108,7 +111,10 @@ static void madeira_link_optin_dlls(NSFileManager *fm, NSString *prefix, NSStrin
                                                         @"sechost", @"opengl32", @"mfasfsrcsnk" ]];
     for (NSString *name in wanted) {
         NSString *dll = [name stringByAppendingString:@".dll"];
-        if ([patched containsObject:name])
+        if ([name isEqualToString:@"dbgcore"] && [ecLower containsObject:@"dbgcore-optin.dll"])
+            dprintf(STDERR_FILENO, "[optin-dlls] dbgcore: this build has Madeira's own dbgcore-optin.dll; turn it on with "
+                    "its own switch (fix dbgcore-optin), not this list\n");
+        else if ([patched containsObject:name])
             dprintf(STDERR_FILENO, "[optin-dlls] %s: BCD runs a patched copy (%s-optin.dll) that this build does not "
                     "have; the stock %s stays\n", name.UTF8String, name.UTF8String,
                     [ecLower containsObject:dll] ? dll.UTF8String : "none");

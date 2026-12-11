@@ -2,7 +2,7 @@ fix: bcd-optin-dlls
 kind: feature
 off: env.MADEIRA_OPTIN_DLLS = 0        (or no line: nothing is linked; a link left by an earlier session is removed)
 test-default: off (does nothing unless a game's OWN config lists DLL names; rule 3 Dec 9)
-games: watch-dogs (owned), meccha-chameleon, the-plucky-squire, disney-speedstorm, bright-memory-infinite, football-manager-2020, rotfront (the imported BCD lists that still name a DLL; see "Per-game lines")
+games: watch-dogs (owned), meccha-chameleon, the-plucky-squire, disney-speedstorm, bright-memory-infinite, football-manager-2020, forza-horizon-4 (the imported BCD lists that still name a DLL; see "Per-game lines")
 retest: row 135
 status: queued (for the next build after the test-plan OK; apply with apply.py, compile check by the build thread)
 
@@ -71,7 +71,8 @@ session already. Same for most OPTIN_DLLS names. The importer now counts those l
 4. Licence: copy build/wine-pe/bcd-patches/LICENSE-BCD.md to the repo root once, add the Credits line, post full source.
 
 ## Per-game lines (ON only for these games, through the imported BCD lists, never madeira.cfg)
-Imported lists in pending-prs/bcd-recs-import/out-optin/ (importer v2, run Dec 11; 105 lists, was 72) carry:
+Imported lists in pending-prs/bcd-recs-import/out-optin/ (importer v2, re-run Dec 11 with the REAL 199/200 listing;
+104 lists, was 72; 19 more "covered") carry:
 ```
 Watch Dogs (243470):              env.MADEIRA_OPTIN_DLLS = dxdiagn
 The Plucky Squire (1627570):      env.MADEIRA_OPTIN_DLLS = mfplay
@@ -79,12 +80,16 @@ Bright Memory: Infinite (1178830): env.MADEIRA_OPTIN_DLLS = mfplay
 Disney Speedstorm (1537830):      env.MADEIRA_OPTIN_DLLS = mfplay
 Football Manager 2020 (1100600):  env.MADEIRA_OPTIN_DLLS = avicap32
 MECCHA CHAMELEON (4704690):       env.MADEIRA_OPTIN_DLLS = combase
-Rotfront (4502770):               env.MADEIRA_OPTIN_DLLS = dbgcore
+Forza Horizon 4 (1293830):        env.MADEIRA_OPTIN_DLLS = gamingtcui   (BCD also listed dxva2, which already ships)
 ```
+Rotfront stays held: it asks for dbgcore, and our build already ships its OWN dbgcore-optin.dll (fix dbgcore-optin,
+183) with its own switch. The reader never links or removes dbgcore-optin.dll, so the two cannot fight (added Dec 11
+after the real listing showed the file).
 On a build without this fix these lines do nothing (an env value nobody reads). 18 more BCD rules are "covered": they
 asked only for DLLs our farm already ships, so nothing is imported for them. The farm list the importer used is
-farm-listing-used.txt: the public 181 listing plus gamingtcui (in since 187) and bluetoothapis (in the 186 listing);
-rerun the importer with the real build listing when the build thread has it.
+farm-listing-used.txt = the real arm64ec-windows of the 199 IPA (build 200 is identical). Note: 199/200 do NOT have
+gamingtcui (187/188 did), so gamingtcui is now in build-optin-dlls.sh's list. The 198 IPA (717 files) already ships
+evr, mfplay, avicap32, xpsprint, ntdsapi and gamingtcui as plain DLLs; on a 198-based tree the script skips them.
 
 ## Status
 - Dec 11: apply.py replaces the 181-based diff; anchors found in 181 and upstream fbad430. BCD's combase and dxdiagn

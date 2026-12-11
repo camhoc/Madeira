@@ -20,5 +20,6 @@ Checked:
 Not checked: a real compile (needs the iOS toolchain: build thread); our own Wine branch's copy of combase/apartment.c
 and dxdiagn/provider.c; anything on a device (row 135).
 Clash check (cross-check REPORT): no C-row covers OPTIN_DLLS; D4 says port OPTIN_DLLS only and not the *_SRC switches,
-done that way. gamingtcui (shipped since 187) and our older dbgcore-optin note: the reader links dbgcore only when no
-dbgcore.dll ships.
+done that way. Real 198/199 listings (Dec 11): our own dbgcore-optin.dll (fix dbgcore-optin, 183) ships; the reader
+skips that name entirely (never links or removes it) and its dbghelp fallback only acts when neither dbgcore.dll nor
+dbgcore-optin.dll ships. gamingtcui is missing from 199/200, so it is built as -optin (skipped where it ships).

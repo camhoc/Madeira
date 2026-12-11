@@ -24,7 +24,20 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 PE2DYLIB = os.path.join(HERE, 'pe2dylib.py')
 ROOTS = ['wineboot.exe', 'services.exe', 'explorer.exe', 'rpcss.exe', 'ntoskrnl.exe', 'conhost.exe',
-         'start.exe', 'winemine.exe', 'cmd.exe', 'ntdll.dll']
+         'start.exe', 'winemine.exe', 'cmd.exe', 'ntdll.dll',
+         'plugplay.exe', 'winedevice.exe', 'svchost.exe', 'rundll32.exe']
+# NoJIT 7 (Dec 10): cryptbase.dll is loaded with LoadLibrary (by advapi32), so the import closure
+# missed it, it got one copy, and the third process found it busy and died. These are the DLLs Wine
+# loads at run time during start-up and in simple programs; their imports come along via closure.
+DYNAMIC = ['cryptbase.dll', 'uxtheme.dll', 'imm32.dll', 'shell32.dll', 'shcore.dll', 'ole32.dll',
+           'oleaut32.dll', 'combase.dll', 'coml2.dll', 'actxprxy.dll', 'setupapi.dll', 'cfgmgr32.dll',
+           'userenv.dll', 'shlwapi.dll', 'comctl32.dll', 'dwmapi.dll', 'msctf.dll', 'version.dll',
+           'bcrypt.dll', 'bcryptprimitives.dll', 'crypt32.dll', 'wintrust.dll', 'propsys.dll', 'sxs.dll',
+           'iphlpapi.dll', 'ws2_32.dll', 'nsi.dll', 'dnsapi.dll', 'winmm.dll', 'mmdevapi.dll', 'dbghelp.dll',
+           'comdlg32.dll', 'msacm32.dll', 'netapi32.dll', 'secur32.dll', 'sspicli.dll', 'wtsapi32.dll',
+           'powrprof.dll', 'hid.dll', 'dinput8.dll', 'xinput1_4.dll', 'winhttp.dll', 'wininet.dll',
+           'urlmon.dll', 'windowscodecs.dll', 'gdiplus.dll', 'msimg32.dll', 'usp10.dll', 'dbgeng.dll',
+           'kernelbase.dll', 'apisetschema.dll', 'winemetal.dll', 'opengl32.dll', 'mscoree.dll']
 ARCH_DIRS = {'a64': 'aarch64-windows', 'ec': 'arm64ec-windows'}
 
 
@@ -60,7 +73,8 @@ def pack_one(job):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('app')
-    ap.add_argument('--copies', type=int, default=5)
+    ap.add_argument('--copies', type=int, default=8)
+    ap.add_argument('--copies-rest', type=int, default=2, help='copies of everything outside the common set')
     ap.add_argument('--arch', default='a64', help='a64, ec or a64,ec (ec = ARM64EC: only useful with the interpreter)')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     a = ap.parse_args()
@@ -70,7 +84,7 @@ def main():
     for arch in a.arch.split(','):
         src_dir = os.path.join(a.app, ARCH_DIRS[arch])
         if not os.path.isdir(src_dir): sys.exit(f'{src_dir} missing')
-        common = closure(src_dir, ROOTS) if arch == 'a64' else set()
+        common = closure(src_dir, ROOTS + DYNAMIC) if arch == 'a64' else set()
         os.makedirs(os.path.join(nojit, arch), exist_ok=True)
         for f in sorted(os.listdir(src_dir)):
             if not f.lower().endswith(('.dll', '.exe')): continue
@@ -81,7 +95,7 @@ def main():
                 continue
             if p.FILE_HEADER.Machine not in (0xAA64, 0x8664): continue
             oh = p.OPTIONAL_HEADER
-            n = a.copies if f in common else 1
+            n = a.copies if f in common else a.copies_rest
             info[(arch, f)] = (p.FILE_HEADER.TimeDateStamp, oh.SizeOfImage, oh.CheckSum, oh.AddressOfEntryPoint, n)
             for k in range(n):
                 name = f'{f}.dylib' if k == 0 else f'{f}.c{k}.dylib'

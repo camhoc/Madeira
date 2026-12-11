@@ -1,0 +1,122 @@
+/* bcd-optin-dlls: env.MADEIRA_OPTIN_DLLS = name,name,... gives ONE game extra Wine DLLs that this build
+ * ships only as arm64ec-windows/<name>-optin.dll (build/wine-pe/build-optin-dlls.sh), linked as <name>.dll
+ * for that session. Off: unset, or env.MADEIRA_OPTIN_DLLS = 0 (then no -optin link is left in the prefix).
+ *
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Copyright 2026 thebcd69 (BCD). BCD Material: additional terms under GPL-3.0 section 7 apply; see
+ * LICENSE-BCD.md. Ported from BCD (https://github.com/thebcd69/bcd-games, commit c3e6e1b, BCD 0.1.1005,
+ * app/Madeira/WineProcessBridge.m, the env.MADEIRA_OPTIN_DLLS block and its dbgcore link).
+ * Modified by camhawk, 2026-12-09, for Madeira:
+ *  - Madeira's farm (build/wine-pe/build-modules.sh + farm-modules.txt) already ships most DLLs BCD keeps
+ *    opt-in (dxva2, tbs, wintypes, msi, sxs, rstrtmgr, qwave, sensapi, ddraw, ...) to EVERY session, so a
+ *    listed name that ships as a plain <name>.dll is only logged ("already in the farm"); nothing changes.
+ *  - Names BCD ships as a PATCHED copy of a DLL we ship stock (combase, kernelbase, dxdiagn, dcomp,
+ *    sechost, opengl32, mfasfsrcsnk) are logged as "not ported" unless a <name>-optin.dll is in the bundle.
+ *  - BCD's MSI dual-worker, SAPI Speech/Common, ZERO_MITIGATION_POLICY, gl-backend and WG_64BIT side effects
+ *    are left out (they depend on BCD code Madeira does not have).
+ *  - The off values follow Madeira's flag reader (0, off, no, false).
+ *  - env.MADEIRA_WINTYPES = 1 (BCD's switch for wintypes-optin.dll) is only logged: wintypes.dll ships in
+ *    every Madeira session already. */
+static void madeira_link_optin_dlls(NSFileManager *fm, NSString *prefix, NSString *sys32Dir,
+                                    NSString *bundlePath, BOOL use_arm64ec)
+{
+    const char *optList = getenv("MADEIRA_OPTIN_DLLS");
+    const char *wty = getenv("MADEIRA_WINTYPES");
+    BOOL off = !optList || !*optList || !strcmp(optList, "0") || !strcasecmp(optList, "off")
+               || !strcasecmp(optList, "no") || !strcasecmp(optList, "false");
+    NSString *ecDir = [bundlePath stringByAppendingPathComponent:@"arm64ec-windows"];
+    NSString *a64Dir = [bundlePath stringByAppendingPathComponent:@"aarch64-windows"];
+    NSString *sysx64 = [prefix stringByAppendingPathComponent:@"drive_c/windows/sysx64"];
+    NSArray<NSString *> *ecFiles = [fm contentsOfDirectoryAtPath:ecDir error:nil] ?: @[];
+    NSMutableSet<NSString *> *ecLower = [NSMutableSet setWithCapacity:ecFiles.count];
+    for (NSString *f in ecFiles) [ecLower addObject:f.lowercaseString];
+
+    if (wty && wty[0] == '1')
+        dprintf(STDERR_FILENO, "[optin-dlls] MADEIRA_WINTYPES=1: wintypes.dll %s (BCD's switch; nothing to do)\n",
+                [ecLower containsObject:@"wintypes.dll"] ? "is already in every session's farm" : "is NOT in this build");
+
+    NSMutableSet<NSString *> *wanted = [NSMutableSet set];
+    if (!off) {
+        for (NSString *part in [[NSString stringWithUTF8String:optList]
+                                   componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@",; "]]) {
+            NSString *n = part.lowercaseString;
+            if ([n hasSuffix:@".dll"]) n = [n substringToIndex:n.length - 4];
+            if (n.length) [wanted addObject:n];
+        }
+        /* BCD: these names bring the DLL they import. */
+        if ([wanted containsObject:@"evr"]) [wanted addObject:@"dxva2"];
+        if ([wanted containsObject:@"sfc"]) [wanted addObject:@"sfc_os"];
+        if ([wanted containsObject:@"icuin"]) [wanted addObject:@"icuuc"];
+    }
+
+    NSArray<NSString *> *optDirs = use_arm64ec ? @[ sysx64, sys32Dir ] : @[ sysx64 ];
+    for (NSString *file in ecFiles) {
+        NSString *lower = file.lowercaseString;
+        if (![lower hasSuffix:@"-optin.dll"]) continue;
+        NSString *name = [lower substringToIndex:lower.length - 10];
+        NSString *src = [ecDir stringByAppendingPathComponent:file];
+        NSString *dll = [name stringByAppendingString:@".dll"];
+        if ([wanted containsObject:name]) {
+            /* BCD (round 626): in an ARM64 session system32 holds the ARM64 set; a name with an ARM64EC file but no
+             * ARM64 one is found in system32 first by an x64 program, so the link goes there too. */
+            BOOL shadowed = !use_arm64ec && [ecLower containsObject:dll]
+                && ![fm fileExistsAtPath:[a64Dir stringByAppendingPathComponent:dll]];
+            int made = 0;
+            for (NSString *dir in (shadowed ? [optDirs arrayByAddingObject:sys32Dir] : optDirs)) {
+                NSString *dst = [dir stringByAppendingPathComponent:dll];
+                [fm removeItemAtPath:dst error:nil];
+                if ([fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil]) made++;
+            }
+            [wanted removeObject:name];
+            dprintf(STDERR_FILENO, "[optin-dlls] %s -> %s (%d links%s)\n", dll.UTF8String, file.UTF8String, made,
+                    shadowed ? "; also in system32" : "");
+        } else {
+            /* Not listed for this session: take away a link an earlier session made. The farm pass relinks a
+             * shipped <name>.dll every session; this covers names the farm does not ship. */
+            for (NSString *dir in @[ sysx64, sys32Dir ]) {
+                NSString *dst = [dir stringByAppendingPathComponent:dll];
+                NSString *to = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
+                if (to && [to.lastPathComponent.lowercaseString isEqualToString:lower]) {
+                    [fm removeItemAtPath:dst error:nil];
+                    dprintf(STDERR_FILENO, "[optin-dlls] removed %s link left by an earlier session\n", dll.UTF8String);
+                }
+            }
+        }
+    }
+
+    /* BCD (round 630): a game's own dbghelp.dll forwards MiniDumpWriteDump to dbgcore.dll; when the build has
+     * no dbgcore.dll, a game that lists dbgcore gets dbgcore.dll as a link to the shipped dbghelp.dll. */
+    {
+        NSString *dbghelp = [ecDir stringByAppendingPathComponent:@"dbghelp.dll"];
+        BOOL want = [wanted containsObject:@"dbgcore"] && ![ecLower containsObject:@"dbgcore.dll"]
+                    && [fm fileExistsAtPath:dbghelp];
+        for (NSString *dir in @[ sysx64, sys32Dir ]) {
+            NSString *dst = [dir stringByAppendingPathComponent:@"dbgcore.dll"];
+            NSString *to = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
+            if (want && [optDirs containsObject:dir]) {
+                [fm removeItemAtPath:dst error:nil];
+                [fm createSymbolicLinkAtPath:dst withDestinationPath:dbghelp error:nil];
+            } else if (to && [to isEqualToString:dbghelp]) [fm removeItemAtPath:dst error:nil];
+        }
+        if (want) {
+            [wanted removeObject:@"dbgcore"];
+            dprintf(STDERR_FILENO, "[optin-dlls] dbgcore.dll -> dbghelp.dll (answers a game's own dbghelp forwards)\n");
+        }
+    }
+
+    NSSet<NSString *> *patched = [NSSet setWithArray:@[ @"combase", @"kernelbase", @"dxdiagn", @"dcomp",
+                                                        @"sechost", @"opengl32", @"mfasfsrcsnk" ]];
+    for (NSString *name in wanted) {
+        NSString *dll = [name stringByAppendingString:@".dll"];
+        if ([patched containsObject:name])
+            dprintf(STDERR_FILENO, "[optin-dlls] %s: BCD runs a patched copy (%s-optin.dll) that this build does not "
+                    "have; the stock %s stays\n", name.UTF8String, name.UTF8String,
+                    [ecLower containsObject:dll] ? dll.UTF8String : "none");
+        else if ([ecLower containsObject:dll])
+            dprintf(STDERR_FILENO, "[optin-dlls] %s is already in every session's farm; nothing to do\n", dll.UTF8String);
+        else
+            dprintf(STDERR_FILENO, "[optin-dlls] %s is listed but this build ships neither %s nor %s-optin.dll\n",
+                    name.UTF8String, dll.UTF8String, name.UTF8String);
+    }
+}
+

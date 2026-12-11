@@ -1,0 +1,264 @@
+##### FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp line 24 (5 lines)
+<<<<<<< ours
+#include <cstdlib>
+=======
+#include <span>
+>>>>>>> theirs
+(patches of ours that touch this file: 0028-madeira-0.2.181-apply-all.patch)
+##### FEXCore/Source/Interface/Core/CPUBackend.cpp line 488 (178 lines)
+<<<<<<< ours
+=======
+  GuestToHostMap& GetLookupCache(const CodeBuffer& Buffer) {
+    return *Buffer.LookupCache;
+  }
+
+  CodeBuffer::CodeBuffer(size_t Size)
+    : AllocatedSize(Size) {
+    // Madeira no-JIT: the interpreter never runs code from a code buffer (it only keeps one for the lookup cache and
+    // IsAddressInCodeBuffer bookkeeping), and a no-JIT process cannot have executable memory: ask for plain RW.
+    const bool Exec = !FEXCore::CPU::InterpreterEnabled();
+    Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, Exec));
+#ifdef FEX_IOS_HOST
+    /* iOS-Madeira ml364: exec allocations come from the finite JIT pool, and
+     * ml363 died exactly here — the pool was exhausted (bump 858/896MB,
+     * freelist 0), VirtualAlloc returned garbage/NULL with LOGMAN_THROW
+     * compiled out, and ClearCache scribbled the detection string through a
+     * wild pointer on Chrome's GPU thread. Degrade before dying: halve the
+     * request down to 1MB (freelist gaps often satisfy small carves), and if
+     * even that fails force a fault at a recognizable address so the honest-
+     * fault pipeline reports it instead of a random-looking wild write. */
+    while (!Ptr && Size > 0x100000) {
+      Size >>= 1;
+      Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, Exec));
+    }
+    if (Ptr && Size != AllocatedSize) {
+      LogMan::Msg::EFmt("[code-buffer] rev=ml364 exec alloc degraded 0x{:x} -> 0x{:x} (pool pressure)", AllocatedSize, Size);
+      AllocatedSize = Size;
+    }
+    if (!Ptr) {
+      LogMan::Msg::EFmt("[code-buffer] rev=ml364 EXEC ALLOC FAILED even at 0x{:x} — JIT pool exhausted; forcing honest fault at 0xdead", Size);
+      *reinterpret_cast<volatile uint64_t*>(0xdeadULL) = Size;
+    }
+#endif
+    LOGMAN_THROW_A_FMT(!!Ptr, "Couldn't allocate code buffer");
+
+    // Protect the last page of the allocated buffer to trigger SIGSEGV on write access
+    uintptr_t LastPageAddr = AlignDown(reinterpret_cast<uintptr_t>(Ptr) + Size - 1, FEXCore::Utils::FEX_PAGE_SIZE);
+    if (!FEXCore::Allocator::VirtualProtect(reinterpret_cast<void*>(LastPageAddr), FEXCore::Utils::FEX_PAGE_SIZE,
+                                            FEXCore::Allocator::ProtectOptions::None)) {
+      LogMan::Msg::EFmt("Failed to mprotect last page of code buffer.");
+    }
+
+    FEXCore::Allocator::VirtualName("FEXMemJIT", reinterpret_cast<void*>(Ptr), Size);
+
+    // Huge-pages reduce the amount of iTLB misses dramatically when it works.
+    FEXCore::Allocator::VirtualTHPControl(reinterpret_cast<void*>(Ptr), Size, FEXCore::Allocator::THPControl::Enable);
+
+    LookupCache = fextl::make_unique<GuestToHostMap>();
+  }
+
+  CodeBuffer::~CodeBuffer() {
+    FEXCore::Allocator::VirtualFree(Ptr, AllocatedSize);
+  }
+
+#ifdef FEX_IOS_HOST
+  /* ml460 (#75): process-wide generation counter; read by the deferred-sweep
+   * trigger (Core.cpp) and the sweeper (Module.cpp) via IosCodeBufferGeneration. */
+  std::atomic<uint64_t> IosCodeBufferGenCounter {0};
+  uint64_t IosCodeBufferGeneration() {
+    return IosCodeBufferGenCounter.load(std::memory_order_acquire);
+  }
+#endif
+
+  auto CodeBufferManager::AllocateNew(size_t Size) -> fextl::shared_ptr<CodeBuffer> {
+#if defined(__linux__)
+// MDWE (Memory-Deny-Write-Execute) is a new Linux 6.3 feature.
+// It's equivalent to systemd's `MemoryDenyWriteExecute` but implemented entirely in the kernel.
+//
+// MDWE prevents applications from creating RWX memory mappings.
+// This prevents FEX from doing anything JIT related, as FEX uses RWX for JIT memory mappings.
+//
+// A potential workaround to make FEX work with MDWE is to call mprotect every time we need to write or modify code.
+// Alternatively, FEX could use a memory mirror where one half is mapped as RW and the other is RX.
+//
+// Once MDWE is enabled with the prctl, the feature is sealed and it can /NOT/ be turned off.
+//
+// Status of MDWE is queried through prctl using `PR_GET_MDWE`:
+// -1: The kernel doesn't support MDWE
+// 0: MDWE is supported but disabled
+// >0: MDWE is enabled, hence prohibiting RWX mappings
+#ifndef PR_GET_MDWE
+#define PR_GET_MDWE 66
+#endif
+    int MDWE = ::prctl(PR_GET_MDWE, 0, 0, 0, 0);
+    if (MDWE != -1 && MDWE != 0) {
+      LogMan::Msg::EFmt("MDWE was set to 0x{:x} which means FEX can't allocate executable memory", MDWE);
+    }
+#endif
+
+    auto Buffer = fextl::make_shared<CodeBuffer>(Size);
+
+#ifdef FEX_IOS_HOST
+    /* ml460 (#75): generation bookkeeping. prev_use_count at swap time is the
+     * direct pinning measurement — 1 (the manager) + one per thread still
+     * holding the outgoing generation. The counter drives the deferred sweep
+     * (Core.cpp CompileBlock tail -> Module.cpp IosMaybeSweepCodeBuffers). */
+    {
+      static std::atomic<int> GenLogCount {0};
+      long PrevUseCount = 0;
+      size_t PrevSize = 0;
+      {
+        std::scoped_lock lk {LatestMutex};
+        if (Latest) {
+          PrevUseCount = Latest.use_count();
+          PrevSize = Latest->AllocatedSize;
+        }
+        Latest = Buffer;
+        LatestOffset = 0;
+      }
+      const uint64_t Gen = IosCodeBufferGenCounter.fetch_add(1, std::memory_order_release) + 1;
+      if (GenLogCount.fetch_add(1, std::memory_order_relaxed) < 64) {
+        LogMan::Msg::EFmt("[gen] alloc#{} size=0x{:x} prev_size=0x{:x} prev_use_count={} rev=ml460", Gen, Size, PrevSize, PrevUseCount);
+      }
+    }
+#else
+    Latest = Buffer;
+    LatestOffset = 0;
+#endif
+
+    OnCodeBufferAllocated(Buffer);
+
+    return Buffer;
+  }
+
+  fextl::shared_ptr<CodeBuffer> CodeBufferManager::GetLatest() {
+#ifdef FEX_IOS_HOST
+    /* ml460: the sweeper reads Latest without CodeBufferWriteMutex; all reads
+     * and the AllocateNew assignment go through LatestMutex. First-allocation
+     * recursion is avoided by checking under the lock, allocating outside it
+     * (boot-time single-threaded in practice). */
+    {
+      std::scoped_lock lk {LatestMutex};
+      if (Latest) {
+        return Latest;
+      }
+    }
+    if (FEXCore::Config::Get_ENABLECODECACHINGWIP()) {
+      AllocateNew(MAX_CODE_SIZE);
+    } else {
+      AllocateNew(INITIAL_CODE_SIZE);
+    }
+    std::scoped_lock lk {LatestMutex};
+    return Latest;
+#else
+    if (!Latest) {
+      if (FEXCore::Config::Get_ENABLECODECACHINGWIP()) {
+        // Start with a larger code buffer to avoid resizes that would discard
+        // code loaded from caches
+        AllocateNew(MAX_CODE_SIZE);
+      } else {
+        AllocateNew(INITIAL_CODE_SIZE);
+      }
+    }
+    return Latest;
+#endif
+  }
+
+  fextl::shared_ptr<CodeBuffer> CodeBufferManager::StartLargerCodeBuffer() {
+    if (!Latest) {
+      // Allocate initial CodeBuffer and return it
+      return GetLatest();
+    }
+
+    auto NewCodeBufferSize = GetLatest()->AllocatedSize;
+#ifdef FEX_IOS_HOST
+    // ml1052: tail carves are fixed-size and never coalesce, so a 16->32->64->128
+    // ladder strands 112MB of odd-sized carves. A process that fills its first
+    // buffer is hot: go straight to the maximum (refusal halves it down).
+    NewCodeBufferSize = MAX_CODE_SIZE;
+#else
+    NewCodeBufferSize = std::min<size_t>(NewCodeBufferSize * 2, MAX_CODE_SIZE);
+#endif
+    return AllocateNew(NewCodeBufferSize);
+  }
+
+
+>>>>>>> theirs
+(patches of ours that touch this file: )
+##### Source/Windows/ARM64EC/Module.cpp line 1028 (25 lines)
+<<<<<<< ours
+#ifdef FEX_IOS_HOST
+static void IosAssertRecord(uint32_t Code, uint32_t EFlags, uint32_t LiveTF, const ARM64_NT_CONTEXT& Ctx); // madeira [assert-dump-2]
+#endif
+
+static void RaiseException(FEXCore::Core::InternalThreadState* Thread, const EXCEPTION_RECORD& Rec, ARM64_NT_CONTEXT& GuestContext) {
+  auto& Fault = Thread->CurrentFrame->SynchronousFaultData;
+=======
+// FromInterp (Madeira no-JIT): the fault came from the interpreter, whose guest state is already complete in the
+// frame (MadeiraInterpAbandon); the native registers hold nothing of the guest.
+static void RethrowGuestException(const EXCEPTION_RECORD& Rec, ARM64_NT_CONTEXT& Context, bool FromInterp = false) {
+  const auto& Config = SignalDelegator->GetConfig();
+  auto* Thread = GetCPUArea().ThreadState();
+  auto& Fault = Thread->CurrentFrame->SynchronousFaultData;
+  uint64_t GuestSp = FromInterp ? Thread->CurrentFrame->State.gregs[FEXCore::X86State::REG_RSP] :
+                                  Context.X[Config.SRAGPRMapping[static_cast<size_t>(FEXCore::X86State::REG_RSP)]];
+  auto* Args = reinterpret_cast<KiUserExceptionDispatcherStackLayout*>(FEXCore::AlignDown(GuestSp, 64)) - 1;
+
+  LogMan::Msg::DFmt("Reconstructing context");
+  if (!FromInterp && !IsDispatcherAddress(Context.Pc)) {
+    ReconstructThreadState(Thread, Context);
+  }
+  Args->Context = StoreStateToPackedECContext(Thread, Context.Fpcr, Context.Fpsr);
+  LogMan::Msg::DFmt("pc: {:X} rip: {:X}", Context.Pc, Args->Context.Pc);
+>>>>>>> theirs
+##### Source/Windows/ARM64EC/Module.cpp line 2661 (29 lines)
+<<<<<<< ours
+  if (NativeContext->Pc == reinterpret_cast<uint64_t>(&FEXCore::Assert::ForcedAssert)) {
+    LogMan::Msg::DFmt("FEX: Forced assert");
+    NtTerminateProcess(NtCurrentProcess(), 0x42);
+  }
+=======
+#ifdef FEX_IOS_HOST
+  if (IosNoJitInterp) {
+    uint64_t GuestRip = 0;
+    if (MadeiraInterpInGuest(Thread, &GuestRip)) {
+      // Madeira no-JIT: a fault while the interpreter runs guest code is the guest's (a memory access of the
+      // instruction at GuestRip, or a Break op's deliberate access with FaultToTopAndGeneratedException set).
+      // The interpreter keeps the guest registers in the frame; sync its flags there, drop its C++ frames (the
+      // next entry starts from the frame on a fresh emulator stack) and raise it to the guest, as the JIT does.
+      MadeiraInterpAbandon(Thread);
+      if (!Thread->CurrentFrame->SynchronousFaultData.FaultToTopAndGeneratedException) {
+        Thread->CurrentFrame->State.rip = GuestRip;
+      }
+      static std::atomic<uint32_t> InterpFaultCount {0};
+      if (InterpFaultCount.fetch_add(1, std::memory_order_relaxed) < 32) {
+        LogMan::Msg::EFmt("[nojit-x64] guest exception {:X} at rip {:X} (interpreter pc {:X}), raised to the guest",
+                          Exception->ExceptionCode, Thread->CurrentFrame->State.rip, NativeContext->Pc);
+      }
+      Exception::RethrowGuestException(*Exception, *NativeContext, true);
+      return true;
+    }
+  }
+#endif
+>>>>>>> theirs
+##### Source/Windows/ARM64EC/Module.cpp line 3802 (19 lines)
+<<<<<<< ours
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, SuspendDoorbell) == 1328, "IOS_FRAME_SUSPEND_DOORBELL in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosCpuArea) == 3936, "IOS_FRAME_CPU_AREA in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosXpCallCount) == 3944, "IOS_FRAME_XP_COUNT in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosAliasHint) == 3952, "IOS_FRAME_ALIAS_HINT in Module.S");
+=======
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, SuspendDoorbell) == 1512, "IOS_FRAME_SUSPEND_DOORBELL in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.rip) == 0x18, "NOJIT_FRAME_RIP in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.gregs) == 0x20, "NOJIT_FRAME_GREGS in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.xmm.sse.data) == 0x1c0, "NOJIT_FRAME_XMM in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, State.flags[24]) == 0x408, "NOJIT_FRAME_NZCV in Module.S");
+  static_assert(FEXCore::X86State::REG_RAX == 0 && FEXCore::X86State::REG_RCX == 1 && FEXCore::X86State::REG_RDX == 2 &&
+                FEXCore::X86State::REG_RBX == 3 && FEXCore::X86State::REG_RSP == 4 && FEXCore::X86State::REG_RBP == 5 &&
+                FEXCore::X86State::REG_RSI == 6 && FEXCore::X86State::REG_RDI == 7 && FEXCore::X86State::REG_R8 == 8 &&
+                FEXCore::X86State::REG_R15 == 15, "gregs order used by InterpEnterEC in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosCpuArea) == 4080, "IOS_FRAME_CPU_AREA in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosXpCallCount) == 4088, "IOS_FRAME_XP_COUNT in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosAliasHint) == 4096, "IOS_FRAME_ALIAS_HINT in Module.S");
+>>>>>>> theirs
+(patches of ours that touch this file: 0003-windows-skip-own-code-flushes-under-the-invalidation-lock.patch, 0005-windows-ios-section-views.patch, 0007-windows-ios-jit-inval.patch, 0008-windows-ios-assert-dump.patch, 0009-windows-ios-assert-dump-2.patch, 0014-windows-ios-x87-ctx.patch, 0015-windows-ios-df-ctx.patch, 0016-fexcore-crashmailer-dump.patch, 0022-fexcore-getctx-guest.patch, 0023-fexcore-crashmailer-exit-probe-2.patch, 0024-fexcore-pfaf-int3-2.patch, 0025-windows-ios-halo-mcc-exit-ring.patch, 0026-fexcore-sigbus-diag.patch, 0027-windows-ios-fo4-alias-table-1024.patch, 0028-madeira-0.2.181-apply-all.patch, 0030-madeira-0.2.183-vmeta-load-fence.patch, 0032-windows-ios-smc-simd-store-pair.patch, 0036-windows-exec-track-armada.patch)

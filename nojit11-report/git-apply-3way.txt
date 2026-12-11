@@ -1,0 +1,35 @@
+$ git apply -3 --whitespace=nowarn nojit-x64-interp.patch   (copy of our tree, with the 1dc6ed49+0001 blobs available)
+Applied patch to 'FEXCore/Source/CMakeLists.txt' cleanly.
+Applied patch to 'FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp' with conflicts.
+Applied patch to 'FEXCore/Source/Interface/Core/CPUBackend.cpp' with conflicts.
+Applied patch to 'FEXCore/Source/Interface/Core/Core.cpp' cleanly.
+Falling back to direct application...
+Falling back to direct application...
+Falling back to direct application...
+Falling back to direct application...
+Falling back to direct application...
+Falling back to direct application...
+Falling back to direct application...
+Applied patch to 'Source/Windows/ARM64EC/CMakeLists.txt' cleanly.
+Applied patch to 'Source/Windows/ARM64EC/Module.S' cleanly.
+Applied patch to 'Source/Windows/ARM64EC/Module.cpp' with conflicts.
+U FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+U FEXCore/Source/Interface/Core/CPUBackend.cpp
+U Source/Windows/ARM64EC/Module.cpp
+exit 1
+
+$ git status --short
+M  FEXCore/Source/CMakeLists.txt
+UU FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+UU FEXCore/Source/Interface/Core/CPUBackend.cpp
+M  FEXCore/Source/Interface/Core/Core.cpp
+A  FEXCore/Source/Interface/Core/Interp/InterpAccess.h
+A  FEXCore/Source/Interface/Core/Interp/InterpCore.cpp
+A  FEXCore/Source/Interface/Core/Interp/InterpCore.h
+A  FEXCore/Source/Interface/Core/Interp/InterpExec.cpp
+A  FEXCore/Source/Interface/Core/Interp/InterpFallback.cpp
+A  FEXCore/Source/Interface/Core/Interp/InterpHelpers.h
+A  FEXCore/Source/Interface/Core/Interp/InterpVector.cpp
+M  Source/Windows/ARM64EC/CMakeLists.txt
+M  Source/Windows/ARM64EC/Module.S
+UU Source/Windows/ARM64EC/Module.cpp

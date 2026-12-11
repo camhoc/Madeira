@@ -1,0 +1,10 @@
+$ git -C FEX apply --check nojit-x64-interp.patch   (our tree: a43e0b91 + build/fex-patches applied)
+error: patch failed: FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp:20
+error: FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp: patch does not apply
+error: patch failed: FEXCore/Source/Interface/Core/CPUBackend.cpp:507
+error: FEXCore/Source/Interface/Core/CPUBackend.cpp: patch does not apply
+error: patch failed: FEXCore/Source/Interface/Core/Core.cpp:461
+error: FEXCore/Source/Interface/Core/Core.cpp: patch does not apply
+error: patch failed: Source/Windows/ARM64EC/Module.cpp:136
+error: Source/Windows/ARM64EC/Module.cpp: patch does not apply
+exit 1

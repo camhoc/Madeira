@@ -1,0 +1,93 @@
+FEX state of NoJIT 10 / test/nojit-11 on the PC
+FEX HEAD: a43e0b919bf0d44ce4e5e30fee50b436db56da0a  (2026-11-21)
+patch was made on: 1dc6ed49 (merge-base with ours; ours is 1010 commits ahead)
+FEX HEAD on the fork's branches: 
+remotes of the FEX submodule: fork https://github.com/camhoc/FEX.git origin https://github.com/willfaust/FEX.git 
+FEX tree path on the PC: WSL Ubuntu, /home/cam/Madeira/FEX (working tree: 44 changed/new paths on top of HEAD)
+CpuStateFrame: FEXCore/include/FEXCore/Core/CoreState.h (copied whole as CoreState.h.txt)
+Offsets our Module.S / Module.cpp assert: SuspendDoorbell 1328, IosCpuArea 3936, IosXpCallCount 3944, IosAliasHint 3952
+
+build/fex-patches (37, in the Madeira repo on test/nojit-10):
+0001-windows-ios-smc-traps-per-16k-host-page.patch
+0002-windows-skip-own-memory-notifications-during-invalidation.patch
+0003-windows-skip-own-code-flushes-under-the-invalidation-lock.patch
+0004-windows-ios-mono-miss-store-outside-the-invalidation-lock.patch
+0005-windows-ios-section-views.patch
+0006-windows-ios-fo4-alias-miss-probe.patch
+0007-windows-ios-jit-inval.patch
+0008-windows-ios-assert-dump.patch
+0009-windows-ios-assert-dump-2.patch
+0010-fexcore-intel-flags.patch
+0011-windows-ios-term-trace.patch
+0012-fexcore-pop-rsp-fault.patch
+0013-fexcore-x87-flags.patch
+0014-windows-ios-x87-ctx.patch
+0015-windows-ios-df-ctx.patch
+0016-fexcore-crashmailer-dump.patch
+0017-fexcore-kuser-rebase.patch
+0018-fexcore-cpu-identity.patch
+0019-fexcore-code-buffer-big.patch
+0020-fexcore-multiblock-fault-rip.patch
+0021-fexcore-cpu-identity-2.patch
+0022-fexcore-getctx-guest.patch
+0023-fexcore-crashmailer-exit-probe-2.patch
+0024-fexcore-pfaf-int3-2.patch
+0025-windows-ios-halo-mcc-exit-ring.patch
+0026-fexcore-sigbus-diag.patch
+0027-windows-ios-fo4-alias-table-1024.patch
+0028-madeira-0.2.181-apply-all.patch
+0029-fexcore-atomic-byte.patch
+0030-madeira-0.2.183-vmeta-load-fence.patch
+0031-fexcore-pool-hole-alias.patch
+0032-windows-ios-smc-simd-store-pair.patch
+0033-windows-ios-smc-generic-simd-store.patch
+0034-fexcore-repne-bsf-bsr.patch
+0035-fexcore-partial-size.patch
+0036-windows-exec-track-armada.patch
+0037-fexcore-aot-diskcache.patch
+
+changed/new paths in the working tree:
+ M FEXCore/Source/CMakeLists.txt
+ M FEXCore/Source/Interface/Config/Config.json.in
+ M FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+ M FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h
+ M FEXCore/Source/Interface/Core/CPUID.cpp
+ M FEXCore/Source/Interface/Core/CPUID.h
+ M FEXCore/Source/Interface/Core/Core.cpp
+ M FEXCore/Source/Interface/Core/DiskCache.cpp
+ M FEXCore/Source/Interface/Core/DiskCache.h
+ M FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+ M FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.h
+ M FEXCore/Source/Interface/Core/Frontend.cpp
+ M FEXCore/Source/Interface/Core/Frontend.h
+ A FEXCore/Source/Interface/Core/IosMultiblock.h
+ M FEXCore/Source/Interface/Core/JIT/ALUOps.cpp
+ M FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp
+ M FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+ M FEXCore/Source/Interface/Core/JIT/JIT.cpp
+ M FEXCore/Source/Interface/Core/JIT/JITClass.h
+ M FEXCore/Source/Interface/Core/LookupCache.h
+ M FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+ M FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+ M FEXCore/Source/Interface/Core/OpcodeDispatcher/AVX_128.cpp
+ M FEXCore/Source/Interface/Core/OpcodeDispatcher/Flags.cpp
+ M FEXCore/Source/Interface/Core/OpcodeDispatcher/SecondaryTables.h
+ M FEXCore/Source/Interface/Core/OpcodeDispatcher/X87.cpp
+ M FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+ M FEXCore/Source/Interface/Core/X86Tables/SecondaryTables.cpp
+ M FEXCore/Source/Utils/ArchHelpers/Arm64.cpp
+ M FEXCore/include/FEXCore/Core/CoreState.h
+ M FEXCore/include/FEXCore/Utils/ArchHelpers/Arm64.h
+ M LICENSE-MADEIRA.md
+ M Source/Windows/ARM64EC/IosJitAlias.cpp
+ M Source/Windows/ARM64EC/Module.S
+ M Source/Windows/ARM64EC/Module.cpp
+ M Source/Windows/ARM64EC/libarm64ecfex_ios.def
+ M Source/Windows/Common/CPUFeatures.cpp
+ M Source/Windows/Common/CallRetStack.h
+ M Source/Windows/Common/Exception.h
+ M Source/Windows/Common/InvalidationTracker.cpp
+ M Source/Windows/Common/InvalidationTracker.h
+ M Source/Windows/Common/TSOHandlerConfig.h
+ M Source/Windows/WOW64/IosMonoBridge.cpp
+ M Source/Windows/WOW64/Module.cpp

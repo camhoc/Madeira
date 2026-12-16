@@ -79,15 +79,15 @@ require('func rerun() { open(reason: "settings", since: 0) }' in model,
 opener = block(model, 'private func open(reason: String, since: Int)')
 require('LibraryModel.shared.current == nil' in opener and 'wine_process_is_running() == 0' in opener and 'guard available' in opener,
         'setup never opens over a running session, or with nothing to set up')
-require('OnboardingRules.steps(signIn: SteamSignIn.isEnabled, dock: MadeiraDock.enabled, localDevVPN: offerLocalDevVPN,\n'
+require('OnboardingRules.steps(signIn: SteamSignIn.isEnabled, dock: MadeiraDock.enabled, loopbackVPN: offerLoopbackVPN,\n'
         '                              wineMono: offerWineMono, vcRedist: offerVCRedist, since: since)' in model,
-        'the pages follow the sign-in and Dock switches, whether LocalDevVPN, Wine Mono and the VC++ runtime are here, and the revision seen')
+        'the pages follow the sign-in and Dock switches, whether WireGuard, Wine Mono and the VC++ runtime are here, and the revision seen')
 require(block(model, 'private static func vcRedistOffered()').count('VCRedistModel.enabled') == 1
         and 'offerVCRedist = Self.vcRedistOffered()' in opener,
         "the Visual C++ page follows its switch and the prefix's registry, decided when setup opens")
-require(opener.index('offerLocalDevVPN = !LocalDevVPN.isInstalled') < opener.index('[onboarding] shown')
+require(opener.index('offerLoopbackVPN = !WireGuardLoopback.isInstalled') < opener.index('[onboarding] shown')
         and opener.index('offerWineMono = !WineMonoModel.available') < opener.index('[onboarding] shown'),
-        "LocalDevVPN's and Wine Mono's pages are decided once, when setup opens, so installing on the way does not renumber the steps")
+        "WireGuard's and Wine Mono's pages are decided once, when setup opens, so installing on the way does not renumber the steps")
 stamp = 'UserDefaults.standard.set(OnboardingRules.revision, forKey: OnboardingRules.revisionKey)'
 require(model.count(stamp) == 2 and stamp in block(model, 'func finish()') and stamp in block(model, 'func skip()')
         and 'removeObject' not in onboarding and 'set(false' not in onboarding and 'set(0' not in onboarding,
@@ -130,13 +130,18 @@ require('pairing.cancel()' in block(view, 'private func leaveGuide'), 'JIT: leav
 require("secondary(\"I'll do this later\") { model.next() }" in choices, 'JIT: visible defer choice')
 require('jit.importPairingFile(url)' in view and 'jit.method = .builtIn' in view,
         'JIT: validated import selects Built-in StikJIT through the coordinator')
-ldv_page = block(view, 'private var localDevVPNPage')
-require('UIApplication.shared.open(LocalDevVPN.appStore)' in ldv_page and "secondary(\"I'll do this later\") { model.next() }" in ldv_page
-        and 'if localDevVPNInstalled' in ldv_page and 'case .localDevVPN: localDevVPNPage' in view,
-        "LocalDevVPN's page sends a missing LocalDevVPN to the App Store, and can be skipped")
-require('if phase == .active { localDevVPNInstalled = LocalDevVPN.isInstalled }' in view
-        and 'UIApplication.shared.canOpenURL(URL(string: "localdevvpn://")!)' in (app / 'JITSetup.swift').read_text(),
-        'LocalDevVPN is checked with canOpenURL (nothing opens), again whenever Madeira comes back to the front')
+lbp_page = block(view, 'private var loopbackVPNPage')
+require('UIApplication.shared.open(WireGuardLoopback.appStore)' in lbp_page
+        and 'WireGuardLoopback.presentConfig()' in lbp_page
+        and "secondary(\"I'll do this later\") { model.next() }" in lbp_page
+        and 'if loopbackVPNUp' in lbp_page and 'case .loopbackVPN: loopbackVPNPage' in view,
+        "WireGuard's page sends a missing WireGuard to the App Store, shares the profile once installed, "
+        "celebrates a tunnel that is already on, and can be skipped")
+require('if phase == .active {\n                wireGuardInstalled = WireGuardLoopback.isInstalled\n'
+        '                loopbackVPNUp = LoopbackProbe.vpnInterfaceUp\n            }' in view
+        and 'UIApplication.shared.canOpenURL(URL(string: "wireguard://")!)' in (app / 'JITSetup.swift').read_text(),
+        'WireGuard and the tunnel are checked with canOpenURL and the route (nothing opens), '
+        'again whenever Madeira comes back to the front')
 require('onTapGesture' not in onboarding, 'no hidden gestures')
 require('dock.prepareClient()' in block(view, 'private var dockClientPage'), "components through Dock's verified download")
 
@@ -211,23 +216,23 @@ import Foundation
         expect(R.steps(signIn: true, dock: false) == [.welcome, .jit, .signIn, .done],
                "without Dock: JIT and sign-in, no components page")
         expect(R.steps(signIn: false, dock: true) == full, "Dock keeps the sign-in page after JIT (it needs a sign-in)")
-        expect(R.steps(signIn: true, dock: true, localDevVPN: true) == [.welcome, .localDevVPN, .jit, .signIn, .dockClient, .done]
-               && R.steps(signIn: false, dock: false, localDevVPN: true) == [.welcome, .localDevVPN, .jit, .done],
-               "LocalDevVPN missing: its page comes first, before JIT")
-        expect(R.position(of: .localDevVPN, in: [.welcome, .localDevVPN, .jit, .done])! == (1, 2)
-               && R.Step.localDevVPN.rawValue == "localdevvpn", "LocalDevVPN's page counts as step 1")
+        expect(R.steps(signIn: true, dock: true, loopbackVPN: true) == [.welcome, .loopbackVPN, .jit, .signIn, .dockClient, .done]
+               && R.steps(signIn: false, dock: false, loopbackVPN: true) == [.welcome, .loopbackVPN, .jit, .done],
+               "WireGuard missing: its page comes first, before JIT")
+        expect(R.position(of: .loopbackVPN, in: [.welcome, .loopbackVPN, .jit, .done])! == (1, 2)
+               && R.Step.loopbackVPN.rawValue == "loopback-vpn", "WireGuard's page counts as step 1")
         expect(R.steps(signIn: false, dock: false) == [.welcome, .jit, .done],
                "JIT remains when Steam setup is unavailable")
         // Wine Mono (revision 3): offered when this device has none, before done; after an
         // update from revision 2 only it is shown.
         expect(R.Step.wineMono.rawValue == "wine-mono" && R.Step.wineMono.introduced == 3
-               && R.Step.localDevVPN.introduced == 2 && R.Step.jit.introduced == 1, "revision 3 adds Wine Mono")
+               && R.Step.loopbackVPN.introduced == 5 && R.Step.jit.introduced == 1, "revision 3 adds Wine Mono")
         expect(R.steps(signIn: true, dock: true, wineMono: true) == [.welcome, .jit, .signIn, .dockClient, .wineMono, .done],
                "Wine Mono's page comes last, before done")
         // The Visual C++ runtime (revision 4): offered while the prefix lacks it, after Wine
         // Mono; after an update from revision 3 only it is shown.
-        expect(R.revision == 4 && R.Step.vcRedist.rawValue == "vc-redist" && R.Step.vcRedist.introduced == 4,
-               "revision 4 adds the Visual C++ runtime")
+        expect(R.revision == 5 && R.Step.vcRedist.rawValue == "vc-redist" && R.Step.vcRedist.introduced == 4,
+               "revision 4 adds the Visual C++ runtime; revision 5 the WireGuard page")
         expect(R.steps(signIn: true, dock: true, wineMono: true, vcRedist: true)
                    == [.welcome, .jit, .signIn, .dockClient, .wineMono, .vcRedist, .done]
                && R.steps(signIn: false, dock: false, vcRedist: true) == [.welcome, .jit, .vcRedist, .done],
@@ -236,8 +241,8 @@ import Foundation
                && R.steps(signIn: true, dock: true, wineMono: true, vcRedist: false, since: 3) == [.welcome, .done]
                && R.hasSetup([.welcome, .vcRedist, .done]) && !R.hasSetup([.welcome, .done]),
                "an update from revision 3 shows setup only when the runtime is missing")
-        expect(R.steps(signIn: true, dock: true, localDevVPN: true, wineMono: true, since: 2) == [.welcome, .wineMono, .done]
-               && R.steps(signIn: true, dock: true, localDevVPN: true, wineMono: true, since: 1) == [.welcome, .localDevVPN, .wineMono, .done],
+        expect(R.steps(signIn: true, dock: true, loopbackVPN: true, wineMono: true, since: 5) == [.welcome, .done]
+               && R.steps(signIn: true, dock: true, loopbackVPN: true, wineMono: true, since: 4) == [.welcome, .loopbackVPN, .done],
                "after an update only the pages added since the revision seen")
         expect(!R.shouldShow(seen: 2, enabled: true, steps: R.steps(signIn: true, dock: true, wineMono: false, since: 2))
                && R.shouldShow(seen: 2, enabled: true, steps: R.steps(signIn: true, dock: true, wineMono: true, since: 2))
@@ -304,27 +309,31 @@ import Foundation
     }
 }
 '''
-with tempfile.TemporaryDirectory(prefix='madeira-onboarding-check-') as tmp:
-    folder = Path(tmp)
-    (folder / 'Rules.swift').write_text('import Foundation\n' + rules)
-    (folder / 'Checks.swift').write_text(checks)
-    home = folder / 'home'
-    home.mkdir()
-    exe = folder / 'check'
-    build = subprocess.run([SWIFTC, '-parse-as-library', '-swift-version', '5', '-o', str(exe),
-                            str(folder / 'Rules.swift'), str(app / 'MadeiraConfig.swift'), str(folder / 'Checks.swift')],
-                           capture_output=True, text=True)
-    require(build.returncode == 0, 'production onboarding rules and MadeiraConfig compile on the host')
-    if build.returncode:
-        sys.stdout.write(build.stderr[-4000:])
-    else:
-        env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
-        env.pop('MADEIRA_ONBOARDING', None)
-        run = subprocess.run([str(exe)], env=env, capture_output=True, text=True)
-        sys.stdout.write(run.stdout)
-        if run.returncode:
-            sys.stdout.write(run.stderr[-4000:])
-        require(run.returncode == 0, 'onboarding rule checks pass')
+swiftc = SWIFTC if Path(SWIFTC).exists() else shutil.which('swiftc')
+if not swiftc:
+    print('note: swiftc unavailable; the compiled onboarding rule checks will run in macOS CI')
+else:
+    with tempfile.TemporaryDirectory(prefix='madeira-onboarding-check-') as tmp:
+        folder = Path(tmp)
+        (folder / 'Rules.swift').write_text('import Foundation\n' + rules)
+        (folder / 'Checks.swift').write_text(checks)
+        home = folder / 'home'
+        home.mkdir()
+        exe = folder / 'check'
+        build = subprocess.run([swiftc, '-parse-as-library', '-swift-version', '5', '-o', str(exe),
+                                str(folder / 'Rules.swift'), str(app / 'MadeiraConfig.swift'), str(folder / 'Checks.swift')],
+                               capture_output=True, text=True)
+        require(build.returncode == 0, 'production onboarding rules and MadeiraConfig compile on the host')
+        if build.returncode:
+            sys.stdout.write(build.stderr[-4000:])
+        else:
+            env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
+            env.pop('MADEIRA_ONBOARDING', None)
+            run = subprocess.run([str(exe)], env=env, capture_output=True, text=True)
+            sys.stdout.write(run.stdout)
+            if run.returncode:
+                sys.stdout.write(run.stderr[-4000:])
+            require(run.returncode == 0, 'onboarding rule checks pass')
 
 if failures:
     print(f'check-onboarding: {failures} FAILED')

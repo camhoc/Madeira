@@ -22,6 +22,10 @@ struct MadeiraApp: App {
         if SigningRefresh.enabled { SigningAccountStore.takeIn() }
         // Use one profile before Wine or Steam Cloud reads the prefix.
         ProfileUnification.run()
+        // Answer the JIT tunnel's packets at 127.0.0.1:51820 (build/rppairing-ios,
+        // src/wireguard.rs): the WireGuard loopback is then ready whenever JIT or the
+        // signing refresh needs it (JITSetup.swift, SigningRefresh.swift).
+        WireGuardLoopback.startResponder()
         // Games and downloads keep going when Madeira leaves the screen (BackgroundRun.swift).
         BackgroundRun.shared.start()
         // Read the cached library before the first grid page is built.
@@ -37,16 +41,14 @@ struct MadeiraApp: App {
                     ExternalDrives.shared.mountAll()
                     GamepadInput.shared.start()
                     HardwareInput.shared.start()
-                    JITNetworkShortcut.shared.restoreLeftover()   // also starts its network path monitor
                     WineGeckoModel.shared.installAutomatically()  // on Wi-Fi, so Wine never asks (WineGecko.swift)
                     AchievementWatcher.shared.start()             // unlock banners from Steam's stats files (SteamAchievements.swift)
                     ClaudeHelp.install()                          // the fixes guide beside madeira-log.txt (ClaudeHelp.swift)
                 }
-                // madeira://jit-network/... (the Madeira JIT shortcut returning, JITNetwork.swift),
-                // else a shared game setup (a .madeirasetup file or madeira://setup?d=..., GameSetupShare.swift),
+                // A shared game setup (a .madeirasetup file or madeira://setup?d=..., GameSetupShare.swift),
                 // else madeira://play?exe=... (Home Screen shortcuts, SavesAndShortcuts.swift).
                 .onOpenURL { url in
-                    if JITNetworkShortcut.shared.handle(url) || GameSetupInbox.shared.handle(url) { return }
+                    if GameSetupInbox.shared.handle(url) { return }
                     ShortcutRouter.shared.handle(url)
                 }
         }

@@ -11,7 +11,7 @@ enum StikJITHelper {
         case scriptMissing
         case invalidRequest
         case unavailable
-        case timedOut
+        case timedOut(String)
 
         var errorDescription: String? {
             switch self {
@@ -21,8 +21,8 @@ enum StikJITHelper {
                 return "Madeira could not create the StikDebug request."
             case .unavailable:
                 return "StikDebug is not installed. Install it, or configure Built-in StikJIT."
-            case .timedOut:
-                return "StikDebug did not attach to Madeira within 90 seconds. Check its pairing file and LocalDevVPN, then try again."
+            case .timedOut(let subject):
+                return "\(subject) did not attach to Madeira within 90 seconds. Check its pairing file and the WireGuard loopback, then try again."
             }
         }
     }
@@ -84,6 +84,7 @@ enum StikJITHelper {
     /// sticky CS_DEBUGGED flag and a live debugger that can answer Madeira's BRK.
     @discardableResult
     static func waitForDebugger(timeout: TimeInterval = 90,
+                                subject: String = "StikDebug",
                                 completion: @escaping (Result<Void, Error>) -> Void) -> Timer {
         let deadline = Date().addingTimeInterval(timeout)
         let timer = Timer(timeInterval: 0.5, repeats: true) { timer in
@@ -93,8 +94,9 @@ enum StikJITHelper {
                 completion(.success(()))
             } else if Date() >= deadline {
                 timer.invalidate()
-                LogStore.shared.log(RequestError.timedOut.localizedDescription, level: .error)
-                completion(.failure(RequestError.timedOut))
+                let failure = RequestError.timedOut(subject)
+                LogStore.shared.log(failure.localizedDescription, level: .error)
+                completion(.failure(failure))
             }
         }
         RunLoop.main.add(timer, forMode: .common)

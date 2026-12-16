@@ -153,7 +153,7 @@ require(all(f'"{feature}"' in cargo for feature in ['remote_pairing', 'tunnel_tc
 call = block(signing, 'nonisolated private static func install(')
 require('LoopbackProbe.address, devicePort' in call and 'static let devicePort: UInt16 = 49152' in signing
         and 'DispatchQueue.global(' in call and 'madeira_rppairing_string_free(message)' in call,
-        'Madeira installs it at LocalDevVPN\'s address, off the main thread')
+        'Madeira installs it at the loopback\'s device address (10.7.0.1), off the main thread')
 
 # ------------------------------------------------------------------ when it runs
 refresh = block(signing, 'func refresh(automatic: Bool = false)')

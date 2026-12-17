@@ -1062,8 +1062,13 @@ final class LibraryModel: ObservableObject {
         var status: UInt32 = 0
         guard wine_crash_exit_status(&status) != 0 else { return nil }
         LogStore.shared.log("[exit-report] status=0x\(String(status, radix: 16))")
+        let code = "0x\(String(status, radix: 16, uppercase: true))"
+        // Plain words next to the code (CrashWords, LogSummary.swift); off: env.MADEIRA_CRASH_WORDS = 0.
+        if let plain = CrashWords.plain(status), let name = CrashWords.name(status) {
+            return "The game stopped with Windows error \(code) (\(name)).\n\n\(plain)\n\nExport the diagnostic log to report it."
+        }
         let kind = status == 0xC0000005 ? " (memory access violation)" : status == 0xC0000017 ? " (out of memory)" : ""
-        return "The game stopped with Windows error 0x\(String(status, radix: 16, uppercase: true))\(kind). Export the diagnostic log to report it."
+        return "The game stopped with Windows error \(code)\(kind). Export the diagnostic log to report it."
     }
     /// A game in a Madeira Dock session asked Steam to start another game (steam://run/<App ID>;
     /// ntdll refused steam.exe and reported it, WineProcessBridge.m): the next app run starts that

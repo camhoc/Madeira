@@ -302,12 +302,19 @@ enum LogSummary {
         for m in f.missing where m.status == "c0000017" {
             problems.append("\(m.name) could not be loaded: out of memory" + (m.program.map { " (in \($0))" } ?? "") + ".")
         }
-        if let report = f.exitReport { problems.append("The program stopped with Windows error \(report).") }
+        if let report = f.exitReport {
+            // The log line is "[exit-report] status=0xc0000005".
+            let hex = report.hasPrefix("0x") ? String(report.dropFirst(2)) : report
+            let words = UInt32(hex.prefix { $0.isHexDigit }, radix: 16).flatMap { code in
+                CrashWords.oneLine(code).map { " (\(CrashWords.name(code) ?? "")). \($0)" } }
+            problems.append("The program stopped with Windows error \(report)" + (words ?? "."))
+        }
         if f.handedToSteam, f.dock.isEmpty {
             problems.append("The game started Steam and closed itself: it only runs when Steam starts it. Start it with Madeira Dock (Game details > Steam > Start with).")
         }
         for crash in f.crashes {
             problems.append("\(crash.program ?? "A program") crashed: \(crash.what) at address \(crash.address)."
+                            + (CrashWords.pageFault(crash.what).map { " " + $0 } ?? "")
                             + " Searching the address with the game's name often finds a known fix.")
         }
         if f.madeiraEnded, f.execRefused {
@@ -332,7 +339,9 @@ enum LogSummary {
             for p in ends {
                 let code = p.exitCode!
                 let words = code == 0 ? "exit code 0 (normal)" : code >= 0xC0000000
-                    ? String(format: "Windows error 0x%08X", code) + (LogSummary.errorMeanings[code].map { " (\($0))" } ?? "")
+                    ? String(format: "Windows error 0x%08X", code)
+                        + (CrashWords.oneLine(code).map { " (\(CrashWords.name(code) ?? "")). \($0)" }
+                           ?? LogSummary.errorMeanings[code].map { " (\($0))" } ?? "")
                     : "exit code \(code)"
                 out.append("  \(p.image) ended itself with \(words)" + (p.endedAt.map { " around \($0)" } ?? ""))
             }
@@ -479,5 +488,130 @@ enum LogSummary {
         let after = rest.dropFirst(a.count)
         guard after.hasPrefix("/0x") else { return (used, 0) }
         return (used, UInt64(after.dropFirst(3).prefix { $0.isHexDigit }, radix: 16) ?? 0)
+    }
+}
+
+/// Plain words for Windows crash codes and Wine's "Unhandled page fault" lines,
+/// shown NEXT TO the code (never instead of it), so a player who sees
+/// "0xC0000005" knows roughly what happened and does not panic.
+///
+/// A code says HOW a program stopped, not WHY: every "Probably" here is the usual
+/// cause, never a proven one. Codes: Microsoft's NTSTATUS list (MS-ERREF 2.3.1,
+/// learn.microsoft.com/openspecs/windows_protocols/ms-erref) and Wine's ntstatus.h.
+///
+/// Off: env.MADEIRA_CRASH_WORDS = 0 (back to the code with its old short name).
+enum CrashWords {
+    static var enabled: Bool { MadeiraConfig.flag("MADEIRA_CRASH_WORDS") }
+
+    struct Entry {
+        let name: String      // the code's usual short name, e.g. "access violation"
+        let meaning: String   // what it means, in plain words
+        let probably: String  // the usual cause, worded as a guess
+    }
+
+    static let table: [UInt32: Entry] = [
+        0xC0000005: Entry(name: "access violation",
+                          meaning: "The game tried to use a part of memory it isn't allowed to. This is the most common crash code: it says how the game stopped, not why.",
+                          probably: "a mod or add-on, a missing or damaged game file, or something Madeira can't run correctly yet."),
+        0xC0000006: Entry(name: "in-page error",
+                          meaning: "The game couldn't read part of one of its files from storage.",
+                          probably: "an external drive that was unplugged, went to sleep or is too slow."),
+        0xC000001D: Entry(name: "illegal instruction",
+                          meaning: "The game used a processor instruction that Madeira couldn't run.",
+                          probably: "the game needs AVX. Try Game details > Compatibility > AVX and AVX2."),
+        0xC0000096: Entry(name: "privileged instruction",
+                          meaning: "The game tried a step that only Windows itself is allowed to do.",
+                          probably: "copy protection or anti-cheat."),
+        0xC0000094: Entry(name: "divide by zero",
+                          meaning: "The game divided a number by zero.",
+                          probably: "a game bug, or a value it reads from a file or setting was missing."),
+        0xC00000FD: Entry(name: "stack overflow",
+                          meaning: "The game ran out of its short-term working space.",
+                          probably: "a loop that never ends inside the game or a mod."),
+        0xC0000017: Entry(name: "out of memory",
+                          meaning: "The device ran out of memory for the game.",
+                          probably: "the game is too big for this device's memory. Closing other apps first can help."),
+        0xC0000135: Entry(name: "DLL not found",
+                          meaning: "A file the game needs (a DLL) is missing.",
+                          probably: "a missing runtime such as Visual C++ or DirectX, or a mod file. The log's Missing DLLs list names it."),
+        0xC0000139: Entry(name: "entry point not found",
+                          meaning: "A file the game needs is there, but it's the wrong version.",
+                          probably: "a DLL from a mod, or an older runtime."),
+        0xC0000142: Entry(name: "DLL failed to start",
+                          meaning: "A part the game loads at start failed to start.",
+                          probably: "a mod loader, an overlay, or a runtime Madeira doesn't fully support yet."),
+        0xC000007B: Entry(name: "bad image format",
+                          meaning: "One of the game's files is the wrong type (32-bit vs 64-bit) or is damaged.",
+                          probably: "a mod or runtime file for the other bit size."),
+        0xC0000374: Entry(name: "heap corruption",
+                          meaning: "The game's memory got scrambled, so it was stopped.",
+                          probably: "a mod, or a game bug that only shows up under emulation."),
+        0xC0000409: Entry(name: "stack buffer overrun",
+                          meaning: "The game found something wrong with itself and closed on purpose.",
+                          probably: "a missing or damaged file, or a check the game runs at start."),
+        0xC0000602: Entry(name: "fail fast",
+                          meaning: "The game found something wrong with itself and closed on purpose.",
+                          probably: "a missing or damaged file, or a check the game runs at start."),
+        0xC0000420: Entry(name: "assertion failure",
+                          meaning: "One of the game's own safety checks failed, so it stopped.",
+                          probably: "something the game expected was different from Windows."),
+        0xC000041D: Entry(name: "crash in a callback",
+                          meaning: "The game crashed while handling a window or input event.",
+                          probably: "a game bug, or a window feature Madeira handles differently."),
+        0x80000003: Entry(name: "breakpoint",
+                          meaning: "The game hit a stop that is meant for developers.",
+                          probably: "the game found a problem and stopped itself, or copy protection."),
+        0xE06D7363: Entry(name: "C++ exception",
+                          meaning: "The game hit an error it didn't handle.",
+                          probably: "the lines just before it in the log say what."),
+        0xE0434352: Entry(name: ".NET exception",
+                          meaning: "A C#/.NET error happened that the game didn't handle.",
+                          probably: "a missing file, or a .NET part Madeira doesn't support yet."),
+        0x40000015: Entry(name: "abort",
+                          meaning: "The game closed itself on purpose.",
+                          probably: "it found a problem; the lines just before it in the log say what."),
+        0xC0000022: Entry(name: "access denied",
+                          meaning: "The game was refused access to a file or setting.",
+                          probably: "a file it wants to change is read-only, or a launcher check."),
+    ]
+
+    /// "access violation", or nil for a code not in the table.
+    static func name(_ code: UInt32) -> String? { table[code]?.name }
+
+    /// "What it means: ... Probably: ...", or nil when off or unknown.
+    static func plain(_ code: UInt32) -> String? {
+        guard enabled, let e = table[code] else { return nil }
+        return "What it means: \(e.meaning)\nProbably: \(e.probably)"
+    }
+
+    /// The same on one line, for madeira-summary.txt.
+    static func oneLine(_ code: UInt32) -> String? {
+        plain(code)?.replacingOccurrences(of: "\n", with: " ")
+    }
+
+    /// Wine's "page fault on read access to 00000000" (LogSummary.Crash.what) in
+    /// plain words, or nil when off or the words are not that shape.
+    static func pageFault(_ what: String) -> String? {
+        guard enabled, what.hasPrefix("page fault on ") else { return nil }
+        let words = what.split(separator: " ")
+        guard let to = words.firstIndex(of: "to"), to + 1 < words.count,
+              let target = UInt64(words[to + 1], radix: 16) else { return nil }
+        let verb = what.contains(" write access") ? "write to" : what.contains(" execute access") ? "run code at" : "read from"
+        if target < 0x10000 {
+            return "In plain words: the game tried to \(verb) address \(words[to + 1]), which is empty (\"nothing\"),"
+                + " so something it expected to be loaded or set up was missing."
+                + " Probably: a mod or mod loader, a missing file, or a step Madeira does differently from Windows."
+        }
+        switch verb {
+        case "write to":
+            return "In plain words: the game tried to change memory that isn't there or is read-only."
+                + " Probably: a mod, a game bug, or something Madeira can't run correctly yet."
+        case "run code at":
+            return "In plain words: the game tried to run code from memory that has no code in it."
+                + " Probably: copy protection, a mod, or a code-translation problem in Madeira."
+        default:
+            return "In plain words: the game tried to read memory that isn't there."
+                + " Probably: a mod, a missing or damaged file, or something Madeira can't run correctly yet."
+        }
     }
 }

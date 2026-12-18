@@ -3541,7 +3541,9 @@ struct ContentView: View {
             // used before; Dock stops at once if Steam names that entry missing.
             let options = await SteamOwnedLibrary.shared.launchOptions(appID: game.id)
             let installFolder = MadeiraDock.drive.appendingPathComponent(game.library + "/common/" + game.installDir)
-            let steamEntry = options.flatMap { SteamDirectStart.choose($0, installFolder: installFolder) }
+            let branch = SteamInstallFiles.betaKey(appID: game.id, steamApps: MadeiraDock.drive.appendingPathComponent(game.library))
+            let steamEntry = options.flatMap { SteamDirectStart.choose($0, installFolder: installFolder, branch: branch) }
+            if let branch { LogStore.shared.log("[madeira-dock] branch \(branch) launch entry \(steamEntry?.launchIndex.map { String($0) } ?? "none")") }
             let chosen = steamEntry?.launchIndex
             // madeira-bcd exe-window-mb: measure the game's own fixed-base exe now, so the
             // JIT pool is placed above it (StikJITHelper.allocatePool reads this once).

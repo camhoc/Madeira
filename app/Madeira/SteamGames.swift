@@ -267,17 +267,29 @@ enum SteamDirectStart {
     /// for any architecture before a 32-bit one. The first candidate whose program is a
     /// Windows program (.exe) inside the install folder, and whose working folder (when
     /// it names one) exists there, is taken.
-    static func choose(_ options: [SteamLaunchOption], installFolder root: URL) -> Choice? {
+    /// madeira steam-branch-launch (camhawk): `branch` is the beta the install
+    /// record names (BetaKey). As in Steam, an entry whose betakey list names it is
+    /// a candidate and comes before the public entries (RimWorld on version-1.6:
+    /// entry 14 RimWorldWin64.exe, not entry 3 RimWorld.exe of 1.7). Off line:
+    /// env.MADEIRA_STEAM_BRANCH_LAUNCH = 0 (back to public entries only).
+    static func choose(_ options: [SteamLaunchOption], installFolder root: URL, branch: String? = nil) -> Choice? {
+        let active = MadeiraConfig.flag("MADEIRA_STEAM_BRANCH_LAUNCH", fallback: true)
+            ? branch?.lowercased().trimmingCharacters(in: .whitespaces) : nil
+        func onBranch(_ option: SteamLaunchOption) -> Bool {
+            guard let active, !active.isEmpty, active != "public" else { return false }
+            return option.betaKey.lowercased().split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces) == active }
+        }
         func rank(_ option: SteamLaunchOption) -> Int? {
             let type = option.type.lowercased()
-            guard option.betaKey.isEmpty, !otherKinds.contains(type),
+            let branchEntry = onBranch(option)
+            guard option.betaKey.isEmpty || branchEntry, !otherKinds.contains(type),
                   option.requiredDLC == nil || option.requiredDLC == "" || option.requiredDLC == "0",
                   option.oslist.isEmpty || option.oslist.lowercased().contains("windows") else { return nil }
             let kind: Int
             if type == "default" { kind = 0 } else if type.isEmpty || type == "none" { kind = 1 } else { kind = 2 }
             let arch: Int
             if option.osarch == "64" { arch = 0 } else if option.osarch.isEmpty { arch = 1 } else { arch = 2 }
-            return kind * 3 + arch
+            return (branchEntry ? 0 : 9) + kind * 3 + arch
         }
         var ranked: [(rank: Int, index: Int, option: SteamLaunchOption)] = []
         for (index, option) in options.enumerated() {

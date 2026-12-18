@@ -279,6 +279,28 @@ static struct ios_fgr_bsd_slot *ios_fgr_bsd_slot_get( void )
     return s;
 }
 
+/* madeira-bcd [segv-loop-thread]: env.MADEIRA_SEGV_LOOP_SAME_THREAD = 0 turns it off (default on). Without
+ * MADEIRA_FAULT_GUARD_RATE the BSD loop guard used statics shared by every thread, so five ordinary faults at one pc
+ * from DIFFERENT threads counted as a loop. Overwatch 2 hit that in every run (0.2.60-0.2.64): FEX's deliberate
+ * guest-signal fault (pc ...000598, addr 0, the NoExec path the game's loader relies on) on threads 0680/0694/06a8
+ * seconds apart -> "SEGV LOOP FATAL" -> x0 (guest rcx) = 0xDEAD0001 -> the game wrote to DEAD0211 and died.
+ * With this on, the default mode counts in the per-thread slots too (no time window: that stays
+ * MADEIRA_FAULT_GUARD_RATE's job), so a real storm on any one thread still ends after 5 repeats. */
+static int ios_segv_loop_same_thread = -1;
+
+static int ios_segv_loop_same_thread_on( void )
+{
+    int v = __atomic_load_n( &ios_segv_loop_same_thread, __ATOMIC_RELAXED );
+
+    if (v < 0)
+    {
+        const char *e = getenv( "MADEIRA_SEGV_LOOP_SAME_THREAD" );
+        v = (e && e[0] == '0') ? 0 : 1;
+        __atomic_store_n( &ios_segv_loop_same_thread, v, __ATOMIC_RELAXED );
+    }
+    return v;
+}
+
 /* [anon-cas]: env.MADEIRA_ANON_CAS_FLUSH = 1, off by default (see the anonymous-alias CAS branch of the Mach handler).
  * ios_anon_cas_* are read by the [spin] report in server_ios.c: how many CAS faults on an anonymous alias there were (emulated here,
  * or handed to FEX), the last address and when, so a spin that begins right after one can be tied to it. */
@@ -13179,6 +13201,13 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
                 *lastp = 0;
                 *cntp = 0;
             }
+        }
+        else if (ios_segv_loop_same_thread_on())
+        {
+            /* [segv-loop-thread]: per-thread run, no time window (see ios_segv_loop_same_thread_on) */
+            struct ios_fgr_bsd_slot *st = ios_fgr_bsd_slot_get();
+            lastp = &st->pc;
+            cntp = &st->n;
         }
         if (this_pc == *lastp)
         {

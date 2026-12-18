@@ -1552,6 +1552,21 @@ static const char *child_extra_args( const char *spec, const WCHAR *image, int i
     return spec;
 }
 
+/* madeira-bcd webview2-no-sandbox: with env.MADEIRA_WEBVIEW2_NO_SANDBOX=1,
+ * every msedgewebview2.exe start gets --no-sandbox unless it has it. Off by
+ * default. Valve's Wine does this unconditionally on ARM64/ARM64EC builds
+ * (dlls/kernelbase/process.c, {L"msedgewebview2.exe", L" --no-sandbox"},
+ * ValveSoftware/wine bleeding-edge 7f082c6, read 2026-12-11); Bottles' recipe
+ * says Battle.net's login popup is WebView2. Returns 1 when the switch is to
+ * be appended. */
+static int webview2_wants_no_sandbox( const char *env, const WCHAR *image, int image_len,
+                                      const WCHAR *cl, int cl_len )
+{
+    if (!env || env[0] != '1' || env[1]) return 0;
+    if (!ios_image_name_is( image, image_len, "msedgewebview2.exe" )) return 0;
+    return sc_switch_end( cl, cl_len, "--no-sandbox" ) < 0;
+}
+
 /* madeira-bcd: consoles without a window. kernelbase's alloc_console starts
  * conhost.exe with a window unless the program asked for none
  * (CREATE_NO_WINDOW appends --headless). In a Dock session explorer's desktop
@@ -2448,6 +2463,30 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
         }
     }
 
+
+    /* madeira-bcd webview2-no-sandbox: env.MADEIRA_WEBVIEW2_NO_SANDBOX=1 -- see webview2_wants_no_sandbox. */
+    {
+        static const char nosb[] = " --no-sandbox";
+        int cl_len = params->CommandLine.Length / sizeof(WCHAR), n = (int)sizeof(nosb) - 1, k;
+
+        if (webview2_wants_no_sandbox( getenv( "MADEIRA_WEBVIEW2_NO_SANDBOX" ),   /* 1: msedgewebview2.exe starts with --no-sandbox (default: unchanged) */
+                                       params->ImagePathName.Buffer, params->ImagePathName.Length / sizeof(WCHAR),
+                                       params->CommandLine.Buffer, cl_len ))
+        {
+            WCHAR *nbuf = malloc( (cl_len + n + 1) * sizeof(WCHAR) );   /* leaks once per start, as above */
+
+            if (nbuf)
+            {
+                memcpy( nbuf, params->CommandLine.Buffer, cl_len * sizeof(WCHAR) );
+                for (k = 0; k < n; k++) nbuf[cl_len + k] = (WCHAR)nosb[k];
+                nbuf[cl_len + n] = 0;
+                params->CommandLine.Buffer = nbuf;
+                params->CommandLine.Length = (cl_len + n) * sizeof(WCHAR);
+                params->CommandLine.MaximumLength = params->CommandLine.Length + sizeof(WCHAR);
+                dprintf( 2, "[webview2-no-sandbox] env.MADEIRA_WEBVIEW2_NO_SANDBOX=1: appended --no-sandbox to msedgewebview2.exe\n" );
+            }
+        }
+    }
 
     /* madeira-bcd: a console's conhost.exe starts without a window (see
      * console_headless_cmdline); env.MADEIRA_CONSOLE_WINDOW=1 keeps it. */

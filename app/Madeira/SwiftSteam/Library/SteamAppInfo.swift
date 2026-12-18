@@ -84,6 +84,10 @@ struct SteamAppInfo {
         var recursive: Bool
         /// Lower-cased platform names the entry is limited to; empty = all.
         var platforms: [String]
+        /// `siblings`: extensions Steam also syncs next to each matched file
+        /// (Portal: "tga", Quake 4: "txt;tga"); quick.sav with "tga" brings quick.tga.
+        /// Idea from GameNative 4f7f4c49d (GPL-3, ideas only, code written here).
+        var siblings: [String] = []
     }
 
     /// One `ufs.rootoverrides` entry: on `os`, files the cloud lists under
@@ -448,7 +452,10 @@ struct SteamAppInfo {
                 info.saveFiles.append(SaveFile(root: text(entry["root"]), path: text(entry["path"]),
                                                pattern: text(entry["pattern"]),
                                                recursive: (entry["recursive"] as? String) == "1",
-                                               platforms: platforms.sorted()))
+                                               platforms: platforms.sorted(),
+                                               // Steam splits this list on spaces, commas and semicolons.
+                                               siblings: text(entry["siblings"]).split(whereSeparator: { " ,;".contains($0) })
+                                                   .map(String.init).prefix(8).map { $0 }))
             }
             for entry in entries(ufs["rootoverrides"]) {
                 info.rootOverrides.append(RootOverride(root: text(entry["root"]), os: text(entry["os"]),

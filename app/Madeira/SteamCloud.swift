@@ -484,7 +484,8 @@ struct SteamCloudAudit: Equatable, Sendable {
             audit.entries.append(entry)
         }
         // Local files the game's save patterns cover that the cloud does not list.
-        var folders: [(label: String, url: URL, pattern: String, recursive: Bool)] = []
+        var folders: [(label: String, url: URL, pattern: String, recursive: Bool, siblings: [String])] = []
+        let patternFix = MadeiraConfig.flag("MADEIRA_CLOUD_PATTERN_FIX")
         // "all" is how many games list every platform (Psychonauts, Dark Souls: Prepare
         // to Die Edition); dropping it left their local saves never offered for upload.
         for save in saveFiles where save.platforms.isEmpty || save.platforms.contains("windows")
@@ -500,9 +501,14 @@ struct SteamCloudAudit: Equatable, Sendable {
             // an upload named with the placeholder itself.
             let folderPath = save.path.isEmpty ? "" : (paths.components(save.path)?.joined(separator: "/") ?? save.path) + "/"
             let label = "%\(SteamCloudPaths.canonical(root: save.root))%" + folderPath
-            folders.append((label, folder, save.pattern.isEmpty ? "*" : save.pattern, save.recursive))
+            // Steam reads "*.*" as every file, extensionless ones too (Loop Hero's loop_save0);
+            // fnmatch wants a dot, so those were never offered for upload and the cloud copy
+            // came down over them. Idea from GameNative faf27cd1c (ideas only, GPL-3).
+            // env.MADEIRA_CLOUD_PATTERN_FIX = 0: the pattern is used as written, as before.
+            let pattern = save.pattern.isEmpty ? "*" : (patternFix && save.pattern == "*.*" ? "*" : save.pattern)
+            folders.append((label, folder, pattern, save.recursive, patternFix ? save.siblings : []))
         }
-        folders.append(("", paths.remoteFolder, "*", true))
+        folders.append(("", paths.remoteFolder, "*", true, []))
         var seen = Set<String>()
         for folder in folders {
             let options: FileManager.DirectoryEnumerationOptions = folder.recursive ? [] : [.skipsSubdirectoryDescendants]
@@ -514,14 +520,34 @@ struct SteamCloudAudit: Equatable, Sendable {
                 visited += 1
                 if visited > 5_000 { break }
                 _ = try paths.validateInstallURL(url)
-                guard fnmatch(folder.pattern, url.lastPathComponent, FNM_CASEFOLD) == 0, let local = attributes(url) else { continue }
-                let fileKey = key(url)
-                guard !known.contains(fileKey), seen.insert(fileKey).inserted else { continue }
-                // Both resolved: the enumerator may spell the same folder differently (/private/var).
-                let relative = url.resolvingSymlinksInPath().path.dropFirst(base.count).drop { $0 == "/" }
-                audit.entries.append(SteamCloudEntry(path: folder.label + String(relative), kind: .localOnly,
-                                                     localSize: local.size, localTime: local.time,
-                                                     localSHA: sha1(of: url) ?? Data()))
+                guard fnmatch(folder.pattern, url.lastPathComponent, FNM_CASEFOLD) == 0 else { continue }
+                // The matched file, then the files Steam syncs beside it (same name, each
+                // `siblings` extension), when they exist. Idea from GameNative 4f7f4c49d.
+                var candidates = [url]
+                if !folder.siblings.isEmpty {
+                    let stem = url.deletingPathExtension().lastPathComponent
+                    let dir = url.deletingLastPathComponent()
+                    let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+                    for ext in folder.siblings {
+                        let want = stem + "." + ext
+                        if let name = names.first(where: { $0.caseInsensitiveCompare(want) == .orderedSame }),
+                           name.caseInsensitiveCompare(url.lastPathComponent) != .orderedSame {
+                            candidates.append(dir.appendingPathComponent(name))
+                        }
+                    }
+                }
+                for file in candidates {
+                    guard let local = attributes(file) else { continue }
+                    let fileKey = key(file)
+                    // One entry per local file: a file two rules select (or a sibling that
+                    // another rule matches too) is offered once.
+                    guard !known.contains(fileKey), seen.insert(fileKey).inserted else { continue }
+                    // Both resolved: the enumerator may spell the same folder differently (/private/var).
+                    let relative = file.resolvingSymlinksInPath().path.dropFirst(base.count).drop { $0 == "/" }
+                    audit.entries.append(SteamCloudEntry(path: folder.label + String(relative), kind: .localOnly,
+                                                         localSize: local.size, localTime: local.time,
+                                                         localSHA: sha1(of: file) ?? Data()))
+                }
             }
         }
         return audit

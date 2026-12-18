@@ -32614,6 +32614,93 @@ static void ios_oversize_commit_failed( const void *addr, SIZE_T size, NTSTATUS 
 }
 #endif
 
+#ifdef WINE_IOS
+/* [jumbo-fit]: env.MADEIRA_JUMBO_FIT_GB = n (per-program config; off by default).
+ *
+ * Black Ops III reserves an 18 GiB "gpu prt" pool (0x480000000, MEM_RESERVE,
+ * PAGE_NOACCESS) per memory stack and commits 64 KiB pages into it as it streams
+ * (Mem_Internal_MapPage). Measured on 0.2.83: the first 18 GiB pool fit, the second
+ * found no hole ("[va-scan] FAILED ... size=0x480000000", "[va-gaps] ... 11 GB usable"),
+ * the game went on and later died on "Mem_Internal_MapPage failed". The guest shares one
+ * ~63 GB window with the Steam client, so its ~70 GB of reserves cannot all fit.
+ *
+ * With n set, a reserve-only, PAGE_NOACCESS request of 16 GiB or more with no address,
+ * zero_bits, limit or alignment, whose size is NOT a power of two, is given n GiB instead
+ * (n held to 4..16). Powers of two are left alone: Chromium/V8 cages and PartitionAlloc
+ * pools are powers of two and check their size. The caller still believes it has the full
+ * size, so this only helps a program that commits from the bottom of the pool and never
+ * reaches n GiB (BO3's pool fills upward from its base, and the phone's memory ends near
+ * 8 GB anyway). A commit past n GiB would land outside the reservation, which is why this
+ * is opt-in per game. One line per change, at most 16. */
+/* Fitted reservations, so a commit into the part the caller believes it owns but does not
+ * (base+given .. base+asked) is logged instead of passing silently. */
+static struct { ULONG_PTR base, given_end, asked_end; } ios_jfit[8];
+static unsigned ios_jfit_n;
+
+static SIZE_T ios_jumbo_fit( SIZE_T *size_ptr, ULONG type, ULONG protect, const void *hint, int constrained )
+{
+    static int fit_gb = -1;
+    static unsigned fit_logs;
+    SIZE_T want = *size_ptr;
+    PEB *peb;
+    RTL_USER_PROCESS_PARAMETERS *pp;
+
+    if (type != MEM_RESERVE || protect != PAGE_NOACCESS || hint || constrained) return 0;
+    if (want < 0x400000000ull || !(want & (want - 1))) return 0;
+    if (fit_gb < 0)
+    {
+        const char *e = getenv( "MADEIRA_JUMBO_FIT_GB" );
+        long v = e ? strtol( e, NULL, 10 ) : 0;
+        if (v > 0 && v < 4) v = 4;
+        if (v > 16) v = 16;
+        fit_gb = v > 0 ? (int)v : 0;
+    }
+    if (!fit_gb || want <= ((SIZE_T)fit_gb << 30)) return 0;
+    /* Never the Steam client, CEF / Chromium helpers or the Dock host (same list as [user-va]):
+     * Chromium retries a padded 16 GB pool unhinted, which this rule would otherwise catch. */
+    peb = ios_jit_current_peb();
+    pp = peb ? peb->ProcessParameters : NULL;
+    if (pp && pp->ImagePathName.Buffer &&
+        ios_user_va_skip_image( pp->ImagePathName.Buffer, pp->ImagePathName.Length / sizeof(WCHAR) ))
+        return 0;
+    *size_ptr = (SIZE_T)fit_gb << 30;
+    if (fit_logs++ < 16)
+        dprintf( 2, "[jumbo-fit] %lu MB reserve-only request given %d GB (MADEIRA_JUMBO_FIT_GB)\n",
+                 (unsigned long)(want >> 20), fit_gb );
+    return want;
+}
+
+/* After a fitted reservation succeeded. */
+static void ios_jumbo_fit_note( const void *base, SIZE_T given, SIZE_T asked )
+{
+    unsigned i = ios_jfit_n < 8 ? ios_jfit_n++ : 7;
+    ios_jfit[i].base = (ULONG_PTR)base;
+    ios_jfit[i].given_end = (ULONG_PTR)base + given;
+    ios_jfit[i].asked_end = (ULONG_PTR)base + asked;
+    dprintf( 2, "[jumbo-fit] reserved %p +%lu MB (the caller believes +%lu MB)\n",
+             base, (unsigned long)(given >> 20), (unsigned long)(asked >> 20) );
+}
+
+/* A commit request: log (first 16) any that starts in a fitted reservation's missing tail. */
+static void ios_jumbo_fit_check_commit( const void *addr, SIZE_T size )
+{
+    static unsigned logs;
+    ULONG_PTR a = (ULONG_PTR)addr;
+    unsigned i;
+
+    for (i = 0; i < ios_jfit_n; i++)
+        if (a >= ios_jfit[i].given_end && a < ios_jfit[i].asked_end)
+        {
+            if (logs++ < 16)
+                dprintf( 2, "[jumbo-fit] WARNING commit %p +0x%lx is past the fitted %p +%lu MB: "
+                            "raise MADEIRA_JUMBO_FIT_GB\n", addr, (unsigned long)size,
+                         (void *)ios_jfit[i].base,
+                         (unsigned long)((ios_jfit[i].given_end - ios_jfit[i].base) >> 20) );
+            return;
+        }
+}
+#endif
+
 NTSTATUS WINAPI NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR zero_bits,
                                          SIZE_T *size_ptr, ULONG type, ULONG protect )
 {
@@ -32755,6 +32842,8 @@ NTSTATUS WINAPI NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR z
         void  *jumbo_hint = *ret;
         size_t jumbo_size = *size_ptr;
         int    is_jumbo   = (jumbo_size >= 0x40000000 && (type & MEM_RESERVE));
+        SIZE_T jfit_asked = ios_jumbo_fit( size_ptr, type, protect, jumbo_hint, zero_bits != 0 );   /* [jumbo-fit] */
+        jumbo_size = *size_ptr;   /* [jumbo-fit]: the census and [bigres-use] track the real reservation */
         /* ml125 [bigres]: settle the furniture attribution WITHOUT an FEX build.
          * The [window] probe found ~30 runs of ~511MB and I inferred FEXCore's
          * per-thread LookupCache (TotalCacheSize = VirtualMemSize/4096*8 +
@@ -32767,6 +32856,7 @@ NTSTATUS WINAPI NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR z
          * would have been wasted work. */
         if ((type & MEM_COMMIT) && ios_bigres_cnt && *ret)
             ios_bigres_commit( *ret, *size_ptr );
+        if ((type & MEM_COMMIT) && ios_jfit_n && *ret) ios_jumbo_fit_check_commit( *ret, *size_ptr );   /* [jumbo-fit] */
         /* madeira-bcd: Social Club layout 2's PartitionAlloc blocks are 4 GB real */
         if ((type & MEM_COMMIT) && *ret && ios_sc_layout_mode == 2)
             ios_sc2_note_commit( *ret, *size_ptr );
@@ -33567,6 +33657,7 @@ NTSTATUS WINAPI NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR z
         }
 
         if (st && (type & MEM_COMMIT) && jumbo_hint) ios_oversize_commit_failed( jumbo_hint, jumbo_size, st );   /* ml1298 */
+        if (jfit_asked && !st && *ret) ios_jumbo_fit_note( *ret, jumbo_size, jfit_asked );   /* [jumbo-fit] */
         if (is_jumbo) ios_jumbo_census( jumbo_hint, jumbo_size, st ? NULL : *ret, (unsigned)st );
         /* madeira-bcd: remember a helper's large reservation for ios_sc_reap_dead */
         if (is_jumbo && !st && ios_sc_cef_enabled() && ios_sc_current_is_helper()) ios_sc_grant_note( *ret, *size_ptr );
@@ -34911,6 +35002,8 @@ retry_code_carve_reuse:
         void  *jumbo_hint = *ret;
         size_t jumbo_size = *size_ptr;
         int    is_jumbo   = (jumbo_size >= 0x40000000 && (type & MEM_RESERVE));
+        SIZE_T jfit_asked = ios_jumbo_fit( size_ptr, type, protect, jumbo_hint, limit_low || limit_high || align || attributes );   /* [jumbo-fit] */
+        jumbo_size = *size_ptr;   /* [jumbo-fit]: the census and [bigres-use] track the real reservation */
         /* ml125 [bigres]: settle the furniture attribution WITHOUT an FEX build.
          * The [window] probe found ~30 runs of ~511MB and I inferred FEXCore's
          * per-thread LookupCache (TotalCacheSize = VirtualMemSize/4096*8 +
@@ -34923,6 +35016,7 @@ retry_code_carve_reuse:
          * would have been wasted work. */
         if ((type & MEM_COMMIT) && ios_bigres_cnt && *ret)
             ios_bigres_commit( *ret, *size_ptr );
+        if ((type & MEM_COMMIT) && ios_jfit_n && *ret) ios_jumbo_fit_check_commit( *ret, *size_ptr );   /* [jumbo-fit] */
         if (jumbo_size >= 0x10000000 && jumbo_size < 0x40000000 && (type & MEM_RESERVE))
         {
             static unsigned bigres_n;
@@ -35103,6 +35197,7 @@ retry_code_carve_reuse:
             st = STATUS_SUCCESS;
         if (st && (type & MEM_COMMIT) && jumbo_hint) ios_oversize_commit_failed( jumbo_hint, jumbo_size, st );
 
+        if (jfit_asked && !st && *ret) ios_jumbo_fit_note( *ret, jumbo_size, jfit_asked );   /* [jumbo-fit] */
         if (is_jumbo) ios_jumbo_census( jumbo_hint, jumbo_size, st ? NULL : *ret, (unsigned)st );
         if (!st && *size_ptr >= 0x10000000 && *size_ptr < 0x40000000 && (type & MEM_RESERVE))
             ios_bigres_note( *ret, *size_ptr );

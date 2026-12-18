@@ -3,6 +3,7 @@
 // to the already-running wineserver thread.
 
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <pthread.h>
 #import "WineProcessBridge.h"
@@ -367,6 +368,37 @@ static uint64_t g_launch_exit = 0;
 static uint32_t g_steam_run_app = 0;
 void wine_steam_run_requested(unsigned int appid) {
     __atomic_store_n(&g_steam_run_app, appid, __ATOMIC_RELEASE);
+}
+/* A game asked Windows to open a web page (DREDGE's Epic sign-in, for one): winebrowser.exe finds no
+ * browser here, so ntdll hands the address over and the app opens it in Safari. Only http and https.
+ * A game may ask again (each Epic sign-in request has a new code), so at most 3 pages per app run and
+ * never within 15 s of the last one; a dropped request is logged. */
+void wine_open_link_requested(const char *url) {
+    @autoreleasepool {
+        if (!url) return;
+        NSString *text = [NSString stringWithUTF8String:url];
+        NSURL *target = text.length ? [NSURL URLWithString:text] : nil;
+        NSString *scheme = target.scheme.lowercaseString;
+        if (!target || target.host.length == 0 ||
+            !([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) return;
+        static int opened;
+        static CFAbsoluteTime lastAt;
+        BOOL allow;
+        @synchronized ([NSProcessInfo processInfo]) {
+            CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+            allow = opened < 3 && (opened == 0 || now - lastAt >= 15.0);
+            if (allow) { opened++; lastAt = now; }
+        }
+        if (!allow) {
+            dprintf(2, "[open-link] not opened again (3 per run, 15 s apart): %s\n", target.host.UTF8String);
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[UIApplication sharedApplication] openURL:target options:@{} completionHandler:^(BOOL ok) {
+                dprintf(2, "[open-link] Safari %s for %s\n", ok ? "opened" : "refused", target.host.UTF8String);
+            }];
+        });
+    }
 }
 int wine_steam_run_request(uint32_t *appid) {
     uint32_t value = __atomic_load_n(&g_steam_run_app, __ATOMIC_ACQUIRE);

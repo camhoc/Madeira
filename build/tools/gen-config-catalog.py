@@ -77,6 +77,11 @@ OVERLAY = {
                 "kind": "int", "default": "10",
                 "note": "Default 10 ms between pasted characters. Range 1-100 ms; use a longer interval for games "
                         "that miss fast text input. Enforced at delivery as well as queueing. Restart the session after changing it."},
+    "env.MADEIRA_OPEN_LINKS": {"category": "Windows, display & input", "kind": "bool", "default": "1",
+                "note": "On by default: when a game asks Windows to open a web page (winebrowser.exe with an "
+                        "http or https address, such as DREDGE's Epic sign-in), the address is opened in Safari. "
+                        "0 does not hand the address to the app (winebrowser.exe still starts and ends with code 1, "
+                        "as before)."},
     "env.MADEIRA_DOCK_STEAM_RUN": {"category": "Steam & Dock", "kind": "bool", "default": "1",
                 "note": "On by default: when a game in a Madeira Dock session asks Steam to start another game "
                         "(steam.exe with steam://run/<App ID>, as Black Ops II's campaign does for Zombies), "

@@ -1890,6 +1890,75 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
             }
         }
 
+        /* A game asks Windows to open a web page (ShellExecute starts winebrowser.exe <address>), for
+         * example DREDGE's Epic sign-in, https://www.epicgames.com/activate?userCode=... (Sentry
+         * GET-HELP-LOGS-133, 0.2.26): winebrowser found no browser here and ended with code 1 ("could not
+         * find a suitable app to open"), so the page was never shown. The address now also goes to the app
+         * (wine_open_link_requested, WineProcessBridge.m), which opens it in Safari. winebrowser.exe is
+         * still started exactly as before, so the game sees the same result it saw. Only http:// and
+         * https:// addresses. env.MADEIRA_OPEN_LINKS=0 does not hand the address to the app. */
+        {
+            extern void wine_open_link_requested( const char *url ) __attribute__((weak));
+            const char *ol = getenv( "MADEIRA_OPEN_LINKS" );
+            const WCHAR *cl = params->CommandLine.Buffer;
+            int cl_len = params->CommandLine.Length / sizeof(WCHAR);
+
+            const char *sb = getenv( "MADEIRA_SPAWN_BLOCK" );
+
+            if (wine_open_link_requested && cl && !(ol && ol[0] == '0' && !ol[1]) &&
+                !(sb && strcasestr( sb, "winebrowser" )) &&
+                ios_image_name_is( params->ImagePathName.Buffer, params->ImagePathName.Length / sizeof(WCHAR),
+                                   "winebrowser.exe" ))
+            {
+                static const char * const schemes[] = { "https://", "http://" };
+                char url[1024];
+                int k, j, n = 0, found = 0;
+                unsigned p;
+
+                for (p = 0; p < 2 && !found; p++)
+                {
+                    int pl = (int)strlen( schemes[p] );
+                    for (k = 0; k + pl <= cl_len && !found; k++)
+                    {
+                        if (k && cl[k - 1] != ' ' && cl[k - 1] != '\t' && cl[k - 1] != '"') continue;
+                        for (j = 0; j < pl; j++)
+                        {
+                            WCHAR c = cl[k + j];
+                            if (c >= 'A' && c <= 'Z') c += 32;
+                            if (c != (WCHAR)schemes[p][j]) break;
+                        }
+                        if (j < pl) continue;
+                        /* the address ends at a quote, a blank or the end; any character outside printable
+                         * ASCII ends the search for this one (the app would not open it anyway) */
+                        for (n = 0, j = k; j < cl_len && n < (int)sizeof(url) - 1; j++, n++)
+                        {
+                            if (cl[j] <= ' ' || cl[j] > '~' || cl[j] == '"') break;
+                            url[n] = (char)cl[j];
+                        }
+                        url[n] = 0;
+                        found = n > pl && (j == cl_len || cl[j] <= ' ' || cl[j] == '"');
+                    }
+                }
+                if (found)
+                {
+                    char shown[96];
+                    int q = 0;
+
+                    /* the log keeps only the host and path: a sign-in code after '?' stays out of it */
+                    while (url[q] && url[q] != '?' && url[q] != '#' && q < (int)sizeof(shown) - 1)
+                    {
+                        shown[q] = url[q];
+                        q++;
+                    }
+                    shown[q] = 0;
+                    dprintf( 2, "[open-link] winebrowser.exe asks to open %s (%d characters): handed to the app, "
+                             "which opens it in Safari (env.MADEIRA_OPEN_LINKS=0 does not hand it over)\n",
+                             shown, n );
+                    wine_open_link_requested( url );
+                }
+            }
+        }
+
         static const char * const blocked_names[] = { "steamerrorreporter", "gldriverquery", "vulkandriverquery",
                                                       "steamsysinfo", "hardwareupdater",
                                                       "unitycrashhandler64" };

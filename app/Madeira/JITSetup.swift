@@ -537,6 +537,7 @@ struct JITSettingsSection: View {
     @ObservedObject private var coordinator = JITCoordinator.shared
     @ObservedObject private var onboarding = OnboardingModel.shared
     @ObservedObject private var shortcut = JITNetworkShortcut.shared
+    @State private var showJITHelp = false
 
     var body: some View {
         Section {
@@ -549,6 +550,15 @@ struct JITSettingsSection: View {
                 coordinator.showSetup = true
             } label: {
                 Label("JIT setup", systemImage: "bolt.badge.clock")
+            }
+            // jit-help: plain steps for the JIT problems players report most. Off switch: env.MADEIRA_JIT_HELP = 0.
+            if JITHelp.enabled {
+                Button {
+                    showJITHelp = true
+                } label: {
+                    Label("Help with JIT", systemImage: "questionmark.circle")
+                }
+                .sheet(isPresented: $showJITHelp) { JITHelpView() }
             }
             if onboarding.available {
                 Button {
@@ -694,5 +704,57 @@ struct JITSetupView: View {
             }
         }
         .onAppear { coordinator.refreshPairingStatus() }
+    }
+}
+
+/// jit-help (Dec 4 2026): bundled, works offline. Text from guides/16-setup-and-jit-troubleshooting.md.
+enum JITHelp {
+    static let enabled = MadeiraConfig.flag("MADEIRA_JIT_HELP")
+
+    static let sections: [(title: String, steps: [String])] = [
+        ("JIT is off or not found", [
+            "Open LocalDevVPN and connect it. Use Wi-Fi, not cellular.",
+            "Open StikDebug once with LocalDevVPN connected, force close it, and open it again so it can mount the developer disk image. This needs Wi-Fi internet.",
+            "In Madeira, tap Run setup again and import a fresh pairing file if asked.",
+            "Check Developer Mode is on in Settings > Privacy & Security. Turn it off and on again, then restart.",
+            "Turn off other VPNs, DNS ad blockers and firewalls for the first launch.",
+        ]),
+        ("JIT worked, then stopped", [
+            "Reconnect LocalDevVPN.",
+            "Tap JIT setup, then Reset Developer Disk Image.",
+            "Open StikDebug once on Wi-Fi, then tap Enable JIT again. Restart the device if it still fails.",
+        ]),
+        ("iOS 18 or older than iOS 26", [
+            "The built-in helper needs iOS 26. Pick StikDebug as the JIT method.",
+            "StikDebug works on iOS 17.4 and newer. Make a pairing file with iloader, connect LocalDevVPN, then tap Enable JIT.",
+        ]),
+        ("Install problems", [
+            "Install the Madeira .ipa directly with your sideloading app. LiveContainer is not needed.",
+            "If LiveContainer crashes on install, do not install or open one LiveContainer from inside another.",
+            "Apple ID sign-in error 503 in SideStore: turn off On-Device Anisette, pick a different server under Anisette Servers, and sign in again.",
+        ]),
+    ]
+}
+
+struct JITHelpView: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(JITHelp.sections, id: \.title) { section in
+                    Section(section.title) {
+                        ForEach(Array(section.steps.enumerated()), id: \.offset) { index, step in
+                            Text("\(index + 1). \(step)")
+                        }
+                    }
+                }
+                Section {
+                    Text("Still stuck? Open a game's page and tap Get Help, or use Get Help from Claude. It sends us the log.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Help with JIT")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
     }
 }

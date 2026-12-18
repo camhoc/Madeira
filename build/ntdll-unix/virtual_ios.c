@@ -21837,6 +21837,36 @@ static int ios_stack_spill_enabled(void)
     return v;
 }
 
+/* [stack-spill-auto] the same spill, taken only AFTER the band has refused the request.
+ *
+ * Nine logs on a 512 GB map (the owner's Deep Rock Galactic run on Direct3D 12, 0.2.35, and
+ * Get Help reports of RimWorld, Survivalist: Invisible Strain and Alba) have the same lines:
+ * "[va-scan] FAILED window=0x100000000..0x73ffff0000 size=0x100000 ... <-- STATUS_NO_MEMORY",
+ * then "[thr-create] FAILED at emulator stack" (or "kernel stack"), while the last census
+ * before it reads "[slot#2] 0x7800000000+16GB CLEAR": 16 GB and more are free above the band,
+ * and every other request already goes there through the advisory-ceiling rule. Only these 4 GB-floored stack requests cannot (see
+ * ios_stack_spill_enabled), unless the game's config has MADEIRA_THREAD_STACK_SPILL = 1.
+ *
+ * So when such a request has found no room and would return STATUS_NO_MEMORY, give it the
+ * kernel's pick instead, the placement the switch ends with (the switch also starts the scan
+ * at the furniture floor; this path keeps today's scan from 4 GB and only adds the fallback). Nothing changes for a request the band
+ * can serve: the scan, its order and its result are the same, so a start that works today is
+ * untouched. On by default; env.MADEIRA_STACK_SPILL_AUTO = 0 turns it off. */
+static int ios_stack_spill_auto_enabled(void)
+{
+    static int enabled = -1;
+    int v = __atomic_load_n( &enabled, __ATOMIC_ACQUIRE );
+
+    if (v < 0)
+    {
+        const char *s = getenv( "MADEIRA_STACK_SPILL_AUTO" );
+
+        v = !(s && s[0] == '0');
+        __atomic_store_n( &enabled, v, __ATOMIC_RELEASE );
+    }
+    return v;
+}
+
 /***********************************************************************
  *           map_view
  *
@@ -22064,6 +22094,7 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
          * 16GB/32GB pool reserves may use the slots above. */
         int ceiling_relaxable = 0;
         int stack_spill = 0;   /* madeira-bcd: relaxable only through ios_stack_spill_enabled */
+        int stack_spill_late = 0;   /* [stack-spill-auto]: may take the kernel's pick once the band has refused it */
         if (ios_furniture_ceiling && !limit_high && size < 0x400000000ULL &&
             (void *)ios_furniture_ceiling < end)
         {
@@ -22084,6 +22115,9 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
             /* madeira-bcd: [stack-spill] — see ios_stack_spill_enabled */
             if (!ceiling_relaxable && limit_low <= limit_4g && ios_stack_spill_enabled())
                 ceiling_relaxable = stack_spill = 1;
+            /* [stack-spill-auto] — see ios_stack_spill_auto_enabled */
+            else if (!ceiling_relaxable && limit_low <= limit_4g && ios_stack_spill_auto_enabled())
+                stack_spill_late = 1;
         }
         size_t host_size = ROUND_SIZE( 0, size, host_page_mask );
         size_t unmap_size, view_size = host_size + align_mask + 1;
@@ -22281,7 +22315,7 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
                  * could be seen when the Social Club helper failed to create
                  * a thread 6 minutes later. */
                 if (ptr ? ios_storm_gate( &vs_storm )
-                        : ceiling_relaxable ? (++vs_relaxed <= 64 || !(vs_relaxed % 1024)) : (vs_fails++ < 256))
+                        : (ceiling_relaxable || stack_spill_late) ? (++vs_relaxed <= 64 || !(vs_relaxed % 1024)) : (vs_fails++ < 256))
                 dprintf( 2, "[va-scan] %s window=%p..%p size=%p align=%p %s tries=%u skips=%u"
                             " | seen=%p..%p views=%u maxgap=%p tailgap=%p stop=%s"
                             " | firstfail=%p errno=%d(%s) %s%s\n",
@@ -22293,7 +22327,7 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
                          ios_scan_stop_name( ios_scan_stop ),
                          ios_scan_fail_addr, ios_scan_fail_errno,
                          ios_scan_fail_errno ? strerror( ios_scan_fail_errno ) : "-", what,
-                         ptr ? "" : (ceiling_relaxable ? "  --> relaxing ceiling, retrying unclamped"
+                         ptr ? "" : ((ceiling_relaxable || stack_spill_late) ? "  --> relaxing ceiling, retrying unclamped"
                                                        : "  <-- STATUS_NO_MEMORY (callers see a NULL alloc)") );
                 }
             }
@@ -22355,11 +22389,12 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
                 goto done;
             }
 #endif
-            if (!ceiling_relaxable)
+            if (!ceiling_relaxable && !stack_spill_late)
             {
                 ios_af_set( 2, ios_scan_fail_errno, ios_scan_fail_addr, size );
                 return STATUS_NO_MEMORY;
             }
+            if (!ceiling_relaxable) stack_spill_late = 2;   /* [stack-spill-auto]: refused by the band, taking the kernel's pick */
             start = address_space_start;
             end = min( user_space_limit, host_addr_space_limit );
             if (limit_low && (void *)limit_low > start) start = (void *)limit_low;
@@ -22400,6 +22435,16 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
                 dprintf( 2, "[stack-spill] #%lu furniture band full: 0x%lx bytes with a 4 GB floor "
                             "placed at %p by the kernel's pick (MADEIRA_THREAD_STACK_SPILL)\n",
                          spill_n, (unsigned long)size, ptr );
+        }
+        if (stack_spill_late == 2)
+        {
+            static unsigned long auto_n;
+
+            if (++auto_n <= 16 || !(auto_n % 256))
+                dprintf( 2, "[stack-spill-auto] #%lu the band had no room for 0x%lx bytes with a 4 GB floor "
+                            "(a thread's stack): placed at %p by the kernel's pick instead of failing "
+                            "(env.MADEIRA_STACK_SPILL_AUTO = 0 turns this off)\n",
+                         auto_n, (unsigned long)size, ptr );
         }
     }
 done:

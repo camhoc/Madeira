@@ -165,6 +165,14 @@ OVERLAY = {
                 "note": "The largest new reservation the swap tier backs whole: 256 MB in wide (at most 4 GB), 8 GB in "
                         "broad (at most 16 GB). 9216 with broad coverage (swap-mode = 2) also backs Red Dead "
                         "Redemption 2's 8960 MB heap with the file. Read at session start."},
+    "env.MADEIRA_STACK_SPILL_AUTO": {"category": "Memory & JIT pool", "title": "A new thread's stack may use the kernel's pick after the band refused it",
+                "kind": "bool", "default": "1",
+                "note": "Default on. When Wine's furniture band has no room for a new thread's stack (the request that "
+                        "ends in \"[thr-create] FAILED at emulator stack\" or \"kernel stack\"), the kernel places it "
+                        "anywhere still free instead of the thread failing. Nothing changes while the band has room. "
+                        "Deep Rock Galactic on Direct3D 12, RimWorld and Survivalist: Invisible Strain stopped creating "
+                        "threads this way with 16 GB free above the band. 0: such a thread fails, as before. Log "
+                        "marker [stack-spill-auto]. Read at session start."},
     "env.MADEIRA_THREAD_STACK_SPILL": {"category": "Memory & JIT pool", "title": "New threads may use the kernel's pick when memory space is full",
                 "kind": "bool", "default": "0",
                 "note": "Default off. 1: a new thread's 1 MB kernel stack (and its emulator stack) is looked for from "

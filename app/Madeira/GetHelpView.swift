@@ -97,7 +97,8 @@ enum GetHelp {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         return GetHelpFiles.Places(
             steamRoot: MadeiraDock.clientRoot,
-            gameFolder: entry.flatMap { GetHelpFiles.gameFolder(drive: LibraryModel.drive, relativePath: $0.relativePath) },
+            gameFolder: entry.flatMap { GetHelpFiles.gameFolder(drive: LibraryModel.drive, relativePath: $0.relativePath,
+                                                                ownFolder: MadeiraConfig.flag("MADEIRA_GET_HELP_OWN_FOLDER")) },
             runLog: { docs.flatMap { ClaudeHelp.gameRunLog(title: title, in: $0) } },
             hasRun: hasRun)
     }
@@ -809,9 +810,14 @@ enum GetHelpUpload {
     }
 
     /// The game folder (the exe's folder) a few levels deep: "size  path" per file, at most maxFiles.
+    /// (get-help-own-folder) A Steam entry's path is already the game's folder
+    /// ("...\steamapps\common\Grim Dawn"), so taking its parent listed every other installed
+    /// game and the cap cut the game's own files off (0.2.29 reports: a Grim Dawn list holding
+    /// 1949 Stardew Valley lines). The parent is taken only when the path is a file.
+    /// Switch: env.MADEIRA_GET_HELP_OWN_FOLDER = 0 (the old behaviour: always the parent).
     static func fileList(_ windowsPath: String) -> String {
         guard let exe = LibraryEntry.hostURL(ofWindowsPath: windowsPath) else { return "(no game folder: \(windowsPath))" }
-        let folder = exe.deletingLastPathComponent()
+        let folder = listFolder(of: exe, ownFolder: MadeiraConfig.flag("MADEIRA_GET_HELP_OWN_FOLDER"))
         var lines = ["# \(PrivacyScrub.text(windowsPath)) - files in its folder (bytes, path)"]
         let keys: [URLResourceKey] = [.fileSizeKey, .isDirectoryKey]
         guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else {
@@ -827,6 +833,14 @@ enum GetHelpUpload {
             if lines.count > maxFiles { lines.append("(more files left out)"); break }
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// (get-help-own-folder) The folder fileList walks: `path` itself when it is a folder (a
+    /// Steam entry), else the folder that holds it (a program).
+    static func listFolder(of path: URL, ownFolder: Bool, files: FileManager = .default) -> URL {
+        var isFolder: ObjCBool = false
+        if ownFolder, files.fileExists(atPath: path.path, isDirectory: &isFolder), isFolder.boolValue { return path }
+        return path.deletingLastPathComponent()
     }
 }
 

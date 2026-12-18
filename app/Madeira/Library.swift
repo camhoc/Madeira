@@ -1110,6 +1110,8 @@ final class LibraryModel: ObservableObject {
     /// seconds: a frozen program never handles Alt+F4, so the menu offers to close Madeira.
     @Published var forceCloseOffered = false
     static let forceCloseAfter: TimeInterval = 10
+    /// quit-force: seconds after Quit game at which a program that still runs ends the app run.
+    static let quitForceExitAfter: TimeInterval = 30
     /// A Dock session whose game ended: Madeira Dock shut Valve's client down, and
     /// explorer's desktop is asked to close so the session returns to the library.
     /// Close Madeira is offered if the session is still up `forceCloseAfter` seconds later.
@@ -2022,6 +2024,21 @@ final class LibraryModel: ObservableObject {
                 timer.invalidate()
                 winios_close_desktop()
                 LogStore.shared.log("[frontend] Quit game: closing the desktop behind the library (\(ended ? "the Dock game ended" : "\(Int(Self.forceCloseAfter)) s after Quit"))")
+            }
+        }
+        // quit-force: a game that ignores the close request (or waits on an in-game "quit?" box
+        // that the library now hides) keeps Wine running for ever, its sound and CPU with it, and
+        // the only way out was closing Madeira by hand (Brown Dust II, Nov 29: "Wine still running
+        // 90 s after the library came back"). Wine runs inside this app, so there is no process to
+        // kill: the same exit as the force-close menu item follows `quitForceExitAfter` seconds after
+        // Quit, if the program still runs. Not for Dock/Steam sessions (they end by themselves).
+        // env.MADEIRA_QUIT_FORCE_EXIT = 0 (madeira.cfg or the game's config) turns it off.
+        let quitForceOff = (MadeiraConfig.gameValue("env.MADEIRA_QUIT_FORCE_EXIT") ?? MadeiraConfig.get("env.MADEIRA_QUIT_FORCE_EXIT")) == "0"
+        if !dock, !quitForceOff {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitForceExitAfter) {
+                guard wine_process_is_running() != 0 else { return }
+                LogStore.shared.log("[quit-force] the program still runs \(Int(Self.quitForceExitAfter)) s after Quit game; closing Madeira (env.MADEIRA_QUIT_FORCE_EXIT = 0 turns this off)", level: .error)
+                exit(0)
             }
         }
     }

@@ -589,6 +589,28 @@ struct ExternalDrivesSection: View {
             // Any folder that cannot be read fails the move: a skipped folder
             // would be missing from the copy and then deleted with the original.
             var out: [(URL, Int64)] = [], unreadable: URL?
+            // move-check-walk: the URL enumerator hands back each file's REAL path ("/private/var/..."), while the
+            // folder's own path here is resolved without "/private" ("/var/..."), so cutting the folder's path off
+            // left 8 extra characters and every file was copied into a wrong subfolder (0.2.79 log:
+            // "only in the copy: ack Ops/BlackOps.exe"). This walk builds every file's URL from the folder's own path.
+            if checkWalk {
+                func walk(_ dir: URL) {
+                    guard unreadable == nil else { return }
+                    guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { unreadable = dir; return }
+                    for name in names.sorted() {
+                        let child = dir.appendingPathComponent(name)
+                        let attributes = try? fm.attributesOfItem(atPath: child.path)
+                        let type = attributes?[.type] as? FileAttributeType
+                        if type == .typeDirectory { walk(child) }
+                        else if type == .typeRegular { out.append((child, (attributes?[.size] as? NSNumber)?.int64Value ?? 0)) }
+                        else { unreadable = child }          // a link or anything else fails the move, as before
+                        if unreadable != nil { return }
+                    }
+                }
+                walk(url)
+                if let unreadable { failure = "Could not read \(unreadable.lastPathComponent)." }
+                return out
+            }
             let walker = fm.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]) { failed, _ in
                 unreadable = failed; return false
             }
@@ -624,6 +646,11 @@ struct ExternalDrivesSection: View {
             for (index, item) in items.enumerated() {
                 let base = item.from.path
                 for (file, size) in sources[index] {
+                    // Never copy a file whose path does not start with its folder's path: it would land in a wrong place.
+                    if checkWalk, file.path != base, !file.path.hasPrefix(base + "/") {
+                        LogStore.shared.log("[move] copy: \(file.path) is not inside \(base)")
+                        throw Failure(errorDescription: "Could not work out where \(file.lastPathComponent) goes.")
+                    }
                     let relative = file.path == base ? "" : String(file.path.dropFirst(base.count + 1))
                     let dest = relative.isEmpty ? item.to : item.to.appendingPathComponent(relative)
                     try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)

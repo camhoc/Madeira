@@ -763,16 +763,32 @@ enum SteamBranch {
     private static let codesKey = "steam-beta-codes"
     private static let unlockedKey = "steam-beta-unlocked"
 
-    /// The branch the game's downloads take.
+    /// madeira steam-branch-default (camhawk): the Steam branch a game installs
+    /// on when the player has not picked one, for games whose public build does
+    /// not run here but an older branch does. Only branches Steam lists without
+    /// a password. RimWorld 1.7 (Dec 3 2026) moved to a .NET/Vulkan engine that
+    /// dies at start; its "version-1.6" branch ("Latest 1.6 version") still runs.
+    /// Off line: env.MADEIRA_STEAM_BRANCH_DEFAULT = 0 (default off until tested).
+    static let gameDefaults: [Int: String] = [294100: "version-1.6"]
+
+    static func defaultBranch(_ appID: Int) -> String? {
+        guard MadeiraConfig.flag("MADEIRA_STEAM_BRANCH_DEFAULT", fallback: false) else { return nil }
+        return gameDefaults[appID].flatMap { SteamAppInfo.validBranchName($0) ? $0 : nil }
+    }
+
+    /// The branch the game's downloads take: the player's pick (an explicit
+    /// "public" included), else the game's default above, else public.
     static func chosen(_ appID: Int) -> String {
         let value = (UserDefaults.standard.dictionary(forKey: chosenKey) as? [String: String])?[String(appID)]
-        return value.flatMap { SteamAppInfo.validBranchName($0) ? $0 : nil } ?? SteamAppInfo.publicBranch
+        if let picked = value.flatMap({ SteamAppInfo.validBranchName($0) ? $0 : nil }) { return picked }
+        return defaultBranch(appID) ?? SteamAppInfo.publicBranch
     }
 
     static func choose(_ branch: String, for appID: Int) {
         guard SteamAppInfo.validBranchName(branch) else { return }
         var all = UserDefaults.standard.dictionary(forKey: chosenKey) as? [String: String] ?? [:]
-        all[String(appID)] = branch == SteamAppInfo.publicBranch ? nil : branch
+        // With a game default, "public" is kept as a pick so it wins over the default.
+        all[String(appID)] = branch == SteamAppInfo.publicBranch && defaultBranch(appID) == nil ? nil : branch
         UserDefaults.standard.set(all, forKey: chosenKey)
         SteamLog.event("[steam-branch] app=\(appID) choice=\(branch)")
     }

@@ -1417,7 +1417,11 @@ final class SteamOwnedLibrary: ObservableObject {
             let ownedApps = Self.dlcEnabled ? Set((game(appID)?.dlc ?? []).map { UInt32($0.id) }) : []
             let dlcDepots = Set(info.depots.filter { $0.dlcAppID.map { ownedApps.contains($0) } ?? false }.map(\.depotID))
             // The version the player picked (SteamBranch); a beta code is checked with Steam again.
-            try await fetcher.applyBranch(&info, branch: SteamBranch.chosen(appID), code: SteamBranch.code(appID))
+            let branch = SteamBranch.chosen(appID)
+            if let fallback = SteamBranch.defaultBranch(appID), fallback == branch {
+                SteamLog.event("[steam-branch] app=\(appID) default=\(branch)")
+            }
+            try await fetcher.applyBranch(&info, branch: branch, code: SteamBranch.code(appID))
             let steamApps = try ExternalDrives.nativeURL(library, write: true)
             let common = try ExternalDrives.nativeURL(library + "/common", write: true)
             _ = try ExternalDrives.nativeURL(library + "/common/" + SteamInstallFiles.safeFolderName(info.installDir.isEmpty ? "app_\(appID)" : info.installDir), write: true)

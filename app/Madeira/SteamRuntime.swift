@@ -143,6 +143,16 @@ enum SteamRuntimeFiles {
         try need(cursor == end)
     }
 
+    /// (steam-pin-client) Whether the file at `path` is exactly the pinned client build.
+    static func isPinnedClient(atPath path: String) -> Bool {
+        #if canImport(CryptoKit)
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return false }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == clientSHA256
+        #else
+        return false
+        #endif
+    }
+
     /// The registry value or file that stopped the last setup, for the log.
     nonisolated(unsafe) static var lastConflict: String?
 

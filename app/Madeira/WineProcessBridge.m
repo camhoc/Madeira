@@ -2233,7 +2233,17 @@ static void *wine_process_thread(void *arg) {
 
             NSArray *dlls = [fm contentsOfDirectoryAtPath:dllSource error:nil];
             int linked = 0;
+            // BeamNG.drive's native ARM64 exe imports d3dcompiler_47.dll; the aarch64 farm had none, so
+            // system32 kept an arm64ec link and the load failed c000007b. The aarch64 copy is linked only for a
+            // native ARM64 target (not WoW64 i386 ones). env.MADEIRA_AARCH64_D3DCOMPILER = 0 (or off/no) leaves
+            // it out and clears the system32 link so the cross-link pass below relinks the arm64ec file (old behaviour).
+            const BOOL skip_aa64_d3dc = !use_arm64ec &&
+                (is_i386_target || madeira_cfg_off_word(getenv("MADEIRA_AARCH64_D3DCOMPILER")));
             for (NSString *dll in dlls) {
+                if (skip_aa64_d3dc && [dll caseInsensitiveCompare:@"d3dcompiler_47.dll"] == NSOrderedSame) {
+                    [fm removeItemAtPath:[sys32Dir stringByAppendingPathComponent:dll] error:nil];
+                    continue;
+                }
                 NSString *src = [dllSource stringByAppendingPathComponent:dll];
                 NSString *dst = [sys32Dir stringByAppendingPathComponent:dll];
                 // Remove stale symlinks and re-create (bundle path changes on reinstall)

@@ -3552,6 +3552,54 @@ struct ContentView: View {
             } else {
                 StikJITHelper.exeWindowAutoMB = 0
             }
+            // [l4d2-workshop-sync] Left 4 Dead 2 (550): Steam downloads new Workshop add-ons to
+            // <library>/workshop/content/550/<id>/*.vpk, but the game only lists vpks in
+            // left4dead2/addons/workshop/<id>.vpk, and the game's own copy step writes 0 bytes here
+            // (0.2.100 iPad: 0-byte ugc\download\*.vpk.download.z; a hand-copied vpk showed up ticked in
+            // Add-ons). Copy each missing vpk across before the game starts. Skips a file that already
+            // has the source's size. Off switch: env.MADEIRA_L4D2_WORKSHOP_SYNC = 0 in madeira.cfg.
+            if game.id == 550, MadeiraConfig.flag("MADEIRA_L4D2_WORKSHOP_SYNC") {
+                let content = MadeiraDock.drive.appendingPathComponent(game.library + "/workshop/content/550")
+                let target = installFolder.appendingPathComponent("left4dead2/addons/workshop")
+                // Off the main actor: a vpk can be 200 MB. Each file is copied to a .madeira-tmp name and
+                // then moved, so a killed copy never leaves a truncated .vpk that counts as present.
+                let result = await Task.detached(priority: .userInitiated) { () -> (copied: Int, present: Int, failed: Int, errors: [String]) in
+                    let fm = FileManager.default
+                    var copied = 0, present = 0, failed = 0
+                    var errors: [String] = []
+                    func size(_ url: URL) -> Int64? {
+                        ((try? fm.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value
+                    }
+                    guard let ids = try? fm.contentsOfDirectory(atPath: content.path) else { return (0, 0, 0, []) }
+                    try? fm.createDirectory(at: target, withIntermediateDirectories: true)
+                    for id in ids where !id.isEmpty && id.allSatisfy({ $0.isASCII && $0.isNumber }) {
+                        let folder = content.appendingPathComponent(id)
+                        guard let files = try? fm.contentsOfDirectory(atPath: folder.path) else { continue }
+                        // One vpk per item is the normal case; with several, number the extras.
+                        for (i, name) in files.filter({ $0.lowercased().hasSuffix(".vpk") }).sorted().enumerated() {
+                            let source = folder.appendingPathComponent(name)
+                            let dest = target.appendingPathComponent(i == 0 ? "\(id).vpk" : "\(id)_\(i).vpk")
+                            let tmp = target.appendingPathComponent(dest.lastPathComponent + ".madeira-tmp")
+                            // Present = same size as the source; a 0-byte or older/smaller copy is replaced.
+                            if let have = size(dest), have > 0, have == size(source) { present += 1; continue }
+                            do {
+                                try? fm.removeItem(at: tmp)
+                                try fm.copyItem(at: source, to: tmp)
+                                if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+                                try fm.moveItem(at: tmp, to: dest)
+                                copied += 1
+                            } catch {
+                                failed += 1
+                                try? fm.removeItem(at: tmp)
+                                errors.append("could not copy \(id)/\(name): \(error.localizedDescription)")
+                            }
+                        }
+                    }
+                    return (copied, present, failed, errors)
+                }.value
+                for message in result.errors { LogStore.shared.log("[l4d2-workshop-sync] \(message)", level: .error) }
+                LogStore.shared.log("[l4d2-workshop-sync] workshop content folder \(content.path): copied \(result.copied), already present \(result.present), failed \(result.failed)")
+            }
             let launchOption = chosen ?? 0
             LogStore.shared.log("[madeira-dock] launch option \(launchOption)\(chosen == nil ? " (none chosen: the default)" : "")")
             await SteamOwnedLibrary.shared.prepareDock()

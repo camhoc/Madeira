@@ -1430,6 +1430,8 @@ extension GameRecommendations {
                    programs: ["quaver.exe"], steamPrograms: [], list: quaver),
         SteamTitle(appIDs: [239140], folders: ["dying light"],
                    programs: ["dyinglightgame.exe"], steamPrograms: [], list: dyingLight),
+        SteamTitle(appIDs: [2670630], folders: ["supermarket simulator"],
+                   programs: ["supermarket simulator.exe"], steamPrograms: [], list: supermarketSimulator),
         SteamTitle(appIDs: [284160], folders: ["beamng.drive"],
                    programs: ["beamng.drive.exe"], steamPrograms: [], list: beamngDrive),
         SteamTitle(appIDs: [3470630], folders: ["monster_hunter_stories_3_twisted_reflection_trial"],
@@ -1759,6 +1761,21 @@ extension GameRecommendations {
         env.MADEIRA_JIT_DUMP = 0
         """,
         avx: false, nvidia: false, wineVCRT: false, display: "fit")
+
+    /// Supermarket Simulator (Steam 2670630, Unity): hundreds of block-compressed textures that an A15/A16 iPad
+    /// cannot sample are decoded to RGBA (4-8x the size); on a 6 GB iPad a save load went from 1.5 to 4.1 GB in
+    /// 21 s and iOS closed the app. env.MADEIRA_MIP_CLAMP_AUTO = 1 drops the top detail level of large textures
+    /// once the app is within 1.5 GB of its limit. Idea and numbers from Porthole's docs/GAME_FIXES.md
+    /// (tylerkaska112/Porthole, GPL-3.0-or-later; the idea only, no code copied). Off switch: delete the line
+    /// (or Reset to Recommended after removing it). Program name from the game's folder, not from our logs. Not device-tested.
+    static let supermarketSimulator = GameRecommendation(
+        id: "supermarket-simulator", title: "Supermarket Simulator", version: 1,
+        config: """
+        # Madeira's recommended settings for Supermarket Simulator.
+        # Reset to Recommended, at the bottom of the game's settings, brings them back.
+        env.MADEIRA_EC_HOOK_TRACE = 0
+        env.MADEIRA_MIP_CLAMP_AUTO = 1
+        """)
 
     /// FINAL FANTASY RESONANCE DEMO (Steam App ID 4474710). Ported on 2026-10-26 from thebcd69's (BCD) tested list for
     /// it (its version 2); not device-tested here.

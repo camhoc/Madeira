@@ -17681,6 +17681,35 @@ static void ios_sc_rehold( int kind )
  * (layout 1; layout 2 holds it in ios_sc2_boot_holds) and maps the 12 GB arena
  * right above it (both PROT_NONE, as the arena always is). Returns 1 with the
  * arena in *addr / *size, or 0 with nothing held. */
+/* [sc2-arena-top] env.MADEIRA_SC2_ARENA_TOP_MB = N (layout 2 only, default unset = off): the
+ * FEX arena is only the TOP N MB of layout 2's 12 GB [ios_sc2_arena_lo, 0x8000000000), and the
+ * part below it becomes ordinary Wine address space for the game (a generic reserved area, the
+ * shape ios_cage_release_on_exhaustion hands over). Upstream's arena-top-mb does this for the
+ * hardware band but never in a Social Club layout: ios_sc_pa_hold_arena runs first.
+ *
+ * BeamNG.drive (0.2.190, iPhone, log BeamNG.drive.x64.exe-2026-12-06_01-47-22) runs out of
+ * guest address space about four minutes into gameplay ("[mmap-place] ml1027 NO GAP FITS
+ * size=0x810000 ... largest gap 5 MB", "error X3093: out of memory while parsing", exit
+ * 0x80000101) while its arena is two thirds idle ("[fex-headroom] arena=0x7d00000000..
+ * 0x8000000000 used=3601MB free=8686MB (29% used)"). The top 3 GB of the arena are kept for a
+ * 32-bit program's emulator when MADEIRA_WOW_HOLD_WINDOWS is set (ios_fex_arena_tail_hold), so
+ * N below 4096 is raised to 4096; 8192 leaves the 64-bit emulator 5 GB and gives the game 4 GB.
+ * N at or above the arena's size changes nothing. Read once, at boot. */
+static int ios_sc2_arena_top_live;   /* [sc2-arena-top]: the lower part was handed to generic placement */
+
+static uint64_t ios_sc2_arena_top_bytes( uint64_t asz )
+{
+    const char *e = getenv( "MADEIRA_SC2_ARENA_TOP_MB" );   /* N: with env.MADEIRA_SC_PA_POOLS = 2 the FEX arena is the top N MB of its 12 GB (min 4096) and the rest is the game's; default unset = whole 12 GB */
+    unsigned long long mb = (e && e[0] >= '1' && e[0] <= '9') ? strtoull( e, NULL, 10 ) : 0;
+    uint64_t n;
+
+    if (!mb) return 0;
+    if (mb < 4096) mb = 4096;
+    n = (uint64_t)mb << 20;
+    if (n >= asz) return 0;
+    return n;
+}
+
 static int ios_sc_pa_hold_arena( mach_vm_address_t *addr, SIZE_T *size )
 {
     static int tried;
@@ -17712,6 +17741,25 @@ static int ios_sc_pa_hold_arena( mach_vm_address_t *addr, SIZE_T *size )
     ios_sc_brp_layout = 1;
     *addr = a;
     *size = asz;
+    /* [sc2-arena-top]: the 12 GB stay mapped PROT_NONE as before; only the top N MB are
+     * registered as the arena, the rest is handed to Wine's generic placement. */
+    if (mode == 2)
+    {
+        uint64_t top = ios_sc2_arena_top_bytes( asz );
+        if (top)
+        {
+            mmap_add_reserved_area( (void *)(uintptr_t)a, asz - top );
+            ios_sc2_arena_top_live = 1;
+            *addr = a + (asz - top);
+            *size = top;
+            dprintf( 2, "[sc2-arena-top] layout 2: FEX arena is the top %llu MB [0x%llx,0x8000000000); "
+                        "[0x%llx,0x%llx) (%llu MB) is ordinary address space for the game "
+                        "(MADEIRA_SC2_ARENA_TOP_MB unset or 0 turns this off)\n",
+                     (unsigned long long)(top >> 20), (unsigned long long)*addr,
+                     (unsigned long long)a, (unsigned long long)*addr,
+                     (unsigned long long)((asz - top) >> 20) );
+        }
+    }
     dprintf( 2, "[sc-cef] env.MADEIRA_SC_PA_POOLS=%d: FEX arena [0x%llx,0x%llx) (%llu GB); [0x%llx,0x%llx) held for "
                 "SocialClubHelper.exe's %s\n", mode,
              (unsigned long long)ios_sc2_arena_lo, (unsigned long long)(ios_sc2_arena_lo + asz),
@@ -22363,6 +22411,11 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
             start = address_space_start;
             end = min( user_space_limit, host_addr_space_limit );
             if (limit_low && (void *)limit_low > start) start = (void *)limit_low;
+            /* [sc2-arena-top]: the kernel's pick below never lands in a held reserved area, so
+             * the part handed over from the FEX arena is offered first (only with the switch). */
+            if (ios_sc2_arena_top_live &&
+                (ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask )))
+                goto done;
         }
 
         for (;;)

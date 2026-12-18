@@ -29500,6 +29500,26 @@ void virtual_init_user_shared_data(void)
     data->NumberOfPhysicalPages = info.MmNumberOfPhysicalPages;
     data->NXSupportPolicy       = NX_SUPPORT_POLICY_OPTIN;
     data->ActiveProcessorCount  = peb->NumberOfProcessors;
+#ifdef WINE_IOS
+    /* kusd-active-cpu-count: the [kusd-fill] path (madeira_kusd_fill_if_empty, from
+     * virtual_map_user_shared_data) runs before this process's PEB is set up, so
+     * peb->NumberOfProcessors is still 0 there and the shared page got
+     * ActiveProcessorCount = 0 (Black Ops III log: "[kusd-fill] after the fill: ...
+     * ActiveProcessorCount=0"). A program that sizes its worker pool from it gets no
+     * workers. Use the host's online core count in that case. env
+     * MADEIRA_KUSD_CPU_COUNT=0 keeps the old value (0). */
+    if (!data->ActiveProcessorCount)
+    {
+        const char *e = getenv( "MADEIRA_KUSD_CPU_COUNT" );
+        long n = sysconf( _SC_NPROCESSORS_ONLN );
+        if (!(e && e[0] == '0') && n > 0)
+        {
+            if (n > 64) n = 64;   /* one processor group */
+            data->ActiveProcessorCount = (ULONG)n;
+            dprintf( 2, "[kusd-cpu-count] PEB NumberOfProcessors was 0: ActiveProcessorCount = %ld (host online cores) rev=kusd-active-cpu-count\n", n );
+        }
+    }
+#endif
     data->ActiveGroupCount      = 1;
 
     switch (native_machine)

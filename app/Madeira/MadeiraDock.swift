@@ -504,7 +504,11 @@ enum MadeiraDock {
     static func launchArguments(width: Int, height: Int, installers: String? = nil, host: Bool = true) -> String {
         guard let installers else { return "/desktop=madeira,\(width)x\(height) \(executable)" }
         guard host else { return "/desktop=madeira,\(width)x\(height) C:\\windows\\system32\\cmd.exe /c call \(installers)" }
-        return "/desktop=madeira,\(width)x\(height) C:\\windows\\system32\\cmd.exe /c call \(installers) & \(executable)"
+        // The host gets NUL for its standard handles: started by cmd it inherits cmd's console handles,
+        // which its C runtime rejects at start (log 2026-11-15, Arma 3 on Test 18: _invalid_parameter,
+        // 0xC0000417 within 0.1 s, the start screen stayed on "First-time setup"). Started straight by
+        // explorer, as without installers, it gets plain handles and runs.
+        return "/desktop=madeira,\(width)x\(height) C:\\windows\\system32\\cmd.exe /c call \(installers) & \(executable) <nul >nul 2>nul"
     }
 
     /// Set on the main actor right before a Dock launch; read (and cleared) once by the

@@ -786,6 +786,9 @@ enum DockInstallers {
     private static var logged: Set<String> = []
     /// The program poll last saw running and when it first saw it (the stall notice).
     private static var runningSince: (index: Int, at: Date)?
+    /// No install program runs now: none was seen, or the batch has ended. The Dock watcher
+    /// waits for the host only from then on (an installer may legitimately run for minutes).
+    static var installsIdle: Bool { runningSince == nil || finishedAt != nil }
     /// After this long on one program, poll logs a notice and the status names the
     /// minutes. Nothing is stopped: an installer may legitimately take long.
     static let stallSeconds = 600

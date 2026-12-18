@@ -98,6 +98,17 @@ enum ClaudeHelp {
         if let appID = entry.steamAppID { lines.append("# Steam App ID: \(appID)") }
         lines.append("# Madeira build: \(BuildStamp.text)")
         lines.append("# Game in the shared summary and last game log: \(lastProgram() ?? "none yet")")
+        // A stable game ID (the same game gets the same ID on every phone, whatever its title says) and
+        // the game's "Steam starts" choice, so Get Help and Sentry can group reports and see the swap.
+        // Off: env.MADEIRA_REPORT_GAME_FIELDS = 0 in madeira.cfg leaves both lines out.
+        if MadeiraConfig.flag("MADEIRA_REPORT_GAME_FIELDS") {
+            lines.append("# Game ID: " + gameID(entry))
+            if let appID = entry.steamAppID {
+                lines.append("# Steam starts: " + (entry.startsSteamGameDirectly
+                    ? "not used (this game starts directly, not through Madeira Dock)"
+                    : (DockStartProgram.chosen(appID) ?? "default (Steam's own program)")))
+            }
+        }
         lines.append("")
         lines.append("## This game's config (Game details > Advanced > This game's config)")
         let config = GameProfile(windowsPath: entry.windowsPath).text
@@ -120,6 +131,28 @@ enum ClaudeHelp {
         guard let docs = documents,
               let text = try? String(contentsOf: docs.appendingPathComponent(LogSummary.fileName), encoding: .utf8) else { return nil }
         return text.split(separator: "\n").first { $0.hasPrefix("Program: ") }.map { String($0.dropFirst("Program: ".count)) }
+    }
+
+    /// "steam:22380" for a Steam game, else "name:" plus a key made from the title.
+    static func gameID(_ entry: LibraryEntry) -> String {
+        if let appID = entry.steamAppID { return "steam:\(appID)" }
+        return "name:" + titleKey(entry.title)
+    }
+
+    /// A title as lowercase letters and digits, runs of anything else as one dash ("Half-Life 2" -> "half-life-2").
+    private static func titleKey(_ title: String) -> String {
+        var out = "", dash = false
+        for c in title.lowercased().unicodeScalars {
+            if ("a"..."z").contains(c) || ("0"..."9").contains(c) {
+                if dash && !out.isEmpty { out.append("-") }
+                out.unicodeScalars.append(c)
+                dash = false
+            } else {
+                dash = true
+            }
+        }
+        let key = String(out.prefix(60))
+        return key.isEmpty ? "unknown" : key
     }
 
     private static func json(_ value: [String: Any]) -> String? {

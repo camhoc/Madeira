@@ -1474,8 +1474,11 @@ extension GameRecommendations {
                    programs: [], steamPrograms: ["lis-win64-shipping.exe"], list: lifeIsStrangeRemastered),
         SteamTitle(appIDs: [532210], folders: ["life is strange 2"],
                    programs: [], steamPrograms: ["lis2-win64-shipping.exe"], list: lifeIsStrange2),
+        // (zomboid-any-store) Matched by program wherever it is installed: a copy outside Steam
+        // (C:\Project Zomboid\ProjectZomboid64.exe, 0.2.29 report) got no list, so Java's ZGC asked
+        // for 48 GB of address space and stopped ("Failed to reserve 3G address space for Java heap").
         SteamTitle(appIDs: [108600], folders: ["projectzomboid"],
-                   programs: [], steamPrograms: ["projectzomboid64.exe"], list: projectZomboid),
+                   programs: ["projectzomboid64.exe"], steamPrograms: [], list: projectZomboid),
         SteamTitle(appIDs: [1329500], folders: ["spiderheck"],
                    programs: [], steamPrograms: ["spiderheckapp.exe"], list: spiderheck),
         SteamTitle(appIDs: [1557740], folders: ["rounds"],

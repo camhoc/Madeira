@@ -1036,6 +1036,12 @@ final class LibraryModel: ObservableObject {
     /// Close Madeira is offered if the session is still up `forceCloseAfter` seconds later.
     @Published var dockGameEnded = false
     private var dockGameEndedAt: Date?
+    /// [dock-game-alive-grace] The game window's present count and when it last moved.
+    private var dockShownFrames: UInt64 = 0
+    private var dockShownMovedAt = Date()
+    private var dockGraceLogged = false
+    /// [dock-game-alive-grace] v2: the host reported result 0 while the game was still starting (launcher handoff).
+    private var dockEndedWhileStarting = false
     private var quitRequestedAt: Date?
     @Published var launching = false
     @Published var overlayFields = ["FPS", "Frame time", "RAM", "Battery"]
@@ -1708,6 +1714,7 @@ final class LibraryModel: ObservableObject {
         JITPoolMeter.reset(); smallPoolNoted = false
         quitRequested = false
  quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil
+        dockEndedWhileStarting = false; dockGraceLogged = false; dockShownMovedAt = Date()   // [dock-game-alive-grace] per session
         LibraryController.shared.configure(enabled: enabled, ownsInput: false)
         Self.sessionsThisRun += 1
         launchPresent = madeira_frame_count(); launchStarted = Date(); launchSlow = false; launchLogs = entry.liveLogs
@@ -1793,7 +1800,25 @@ final class LibraryModel: ObservableObject {
             sessionMessage = L("The game did not close. Open the menu to force-close Madeira.")
             fputs("[frontend] still running \(Int(Self.forceCloseAfter)) s after the close request; force close offered\n", stderr)
         }
-        if current != nil, dockGameEndedAt == nil, !launching, DockStartScreen.shared.active,
+        // [dock-game-alive-grace] A launcher game (Cyberpunk 2077's redprelauncher.exe) can leave Steam's game list
+        // before its real exe registers; the host then reports result 0 while the game still runs and draws.
+        // Keep the session while the game window presented a frame in the last 10 s. Off: env.MADEIRA_DOCK_GAME_ALIVE_GRACE = 0.
+        let shown = madeira_shown_frame_count()
+        if shown != dockShownFrames { dockShownFrames = shown; dockShownMovedAt = Date() }
+        // v2: both logged failures (184, Dec 2 11:24 and 16:03) had "host-ended result=0 starting=1" and "0 s with frames":
+        // the game window showed but had not presented yet. If the host ended while the game was still starting,
+        // wait 120 s from the window showing / the last frame instead of 10 s. A game that really exits ends the
+        // session through the wineserver check above.
+        if launching, !dockEndedWhileStarting, current != nil, DockStartScreen.shared.active,
+           MainActor.assumeIsolated({ MadeiraDock.pollReport().result }) == 0 { dockEndedWhileStarting = true }
+        let graceSeconds: TimeInterval = dockEndedWhileStarting ? 120 : 10
+        let gameStillDrawing = MadeiraConfig.flag("MADEIRA_DOCK_GAME_ALIVE_GRACE") && Date().timeIntervalSince(dockShownMovedAt) < graceSeconds
+        if gameStillDrawing, current != nil, dockGameEndedAt == nil, !launching, DockStartScreen.shared.active,
+           MainActor.assumeIsolated({ MadeiraDock.pollReport().result }) == 0, !dockGraceLogged {
+            dockGraceLogged = true
+            fputs("[dock-game-alive-grace] the host reported result 0 (while starting: \(dockEndedWhileStarting)) but the game window is up; keeping the session for up to \(Int(graceSeconds)) s without a frame (off: env.MADEIRA_DOCK_GAME_ALIVE_GRACE = 0)\n", stderr)
+        }
+        if !gameStillDrawing, current != nil, dockGameEndedAt == nil, !launching, DockStartScreen.shared.active,
            MainActor.assumeIsolated({ MadeiraDock.pollReport().result }) == 0 {
             dockGameEndedAt = Date()
             sessionMessage = L("The game has closed. Returning to the library…")
@@ -1830,6 +1855,7 @@ final class LibraryModel: ObservableObject {
         }
         LogStore.shared.setDisplayActive(liveLogs)
         var transaction = Transaction(); transaction.disablesAnimations = true
+        dockShownMovedAt = Date()   // [dock-game-alive-grace] v2: the window showing counts as a sign of life
         withTransaction(transaction) { launchLogs = false; launching = false }
     }
     func toggleLaunchLogs() {

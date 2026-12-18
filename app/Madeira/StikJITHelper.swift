@@ -517,8 +517,19 @@ enum StikJITHelper {
         // next allocation of this size is the debugger's.
         var plugs: [(vm_address_t, vm_size_t)] = []
         // madeira-bcd split pool switch (see SPLIT POOL below); the census reads it too.
-        let splitValue = (MadeiraConfig.gameValue("pool-split") ?? MadeiraConfig.get("pool-split") ?? "")
+        let splitSet = (MadeiraConfig.gameValue("pool-split") ?? MadeiraConfig.get("pool-split") ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // [pool-split-auto] Test 18 reports: ~90 of 120 shrunk pools came from games with no
+        // pool-split line; with it the same phones got 864-880MB (single run above the
+        // window is only 560-631MB, the main thread's stack sits in it). Unset now means
+        // on; the split only acts when the single pool would not fit ("no split needed"
+        // otherwise). An explicit pool-split = 0 (game or madeira.cfg) still wins.
+        let splitAuto = splitSet.isEmpty
+            && (ProcessInfo.processInfo.environment["MADEIRA_POOL_SPLIT_AUTO"].map { $0 != "0" } ?? true)
+        let splitValue = splitAuto ? "1" : splitSet
+        if splitAuto {
+            LogStore.shared.log("[pool-split-auto] pool-split is not set: on for this launch (a line pool-split = 0, or env.MADEIRA_POOL_SPLIT_AUTO = 0, turns this off)")
+        }
         // Opt-in: keep page-sized remainders in A/B instead of discarding up to
         // 16MB from each free run. The requested A+B budget and region C stay unchanged.
         let pageFit = ["1", "on", "true", "yes"].contains(splitValue)

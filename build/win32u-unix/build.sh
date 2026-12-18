@@ -150,6 +150,9 @@ done
 # app/Madeira/Winios/WiniosGL.m).
 compile_one "$BUILD_DIR/opengl_ios.c" "opengl_ios"
 
+# [vk-gpu-card] the game's graphics card choice for Vulkan (off unless env.MADEIRA_VK_GPU_CARD = 1).
+compile_one "$BUILD_DIR/vk_gpu_card_ios.c" "vk_gpu_card_ios"
+
 echo ""
 echo "Results: $SUCCEEDED succeeded, $FAILED failed"
 if [ -n "$FAILED_FILES" ]; then

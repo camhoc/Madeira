@@ -50,14 +50,20 @@ static void *ios_vulkan_open(const char *name, int flags)
     return &ios_vulkan_token;
 #endif
 }
+/* [vk-gpu-card] vk_gpu_card_ios.c: with env.MADEIRA_VK_GPU_CARD = 1 (off by default) Vulkan
+ * reports the game's chosen graphics card (vendor, device, name). Passes everything through
+ * unchanged otherwise. */
+extern void *madeira_vkgpu_wrap_sym(const char *name, void *ptr);
 static void *ios_vulkan_sym(void *handle, const char *name)
 {
-    if (handle != &ios_vulkan_token) return dlsym(handle, name);
+    void *ptr;
+    if (handle != &ios_vulkan_token) ptr = dlsym(handle, name);
 #if MADEIRA_MOLTENVK
-    return madeira_vulkan_symbol(name);
+    else ptr = madeira_vulkan_symbol(name);
 #else
-    return NULL;
+    else ptr = NULL;
 #endif
+    return madeira_vkgpu_wrap_sym(name, ptr);
 }
 static int ios_vulkan_close(void *handle)
 {

@@ -2561,6 +2561,9 @@ struct ContentView: View {
         library.error = "This shortcut's game is not in the library. Add it to the library, then use the shortcut again."
     }
 
+    /// Games the install check has already warned about in this app run (launchLibraryEntry).
+    @State private var installCheckWarned: Set<Int> = []
+
     /// Play in the library (Library.swift): checks that a session can start,
     /// applies the entry's launch profile and runs the same full sequence as the
     /// developer interface's buttons.
@@ -2578,6 +2581,19 @@ struct ContentView: View {
                 library.error = "Steam no longer lists this game as installed. Refresh the library and try again."; return
             }
             LogStore.shared.log("[steam-games] play app=\(appID)")
+            // madeira-install-check: the install record says much more is installed than the
+            // folder holds (a game copied from a PC mid-update, an unfinished copy). Said once
+            // per game per app run; pressing Play again starts it. Off: env.MADEIRA_INSTALL_CHECK = 0.
+            if MadeiraConfig.flag("MADEIRA_INSTALL_CHECK"), !installCheckWarned.contains(appID),
+               let gap = SteamInstallFiles.shortfall(appID: appID, installDir: game.installDir,
+                                                     steamApps: MadeiraDock.drive.appendingPathComponent(game.library, isDirectory: true)) {
+                installCheckWarned.insert(appID)
+                let gb = { (bytes: Int64) in String(format: "%.1f", Double(bytes) / 1_000_000_000) }
+                LogStore.shared.log("[install-check] app=\(appID) record=\(gap.recorded) found=\(gap.found) missing=\(gap.missing)")
+                library.error = "\(entry.title) may be missing files. Steam's record lists \(gb(gap.recorded)) GB installed, but the game's folder holds \(gb(gap.found)) GB. "
+                    + "In the game's page, choose Repair installed files (or Steam's Verify integrity of game files), then play again. Press Play again to start it anyway."
+                return
+            }
             // madeira-bcd: the game's own options (AVX, NVIDIA, Wine's C++ runtime, its
             // config file) -- this path never reached BCDLaunch, so a Steam game ran without them.
             BCDLaunch.applyLibrary(entry)

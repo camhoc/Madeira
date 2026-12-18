@@ -169,6 +169,44 @@ enum SteamInstallFiles {
         return cleaned
     }
 
+    /// What the install check found: the record says `recorded` bytes are installed,
+    /// the game's folder holds `found`.
+    struct InstallShortfall: Equatable {
+        let recorded: Int64
+        let found: Int64
+        var missing: Int64 { recorded - found }
+    }
+
+    /// Whether an install record says far more than the folder holds (a game copied
+    /// from a PC while Steam was updating it, an unfinished copy, files removed by
+    /// hand). Compares the record's `SizeOnDisk` with the file sizes under
+    /// `common/<installDir>`. Reports only a large gap (the folder holds under 70 % of
+    /// the recorded bytes AND at least 1 GB is missing), so ordinary differences
+    /// (compression, skipped optional depots, a few removed files) never warn.
+    /// Returns nil when the check cannot be trusted: no record or size, a folder
+    /// walk that did not finish within `maxEntries` / `maxSeconds`, or an unreadable
+    /// folder. Read-only. Switch off: `env.MADEIRA_INSTALL_CHECK = 0`.
+    nonisolated static func shortfall(appID: Int, installDir: String, steamApps: URL,
+                                      maxEntries: Int = 300_000, maxSeconds: Double = 2) -> InstallShortfall? {
+        guard let recorded = sizeOnDisk(appID: appID, steamApps: steamApps), recorded >= 2 << 30 else { return nil }
+        let folder = steamApps.appendingPathComponent("common", isDirectory: true)
+            .appendingPathComponent(installDir, isDirectory: true)
+        guard let walker = FileManager.default.enumerator(
+            at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            options: [], errorHandler: { _, _ in true }) else { return nil }
+        let start = Date()
+        var found: Int64 = 0, entries = 0
+        for case let url as URL in walker {
+            entries += 1
+            if entries > maxEntries || Date().timeIntervalSince(start) > maxSeconds { return nil }
+            guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                  values.isRegularFile == true, let size = values.fileSize else { continue }
+            found += Int64(size)
+        }
+        guard entries > 0, found < recorded * 7 / 10, recorded - found >= 1 << 30 else { return nil }
+        return InstallShortfall(recorded: recorded, found: found)
+    }
+
     /// The `AppState` block of `appmanifest_<appid>.acf` when the file is
     /// readable, bounded, and names this app.
     private static func record(appID: Int, steamApps: URL) -> SteamValue? {

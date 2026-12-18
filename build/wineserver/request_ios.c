@@ -1064,11 +1064,24 @@ void master_socket_handle_client(int client_fd)
 }
 #endif
 
+#ifdef WINE_IOS
+/* MADEIRA ws-bind-fallback: see madeira_ws_bind_fallback() below acquire_lock's helpers. */
+static char *madeira_ws_alt_socket;      /* full path of the socket step 1 made, or NULL */
+static int madeira_ws_master_is_pair;    /* 1: step 2, the master fd is one end of a socketpair */
+static int madeira_ws_pair_peer = -1;    /* step 2: the other end, kept open and never written */
+#endif
+
 /* remove the socket upon exit */
 static void socket_cleanup(void)
 {
     static int do_it_once;
-    if (!do_it_once++) unlink( server_socket_name );
+    if (!do_it_once++)
+    {
+        unlink( server_socket_name );
+#ifdef WINE_IOS
+        if (madeira_ws_alt_socket) unlink( madeira_ws_alt_socket );   /* ws-bind-fallback step 1 */
+#endif
+    }
 }
 
 /* create a directory and check its permissions */
@@ -1255,6 +1268,94 @@ int kill_lock_owner( int sig )
     return ret;
 }
 
+#ifdef WINE_IOS
+/* MADEIRA ws-bind-fallback (Nov 22 2026, Sentry: one player, 4 games, every start).
+ * Some iOS setups refuse bind() of a Unix socket inside the Wine prefix with EPERM, though
+ * plain files work there: Madeira run inside LiveContainer's Multitask mode (willfaust/Madeira
+ * issue #562: <prefix>/.wineserver, <prefix>, Documents and Library/Caches all refuse; TMPDIR
+ * binds fine). wineserver then dies with "bind: Operation not permitted" and no game starts.
+ * Every Madeira process reaches the server through the socketpair bypass (WineProcessBridge.m
+ * wine_process_start -> wineserver_inject_client_fd), so nothing connects to this socket by
+ * its path; it only has to exist for open_master_socket() to carry on.
+ *   Step 1: bind the same socket in <TMPDIR>/ws-<dev>-<ino>/socket (relative bind after a
+ *           chdir, so the long LiveContainer TMPDIR never hits the 104-byte sun_path limit).
+ *   Step 2: if that is refused too, use one end of a socketpair as the master fd. Its other
+ *           end stays open and is never written, so the master socket never polls readable.
+ * Only runs after bind() failed with EPERM or EACCES; every other start is unchanged.
+ * env.MADEIRA_WS_BIND_FALLBACK = 0 turns it off (the old fatal "bind: ..." error). */
+static int madeira_ws_bind_fallback( int *fd )
+{
+    int err = errno, s, pair[2];   /* errno first: getenv must not clobber it */
+    const char *env = getenv( "MADEIRA_WS_BIND_FALLBACK" );
+    const char *tmp = getenv( "TMPDIR" );
+    char *dir = NULL;
+    struct stat st;
+    struct sockaddr_un addr;
+    int slen;
+
+    if (env && env[0] == '0' && !env[1]) { errno = err; return 0; }
+    ws_log( "[ws-bind-fallback] bind in %s refused: %s (env.MADEIRA_WS_BIND_FALLBACK = 0 turns this off)",
+            server_dir, strerror( err ));
+
+    /* step 1: the app's own temporary folder */
+    if (tmp && tmp[0] == '/' && fstat( server_dir_fd, &st ) != -1 &&
+        asprintf( &dir, "%s/ws-%llx-%llx", tmp,
+                  (unsigned long long)st.st_dev, (unsigned long long)st.st_ino ) != -1)
+    {
+        if ((mkdir( dir, 0700 ) == 0 || errno == EEXIST) && chdir( dir ) == 0)
+        {
+            unlink( server_socket_name );   /* we hold the server lock, so a leftover is stale */
+            memset( &addr, 0, sizeof(addr) );
+            addr.sun_family = AF_UNIX;
+            strcpy( addr.sun_path, server_socket_name );
+            slen = sizeof(addr) - sizeof(addr.sun_path) + strlen(addr.sun_path) + 1;
+#ifdef HAVE_STRUCT_SOCKADDR_UN_SUN_LEN
+            addr.sun_len = slen;
+#endif
+            if ((s = socket( AF_UNIX, SOCK_STREAM, 0 )) != -1)
+            {
+                if (bind( s, (struct sockaddr *)&addr, slen ) == 0)
+                {
+                    chmod( server_socket_name, 0600 );
+                    if (fchdir( server_dir_fd ) == -1)
+                        fatal_error( "fchdir back to %s: %s\n", server_dir, strerror( errno ));
+                    if (asprintf( &madeira_ws_alt_socket, "%s/%s", dir, server_socket_name ) == -1)
+                        madeira_ws_alt_socket = NULL;
+                    ws_log( "[ws-bind-fallback] step 1: socket bound in %s", dir );
+                    close( *fd );
+                    *fd = s;
+                    free( dir );
+                    return 1;
+                }
+                ws_log( "[ws-bind-fallback] step 1: bind in %s refused too: %s", dir, strerror( errno ));
+                close( s );
+            }
+            else ws_log( "[ws-bind-fallback] step 1: socket: %s", strerror( errno ));
+        }
+        else ws_log( "[ws-bind-fallback] step 1: cannot use %s: %s", dir, strerror( errno ));
+        if (fchdir( server_dir_fd ) == -1)
+            fatal_error( "fchdir back to %s: %s\n", server_dir, strerror( errno ));
+        free( dir );
+    }
+    else ws_log( "[ws-bind-fallback] step 1: no usable TMPDIR" );
+
+    /* step 2: no path at all */
+    if (socketpair( AF_UNIX, SOCK_STREAM, 0, pair ) == -1)
+    {
+        ws_log( "[ws-bind-fallback] step 2: socketpair: %s", strerror( errno ));
+        errno = err;
+        return 0;
+    }
+    close( *fd );
+    *fd = pair[0];   /* pair[1] is kept open on purpose and never written */
+    madeira_ws_pair_peer = pair[1];
+    madeira_ws_master_is_pair = 1;
+    ws_log( "[ws-bind-fallback] step 2: master socket is a socketpair (fd=%d, peer %d); clients use the injected socketpair",
+            pair[0], pair[1] );
+    return 1;
+}
+#endif
+
 /* acquire the main server lock */
 static void acquire_lock(void)
 {
@@ -1263,6 +1364,13 @@ static void acquire_lock(void)
     struct flock fl;
     int fd, slen, got_lock = 0;
 
+#ifdef WINE_IOS
+    /* ws-bind-fallback: wineserver restarts inside the app for every game, so forget the last start's choice */
+    madeira_ws_master_is_pair = 0;
+    if (madeira_ws_pair_peer != -1) { close( madeira_ws_pair_peer ); madeira_ws_pair_peer = -1; }
+    free( madeira_ws_alt_socket );
+    madeira_ws_alt_socket = NULL;
+#endif
     fd = create_server_lock();
 
     fl.l_type   = F_WRLCK;
@@ -1328,10 +1436,20 @@ static void acquire_lock(void)
             exit(2); /* we didn't get the lock, exit with special status */
 #endif
         }
+#ifdef WINE_IOS
+        if ((errno == EPERM || errno == EACCES) && madeira_ws_bind_fallback( &fd ))
+            goto madeira_ws_bound;
+#endif
         fatal_error( "bind: %s\n", strerror( errno ));
     }
+#ifdef WINE_IOS
+madeira_ws_bound:
+#endif
     atexit( socket_cleanup );
     chmod( server_socket_name, 0600 );  /* make sure no other user can connect */
+#ifdef WINE_IOS
+    if (!madeira_ws_master_is_pair)
+#endif
     if (listen( fd, 5 ) == -1) fatal_error( "listen: %s\n", strerror( errno ));
     /* iOS: make master socket non-blocking so accept() never blocks */
     fcntl( fd, F_SETFL, O_NONBLOCK );
@@ -1341,6 +1459,12 @@ static void acquire_lock(void)
         !(master_socket->fd = create_anonymous_fd( &master_socket_fd_ops, fd, &master_socket->obj, 0 )))
         fatal_error( "out of memory\n" );
     ws_log("[wineserver] acquire_lock: master_socket->fd unix_fd=%d", get_unix_fd(master_socket->fd));
+#ifdef WINE_IOS
+    /* ws-bind-fallback step 2: a socketpair master never has clients to accept; don't poll it,
+     * or a stray write to the peer would make accept() fail with EINVAL in a busy loop */
+    if (madeira_ws_master_is_pair) set_fd_events( master_socket->fd, 0 );
+    else
+#endif
     set_fd_events( master_socket->fd, POLLIN );
     make_object_permanent( &master_socket->obj );
 }

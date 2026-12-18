@@ -209,6 +209,15 @@ enum StikJITHelper {
                                    Int(scLayout2Alias), kr), level: .error)
     }
 
+    /// quiet-false-errors: "[no-footprint] pool applied=false" is written on every player
+    /// run, including runs that played fine (all 18 of 18 RAN Get Help reports, Nov 22), so
+    /// at [ERR] it only filled crash reports (GET-HELP-LOGS-87). It stays in the log as INFO.
+    /// env.MADEIRA_QUIET_FALSE_ERRORS = 0 puts it back to [ERR].
+    static let quietFalseErrors = MadeiraConfig.flag("MADEIRA_QUIET_FALSE_ERRORS")
+    static func noFootprintLevel(_ applied: Bool) -> LogStore.LogEntry.Level {
+        applied ? .success : (quietFalseErrors ? .info : .error)
+    }
+
     // 0 treats JIT as ready whenever CS_DEBUGGED is set, as before, without asking whether a debugger is attached.
     private static let attachCheck = MadeiraConfig.flag("MADEIRA_JIT_ATTACH_CHECK")
 
@@ -1057,7 +1066,7 @@ enum StikJITHelper {
                         let exemptA = jit_make_region_no_footprint(rwPtr, poolSize, "pool-RW-alias")
                         let exemptB = jit_make_region_no_footprint(rwPtr + holeEnd, Int(second.size), "pool-RW-alias-2")
                         let exemptM = poolMid.map { jit_make_region_no_footprint(rwPtr + Int($0.base - rxAddrV), Int($0.size), "pool-RW-alias-mid") } ?? true
-                        LogStore.shared.log("[no-footprint] pool applied=\(exemptA && exemptB && exemptM)", level: exemptA && exemptB && exemptM ? .success : .error)
+                        LogStore.shared.log("[no-footprint] pool applied=\(exemptA && exemptB && exemptM)", level: StikJITHelper.noFootprintLevel(exemptA && exemptB && exemptM))
                         splitHoles(aSize: poolSize, bOff: holeEnd, rxBase: rxAddrV)
                         if poolMid == nil {
                         LogStore.shared.log(String(format: "[pool-split] JIT pool = RX [0x%lx,0x%lx) %luMB + [0x%lx,0x%lx) %luMB as one "
@@ -1104,7 +1113,7 @@ enum StikJITHelper {
                     let exemptA = jit_make_region_no_footprint(rwPtr, poolSize, "pool-RW-alias")
                     let exemptB = jit_make_region_no_footprint(rwPtr + holeEnd, Int(second.size), "pool-RW-alias-2")
                     let exemptM = poolMid.map { jit_make_region_no_footprint(rwPtr + Int($0.base - rxAddrV), Int($0.size), "pool-RW-alias-mid") } ?? true
-                    LogStore.shared.log("[no-footprint] pool applied=\(exemptA && exemptB && exemptM)", level: exemptA && exemptB && exemptM ? .success : .error)
+                    LogStore.shared.log("[no-footprint] pool applied=\(exemptA && exemptB && exemptM)", level: StikJITHelper.noFootprintLevel(exemptA && exemptB && exemptM))
                     splitHoles(aSize: poolSize, bOff: holeEnd, rxBase: rxAddrV)
                     if poolMid == nil {
                     LogStore.shared.log(String(format: "[pool-split] JIT pool = RX [0x%lx,0x%lx) %luMB + [0x%lx,0x%lx) %luMB as one "
@@ -1140,7 +1149,7 @@ enum StikJITHelper {
                     + "offset=0x\(String(Int(rw) - Int(rxAddrV), radix: 16)) windowHeld=\(windowHeld) rwOverlap=false",
                     level: .success)
                 let exempt = jit_make_region_no_footprint(rwPtr, poolSize, "pool-RW-alias")
-                LogStore.shared.log("[no-footprint] pool applied=\(exempt)", level: exempt ? .success : .error)
+                LogStore.shared.log("[no-footprint] pool applied=\(exempt)", level: StikJITHelper.noFootprintLevel(exempt))
                 lowReady(rwLow, low, rw)
                 LogStore.shared.log("JIT pool ready (debugger still attached).", level: .success)
                 poolTaken = true
@@ -1264,7 +1273,7 @@ enum StikJITHelper {
         // ml359: log the verdict through LogStore.log (which appends to the
         // file) — the ml358 run lost it because the jit_log callback only fed
         // the UI view. Detail (kr / footprint delta) is in the jit_log lines.
-        LogStore.shared.log("[no-footprint] pool applied=\(exempt)", level: exempt ? .success : .error)
+        LogStore.shared.log("[no-footprint] pool applied=\(exempt)", level: StikJITHelper.noFootprintLevel(exempt))
 
         LogStore.shared.log("JIT pool ready (debugger still attached).", level: .success)
         poolTaken = true

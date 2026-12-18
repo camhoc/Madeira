@@ -1698,7 +1698,12 @@ struct ContentView: View {
     private func logEntitlementStatus() {
         guard let ents = entitlements else { return }
         logStore.log("Checking entitlements...")
-        logStore.log("  allow-jit: \(ents.jitAllowed)", level: ents.jitAllowed ? .success : .error)
+        // quiet-false-errors: allow-jit is a macOS entitlement iOS never grants (see
+        // entitlementBadges), so "false" is every player's normal state, not JIT off; at [ERR]
+        // it was GET-HELP-LOGS-88 and read as "half the players have JIT off". JIT itself is
+        // the live debugger check. env.MADEIRA_QUIET_FALSE_ERRORS = 0 puts it back to [ERR].
+        logStore.log("  allow-jit: \(ents.jitAllowed)" + (ents.jitAllowed ? "" : " (macOS-only, normal on iOS)"),
+                     level: ents.jitAllowed ? .success : (StikJITHelper.quietFalseErrors ? .info : .error))
         logStore.log("  increased-memory-limit: \(ents.increasedMemory)", level: ents.increasedMemory ? .success : .debug)
         logStore.log("  extended-virtual-addressing: \(ents.extendedVA)", level: ents.extendedVA ? .success : .debug)
         // The memory limit is the entitlement a session needs; the address map may

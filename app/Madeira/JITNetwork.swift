@@ -212,6 +212,17 @@ enum JITShortcutFile {
 
     enum Outcome { case done(String), failed(String) }
 
+    /// quiet-false-errors: what Enable JIT says when the shortcut stopped. "Shortcuts could
+    /// not be opened" (GET-HELP-LOGS-1D4) means the Shortcuts app itself would not open,
+    /// so "check its steps" was no help: name the two ways out instead.
+    /// env.MADEIRA_QUIET_FALSE_ERRORS = 0 keeps the old wording.
+    static func stoppedMessage(_ why: String) -> String {
+        if StikJITHelper.quietFalseErrors, why == "Shortcuts could not be opened" {
+            return "Madeira couldn't open the Shortcuts app. Install Shortcuts from the App Store, or turn off \(name) shortcut in Settings › JIT and connect LocalDevVPN yourself."
+        }
+        return "Your \(name) shortcut stopped: \(why) Check its steps in Shortcuts, then try again."
+    }
+
     /// Cellular data is carrying traffic and there is no Wi-Fi: the case LocalDevVPN's
     /// loopback cannot work in. From the system's network path, kept current.
     var cellularOnly: Bool {

@@ -262,7 +262,7 @@ final class JITCoordinator: ObservableObject {
             status = "Running the \(JITNetworkShortcut.name) shortcut…"
             JITNetworkShortcut.shared.start { [weak self] outcome in
                 if case .failed(let why) = outcome {
-                    stopped("Your \(JITNetworkShortcut.name) shortcut stopped: \(why) Check its steps in Shortcuts, then try again.")
+                    stopped(JITNetworkShortcut.stoppedMessage(why))
                     return
                 }
                 // LocalDevVPN's Connect returns before its tunnel routes (about 5 s
@@ -291,7 +291,9 @@ final class JITCoordinator: ObservableObject {
             if case .failed(let why) = outcome {
                 self?.busy = false
                 self?.status = nil
-                self?.error = "The \(JITNetworkShortcut.name) shortcut did not run: \(why)."
+                self?.error = StikJITHelper.quietFalseErrors && why == "Shortcuts could not be opened"
+                    ? JITNetworkShortcut.stoppedMessage(why)
+                    : "The \(JITNetworkShortcut.name) shortcut did not run: \(why)."
                 return
             }
             LoopbackProbe.waitUntilReachable(within: 15) { [weak self] probe in

@@ -823,7 +823,9 @@ int receive_fd( struct process *process )
         struct thread *thread;
 
         if (data.tid) thread = get_thread_from_id( data.tid );
-        else thread = (struct thread *)grab_object( get_process_first_thread( process ));
+        /* srv-add-first-thread: an empty thread list logs "receive_fd BAD ... cause=no-thread"
+         * below instead of calling grab_object( NULL ) (the 0.2.37-0.2.40 hang) */
+        else if ((thread = get_process_first_thread( process ))) grab_object( thread );
 
         if (!thread || thread->process != process || thread->state == TERMINATED)
         {
@@ -1051,9 +1053,23 @@ void master_socket_handle_client(int client_fd)
 
     if (process)
     {
+        struct thread *thread;
+        const char *off;
+
         ws_log("[wineserver] calling create_thread...");
-        create_thread( -1, process, NULL );
-        ws_log("[wineserver] create_thread done, releasing...");
+        thread = create_thread( -1, process, NULL );
+        /* Wine 11.22 moved add_process_thread() out of create_thread() into its callers.
+         * The 11.22 port added it to master_socket_poll_event above but not to this iOS
+         * twin, which is the path every Madeira process takes (the socketpair bypass).
+         * Without it the process has no threads: the first send_fd from the client
+         * (init step 7, tid 0) reaches receive_fd -> get_process_first_thread() == NULL ->
+         * grab_object( NULL ), and the server thread never returns (0.2.40 log, [init-hang]:
+         * "pc ... = grab_object+0", "lr ... = receive_fd+0x184", passes frozen at 402).
+         * Off: env MADEIRA_SRV_ADD_FIRST_THREAD=0 (restores the 0.2.37-0.2.40 hang). */
+        off = getenv( "MADEIRA_SRV_ADD_FIRST_THREAD" );
+        if (thread && !(off && off[0] == '0' && !off[1])) add_process_thread( process, thread );
+        ws_log("[wineserver] create_thread done (thread %04x, process %04x), releasing...",
+               thread ? thread->id : 0, process->id);
         release_object( process );
         ws_log("[wineserver] client fully connected!");
     }

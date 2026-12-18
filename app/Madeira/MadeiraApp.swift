@@ -34,7 +34,8 @@ struct MadeiraApp: App {
                 .background(InteractionFrameRateInstaller())   // touch frame-rate request (New library grid)
                 .modifier(ClaimGamepadEvents())
                 .onAppear {
-                    ExternalDrives.shared.mountAll()
+                    // external-launch-async: never on the main thread (0x8BADF00D with a drive plugged in, 0.2.182).
+                    if ExternalDrives.launchAsync { ExternalDrives.mountAllAtLaunch() } else { ExternalDrives.shared.mountAll() }
                     GamepadInput.shared.start()
                     HardwareInput.shared.start()
                     JITNetworkShortcut.shared.restoreLeftover()   // also starts its network path monitor

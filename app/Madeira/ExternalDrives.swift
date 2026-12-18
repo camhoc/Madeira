@@ -109,10 +109,61 @@ final class ExternalDrives: ObservableObject {
         return parts.count == 2 ? external.root : try ExternalStoragePath.native(parts.dropFirst(2).joined(separator: "/"), root: external.root)
     }
 
+    // MARK: external-launch-async
+    // Opening a saved drive (bookmark resolve, reachability read, marker read, Steam scan) talks to the FileProvider daemon
+    // and can block for good when it does not answer. On 0.2.182 it ran on the main thread at launch (MadeiraApp onAppear)
+    // and iOS killed Madeira: 0x8BADF00D, scene-create watchdog, 19.6 s (iPad16,8, Nov 29 21:54 MT).
+    // env.MADEIRA_EXTERNAL_LAUNCH_ASYNC = 0 restores the old calls on the main thread.
+    static var launchAsync: Bool { MadeiraConfig.flag("MADEIRA_EXTERNAL_LAUNCH_ASYNC") }
+    private static let openGate = NSLock()
+    private static let gateSeconds: TimeInterval = 12
+    private static let addSeconds: TimeInterval = 20
+
+    /// Launch: opens the saved drives on their own thread and returns at once. A drive that answers late shows up when it does
+    /// (mountAll ends by refreshing the Steam lists); one that never answers only stays "Not connected".
+    @MainActor static func mountAllAtLaunch() {
+        let mount = { ExternalDrives.shared.mountAll() }
+        let thread = Thread { mount() }
+        thread.name = "madeira.external-mount-launch"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    /// The folder picker's result: the same add(), off the main thread, and `done` runs on the main thread once, with the
+    /// error (or nil), after the add ends or after 20 s, whichever comes first. A timed-out add may still finish later.
+    @MainActor static func addAtPick(_ url: URL, done: @escaping @MainActor (Error?) -> Void) {
+        final class Once: @unchecked Sendable { let l = NSLock(); var fired = false
+            var isDone: Bool { l.lock(); defer { l.unlock() }; return fired }
+            func fire() -> Bool { l.lock(); defer { l.unlock() }; if fired { return false }; fired = true; return true } }
+        let once = Once()
+        let finish: @Sendable (Error?) -> Void = { error in
+            guard once.fire() else { return }
+            Task { @MainActor in done(error) }
+        }
+        let work = { try ExternalDrives.shared.add(url) }
+        let thread = Thread { do { try work(); finish(nil) } catch { finish(error) } }
+        thread.name = "madeira.external-add"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        DispatchQueue.global().asyncAfter(deadline: .now() + addSeconds) {
+            guard !once.isDone else { return }
+            LogStore.shared.log("[external] adding the drive is taking over 20 s; waiting no longer", level: .error)
+            finish(LibraryError.message("The drive did not answer in time. Check the drive and try again."))
+        }
+    }
+
     /// Opens every saved folder and refreshes the links. Safe to call again; it
     /// must run before the wineserver starts for Windows to list the drives.
     @MainActor func mountAll() {
         guard loadFailure == nil, wine_process_is_running() == 0 else { return }
+        // MADEIRA (external-launch-async): one open or add at a time, and a caller never waits behind a stuck one for good.
+        let gated = Self.launchAsync
+        if gated {
+            guard Self.openGate.lock(before: Date().addingTimeInterval(Self.gateSeconds)) else {
+                LogStore.shared.log("[external] another drive open is still stuck; skipped this one", level: .error); return
+            }
+        }
+        defer { if gated { Self.openGate.unlock() } }
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.linkRoot, withIntermediateDirectories: true)
         try? fm.createDirectory(at: Self.dosdevices, withIntermediateDirectories: true)
@@ -140,6 +191,8 @@ final class ExternalDrives: ObservableObject {
         publishOpened()
         refreshSteam()
         SteamOwnedLibrary.shared.externalStorageReconnected()
+        // external-launch-async: this ran after the first screen was built, so tell the Steam list to look again.
+        if gated { Task { @MainActor in SteamGamesModel.shared.refresh() } }
     }
 
     /// Finds the Steam libraries on the opened drives, makes the chosen download
@@ -228,6 +281,13 @@ final class ExternalDrives: ObservableObject {
     func add(_ url: URL) throws {
         if let loadFailure { throw loadFailure }
         guard wine_process_is_running() == 0 else { throw LibraryError.message("Close the running game before adding a drive.") }
+        let gated = Self.launchAsync
+        if gated {
+            guard Self.openGate.lock(before: Date().addingTimeInterval(Self.gateSeconds)) else {
+                throw LibraryError.message("Another drive is still opening. Try again in a moment.")
+            }
+        }
+        defer { if gated { Self.openGate.unlock() } }
         guard url.startAccessingSecurityScopedResource() else { throw LibraryError.message("Madeira could not open that folder.") }
         let bookmark: Data
         do { bookmark = try url.bookmarkData() } catch { url.stopAccessingSecurityScopedResource(); throw error }
@@ -424,6 +484,7 @@ struct ExternalGamesSheet: View {
 struct ExternalDrivesSection: View {
     @ObservedObject private var drives = ExternalDrives.shared
     @State private var picking = false
+    @State private var adding = false
     @State private var error: String?
     @State private var scanning: ExternalFolder?
     @State private var removing: ExternalFolder?
@@ -443,6 +504,7 @@ struct ExternalDrivesSection: View {
                 }
             }
             Button("Add drive or folder") { picking = true }
+                .disabled(adding)
             if !drives.folders.isEmpty {
                 Picker("Install Steam games on", selection: Binding(
                     get: { drives.folders.first { $0.steamInstalls == true }?.id },
@@ -451,17 +513,31 @@ struct ExternalDrivesSection: View {
                     ForEach(drives.folders) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
             }
+            if adding { HStack { ProgressView(); Text("Opening the drive…") } }
             if let error { Text(error).foregroundStyle(.red) }
         } header: { Text("External drives") } footer: {
             Text("Pick a folder on a USB or SSD drive, or a whole drive that already has games on it. Windows sees it as a drive letter and as C:\\External\\<name>. Find games adds the games on it to the library; Steam libraries on it (steamapps or SteamLibrary) show up in the Steam section. Install Steam games on picks where new Steam downloads go by default (each install can still pick another place); on a drive they go into <name>\\SteamLibrary. Unplugging the drive while a game runs will close it. Restart Madeira after adding a folder for Windows to list the new drive.")
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-            do {
-                try drives.add(try result.get()); error = nil
+            // external-launch-async: adding talks to the drive (bookmark, marker file, Steam scan); off the main thread, 20 s at most.
+            guard ExternalDrives.launchAsync else {
+                do {
+                    try drives.add(try result.get()); error = nil
+                    SteamGamesModel.shared.refresh()
+                    scanning = drives.folders.last
+                } catch { self.error = error.localizedDescription }
+                return
+            }
+            let url: URL
+            do { url = try result.get() } catch { self.error = error.localizedDescription; return }
+            error = nil; adding = true
+            ExternalDrives.addAtPick(url) { failure in
+                adding = false
+                if let failure { self.error = failure.localizedDescription; return }
                 SteamGamesModel.shared.refresh()
                 // Offer the games already on it.
                 scanning = drives.folders.last
-            } catch { self.error = error.localizedDescription }
+            }
         }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { folder in

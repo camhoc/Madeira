@@ -24649,11 +24649,31 @@ static void ios_swap_image_flush( int ok )
  * faults in host code with virtual_mutex held, and the calling thread is lost. Pages that
  * are not committed are skipped, as on Windows; they were zeroed when they were last
  * decommitted, or never committed at all. virtual_mutex held. Returns the bytes zeroed. */
+static int ios_range_writable( const void *addr, size_t size );
+
+/* [decommit-zero-prot] (Battle.net StarCraft menu freeze, iPad log b88b8e63): a COMMITTED
+ * guest page can still be host read-only (PAGE_READONLY, write-watch, guard, or a 4 KB
+ * neighbour on the same 16 KB host page). The memset below then faults with virtual_mutex
+ * held; the Mach exception thread waits for that mutex ([vm-fault-wait] write fault of the
+ * same tid) and every Wine process stops for good. Unlock such a host page for the memset
+ * and put its protection back from the vprot table afterwards. Real host protection is read
+ * with mach_vm_region, once per host page. env.MADEIRA_DECOMMIT_ZERO_PROT=0 turns it off. */
+static int ios_decommit_zero_prot_on(void)
+{
+    static int on = -1;
+    if (on < 0)
+    {
+        const char *e = getenv( "MADEIRA_DECOMMIT_ZERO_PROT" );
+        on = !(e && e[0] == '0');
+    }
+    return on;
+}
+
 static size_t ios_decommit_zero_committed( char *start, char *end )
 {
-    static unsigned long skipped, logs;
+    static unsigned long skipped, logs, unlocks;
     size_t zeroed = 0;
-    char *p, *next;
+    char *p, *next, *unlocked = NULL, *checked = NULL;
 
     for (p = start; p < end; p = next)
     {
@@ -24661,11 +24681,26 @@ static size_t ios_decommit_zero_committed( char *start, char *end )
         if (next > end) next = end;
         if (get_page_vprot( p ) & VPROT_COMMITTED)
         {
+            char *hp = ROUND_ADDR( p, host_page_mask );
+            if (hp != checked && ios_decommit_zero_prot_on())
+            {
+                if (unlocked) { mprotect_range( unlocked, host_page_size, 0, 0 ); unlocked = NULL; }
+                checked = hp;
+                if (!ios_range_writable( hp, host_page_size ) &&
+                    !mprotect( hp, host_page_size, PROT_READ | PROT_WRITE ))
+                {
+                    unlocked = hp;
+                    if (unlocks++ < 16)
+                        dprintf( 2, "[decommit-zero-prot] #%lu host page %p was not writable (vprot 0x%x): unlocked for the zeroing, then restored\n",
+                                 unlocks, hp, get_host_page_vprot( hp ) );
+                }
+            }
             memset( p, 0, next - p );
             zeroed += next - p;
         }
         else skipped++;
     }
+    if (unlocked) mprotect_range( unlocked, host_page_size, 0, 0 );
     if (zeroed != (size_t)(end - start) && (logs++ < 32 || !(logs % 1024)))
         dprintf( 2, "[decommit-skip] %p-%p zeroed=0x%lx: uncommitted guest pages left alone (%lu so far)\n",
                  start, end, (unsigned long)zeroed, skipped );

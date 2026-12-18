@@ -778,6 +778,34 @@ struct LibraryEntry: Codable, Identifiable {
         }
     }
 
+    /// delphi-x87: true when the program is a 32-bit Delphi build, found by Delphi's System.Move
+    /// loop (fild qword [eax], [eax+8], [eax+16], [eax+24]: DF 28 DF 68 08 DF 68 10 DF 68 18) in
+    /// the first 24 MB of the file. With FEX's reduced x87 (the 32-bit default) fild/fistp of a
+    /// 64-bit chunk goes through a double and low bits change, so copied strings come out
+    /// garbled (BD2StarterSetup.exe: "Hile not fpund", D:\windows\systdm32\thell320dll.dll).
+    /// Off with env.MADEIRA_DELPHI_X87 = 0 in madeira.cfg; a game's own x87 choice or
+    /// env.FEX_X87REDUCEDPRECISION line still wins over this.
+    private func delphiNeedsFullX87() -> Bool {
+        guard !isBatch, servicesScript == nil, MadeiraConfig.get("env.MADEIRA_DELPHI_X87") != "0",
+              let url = Self.hostURL(ofWindowsPath: launchWindowsPath), Self.peMachine(url) == 0x14c,
+              let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let signature = Data([0xDF, 0x28, 0xDF, 0x68, 0x08, 0xDF, 0x68, 0x10, 0xDF, 0x68, 0x18])
+        let chunkSize = 4 << 20, limit = 24 << 20
+        var carry = Data()
+        var total = 0
+        while total < limit, let part = try? handle.read(upToCount: chunkSize), !part.isEmpty {
+            total += part.count
+            let window = carry + part
+            if window.range(of: signature) != nil {
+                LogStore.shared.log("[delphi-x87] \(url.lastPathComponent) is a 32-bit Delphi program: full x87 for it (env.MADEIRA_DELPHI_X87 = 0 turns this off)")
+                return true
+            }
+            carry = Data(window.suffix(signature.count - 1))
+        }
+        return false
+    }
+
     /// Runs on the launch worker, before the JIT pool is taken.
     func applyEnvironment() {
         configureLaunch()
@@ -789,7 +817,11 @@ struct LibraryEntry: Codable, Identifiable {
         switch x87Precision {
         case .reduced: setenv("FEX_X87REDUCEDPRECISION", "1", 1)
         case .full: setenv("FEX_X87REDUCEDPRECISION", "0", 1)
-        case .automatic: unsetenv("FEX_X87REDUCEDPRECISION")   // madeira.cfg's line, if any, comes later (WineProcessBridge per_launch)
+        case .automatic:
+            unsetenv("FEX_X87REDUCEDPRECISION")   // madeira.cfg's line, if any, comes later (WineProcessBridge per_launch)
+            // delphi-x87: a 32-bit Delphi program copies memory with fild/fistp qword, which
+            // reduced precision rounds through a double and corrupts. Full x87 for that program only.
+            if delphiNeedsFullX87() { setenv("FEX_X87REDUCEDPRECISION", "0", 1) }
         }
         // Exported only when chosen: unset keeps the engine's own default (and any
         // madeira.cfg setting), as before these choices existed.

@@ -5562,6 +5562,111 @@ static int get_unix_tid(void)
 }
 
 
+#ifdef WINE_IOS
+/* Madeira [init-fault] (iOS 26 start crash diagnostic, Nov 14 2026).
+ *
+ * On iOS/iPadOS 26 (63 GB and 17 GB address maps, extended-va=0) every launch dies right after
+ * "[Wine init_process] got request_fd" and before init_thread_pipe's "[fdtrace] pipes" line. The
+ * only output is "wineserver crashed, please enable coredumps": that is the in-process
+ * wineserver's SIGSEGV handler (wine/server/signal.c do_sigsegv), which catches ANY segfault in
+ * the app this early, prints that line and aborts. It names neither the address nor the code.
+ *
+ * For the first process start only, from just before the request fd is received until
+ * init_first_thread has answered, this installs a SA_SIGINFO SIGSEGV/SIGBUS handler that writes
+ * the step reached, the fault address, pc/lr/sp and the image + symbol of pc and lr to stderr
+ * (the run log), then puts the previous handlers back and returns. The faulting instruction runs
+ * again under the old handler, so the end of the run is unchanged ("wineserver crashed" + abort).
+ * Each step also logs one "[init-step]" line. Nothing changes on a run that does not fault, apart
+ * from those lines. Off: env MADEIRA_INIT_FAULT_DIAG = 0. */
+static volatile int ios_init_step;
+static const char * volatile ios_init_step_name = "before request_fd";
+static int ios_init_fault_on;
+static struct sigaction ios_init_old_segv, ios_init_old_bus;
+
+static void ios_init_set_step( int n, const char *name )
+{
+    ios_init_step = n;
+    ios_init_step_name = name;
+    if (ios_init_fault_on) wine_log_write( "[init-step] %d %s", n, name );
+}
+
+static void ios_init_fault_where( const char *what, unsigned long long addr )
+{
+    Dl_info di;
+    char buf[512];
+    int n;
+
+    if (!addr || !dladdr( (void *)(uintptr_t)addr, &di )) return;
+    n = snprintf( buf, sizeof(buf), "[init-fault] %s %#llx = %s+%#llx (%s, image offset %#llx)\n", what, addr,
+                  di.dli_sname ? di.dli_sname : "?",
+                  di.dli_saddr ? addr - (unsigned long long)(uintptr_t)di.dli_saddr : 0ULL,
+                  di.dli_fname ? (strrchr( di.dli_fname, '/' ) ? strrchr( di.dli_fname, '/' ) + 1 : di.dli_fname) : "?",
+                  di.dli_fbase ? addr - (unsigned long long)(uintptr_t)di.dli_fbase : 0ULL );
+    if (n > 0) write( 2, buf, n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1 );
+}
+
+static void ios_init_fault_handler( int sig, siginfo_t *si, void *ucv )
+{
+    ucontext_t *uc = ucv;
+    unsigned long long pc = 0, lr = 0, sp = 0, far = 0;
+    uint64_t tid = 0;
+    char buf[512];
+    int n;
+
+#ifdef __aarch64__
+    if (uc && uc->uc_mcontext)
+    {
+        pc  = (unsigned long long)arm_thread_state64_get_pc( uc->uc_mcontext->__ss );
+        lr  = (unsigned long long)arm_thread_state64_get_lr( uc->uc_mcontext->__ss );
+        sp  = (unsigned long long)arm_thread_state64_get_sp( uc->uc_mcontext->__ss );
+        far = (unsigned long long)uc->uc_mcontext->__es.__far;
+    }
+#endif
+    pthread_threadid_np( NULL, &tid );
+    n = snprintf( buf, sizeof(buf), "[init-fault] signal %d code %d at step %d (%s): addr=%p far=%#llx pc=%#llx lr=%#llx "
+                  "sp=%#llx thread=%#llx (main start thread %s)\n", sig, si ? si->si_code : 0, ios_init_step,
+                  ios_init_step_name, si ? si->si_addr : NULL, far, pc, lr, sp, (unsigned long long)tid,
+                  pthread_main_np() ? "yes" : "no" );
+    if (n > 0) write( 2, buf, n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1 );
+    ios_init_fault_where( "pc", pc );
+    ios_init_fault_where( "lr", lr );
+
+    /* hand the fault back: the instruction re-faults under the previous handler */
+    ios_init_fault_on = 0;
+    sigaction( SIGSEGV, &ios_init_old_segv, NULL );
+    sigaction( SIGBUS, &ios_init_old_bus, NULL );
+}
+
+static void ios_init_fault_arm( void )
+{
+    struct sigaction sa;
+    const char *e = getenv( "MADEIRA_INIT_FAULT_DIAG" );
+
+    if (e && e[0] == '0' && !e[1]) return;
+    memset( &sa, 0, sizeof(sa) );
+    sigemptyset( &sa.sa_mask );
+    sa.sa_sigaction = ios_init_fault_handler;
+    sa.sa_flags = SA_SIGINFO;   /* no alternate-stack flag: the alternate stack is one of the suspects */
+    if (sigaction( SIGSEGV, &sa, &ios_init_old_segv )) return;
+    if (sigaction( SIGBUS, &sa, &ios_init_old_bus ))
+    {
+        sigaction( SIGSEGV, &ios_init_old_segv, NULL );
+        return;
+    }
+    ios_init_fault_on = 1;
+    wine_log_write( "[init-fault] armed for the first process start (off: env.MADEIRA_INIT_FAULT_DIAG = 0)" );
+}
+
+static void ios_init_fault_disarm( void )
+{
+    if (!ios_init_fault_on) return;
+    ios_init_fault_on = 0;
+    sigaction( SIGSEGV, &ios_init_old_segv, NULL );
+    sigaction( SIGBUS, &ios_init_old_bus, NULL );
+    wine_log_write( "[init-fault] disarmed: the first process start got past init_first_thread" );
+}
+#endif
+
 /***********************************************************************
  *           init_thread_pipe
  *
@@ -5575,11 +5680,23 @@ static int init_thread_pipe(void)
     ss.ss_sp    = get_signal_stack();
     ss.ss_size  = signal_stack_size;
     ss.ss_flags = 0;
+#ifdef WINE_IOS
+    if (ios_init_fault_on)
+        wine_log_write( "[init-step] 3 sigaltstack: ss_sp=%p size=%#zx teb=%p", ss.ss_sp, (size_t)ss.ss_size, NtCurrentTeb() );
+    ios_init_set_step( 3, "sigaltstack" );
+#endif
     sigaltstack( &ss, NULL );
 
+#ifdef WINE_IOS
+    ios_init_set_step( 4, "reply pipe" );
+#endif
     if (server_pipe( reply_pipe ) == -1) server_protocol_perror( "pipe" );
+#ifdef WINE_IOS
+    ios_init_set_step( 5, "wait pipe (into the TEB's thread data)" );
+#endif
     if (server_pipe( ntdll_get_thread_data()->wait_fd ) == -1) server_protocol_perror( "pipe" );
 #ifdef WINE_IOS
+    ios_init_set_step( 6, "fd ledger (ios_jit_current_peb)" );
     {
         void *peb = ios_jit_current_peb();
         ios_fdt_reg( reply_pipe[0], FDT_REPLY_RD, peb );
@@ -5591,6 +5708,7 @@ static int init_thread_pipe(void)
                        reply_pipe[0], reply_pipe[1],
                        ntdll_get_thread_data()->wait_fd[0], ntdll_get_thread_data()->wait_fd[1]);
     }
+    ios_init_set_step( 7, "send pipe fds to the wineserver" );
 #endif
     wine_server_send_fd( reply_pipe[1] );
     wine_server_send_fd( ntdll_get_thread_data()->wait_fd[1] );
@@ -6464,11 +6582,14 @@ size_t server_init_process(void)
 
     /* receive the first thread request fd on the main socket */
 #ifdef WINE_IOS
+    ios_init_fault_arm();
+    ios_init_set_step( 1, "receive request_fd" );
     wine_log_write("[Wine init_process] waiting for request_fd from wineserver...");
 #endif
     data->request_fd = wine_server_receive_fd( &version );
 #ifdef WINE_IOS
     wine_log_write("[Wine init_process] got request_fd=%d, version=%d (expected %d)", data->request_fd, version, SERVER_PROTOCOL_VERSION);
+    ios_init_set_step( 2, "fd ledger for request_fd, SIGPIPE" );
     ios_fdt_reg( data->request_fd, FDT_REQUEST_WR, ios_jit_current_peb() );
 #endif
 
@@ -6500,6 +6621,7 @@ size_t server_init_process(void)
 
     reply_pipe = init_thread_pipe();
 #ifdef WINE_IOS
+    ios_init_set_step( 8, "init_first_thread request" );
     wine_log_write("[Wine init_process] reply_pipe=%d, sending init_first_thread...", reply_pipe);
 #endif
 
@@ -6536,6 +6658,7 @@ size_t server_init_process(void)
 
 #ifdef WINE_IOS
     wine_log_write("[Wine init_process] init_first_thread ret=%d, pid=%d, tid=%d", ret, pid, tid);
+    ios_init_fault_disarm();
 #endif
     if (ret) server_protocol_error( "init_first_thread failed with status %x\n", ret );
 

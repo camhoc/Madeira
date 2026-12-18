@@ -1496,6 +1496,8 @@ extension GameRecommendations {
                    programs: ["stardew valley.exe"], steamPrograms: [], list: stardewValley),
         SteamTitle(appIDs: [2400160], folders: ["glyphica"],
                    programs: ["neosphere.exe"], steamPrograms: [], list: glyphicaTypingSurvival),
+        SteamTitle(appIDs: [4530370], folders: ["football manager 27"],
+                   programs: ["fm.exe"], steamPrograms: [], list: footballManager27),
         SteamTitle(appIDs: [3483510], folders: ["the adventures of elliot the millennium tales"],
                    programs: ["elliot-win64-shipping.exe"], steamPrograms: [], list: theAdventuresOfElliot),
 
@@ -2382,6 +2384,22 @@ extension GameRecommendations {
         env.MADEIRA_JIT_DUMP = 0
         """)
 
+    /// Football Manager 27 (Steam App ID 4530370, Unity, 64-bit). fm27-mitigation-policy, 2026-11-22: Sentry
+    /// GET-HELP-LOGS-1PT (0.2.72, iPad16,8) died with c0000005 in ntdll 65 s in, right after the game asked
+    /// GetProcessMitigationPolicy 13 times ("fixme:process:GetProcessMitigationPolicy ... stub"); Wine answers TRUE without
+    /// filling the answer. BCD's notes for this game describe the same stop after 13 calls (ideas only, no code taken);
+    /// env.MADEIRA_ZERO_MITIGATION_POLICY = 1 (wine/dlls/kernelbase/process.c, already in this tree) zeroes the answer.
+    /// env.MADEIRA_X64_IMAGE_NOCOPY = 1 keeps the 400 MB game_plugin.dll out of the JIT pool (the log shows the auto rule
+    /// already did that). Not device-tested. Off switch: delete the lines (or Reset to Recommended after removing this entry).
+    static let footballManager27 = GameRecommendation(
+        id: "football-manager-27", title: "Football Manager 27", version: 1,
+        config: """
+        # Madeira's recommended settings for Football Manager 27.
+        # Reset to Recommended, at the bottom of the game's settings, brings them back.
+        env.MADEIRA_EC_HOOK_TRACE = 0
+        env.MADEIRA_ZERO_MITIGATION_POLICY = 1
+        env.MADEIRA_X64_IMAGE_NOCOPY = 1
+        """)
     /// Glyphica: Typing Survival (Steam App ID 2400160). Ported on 2026-10-26 from the tested list for it in thebcd69's BCD
     /// (its version 1); not device-tested here.
     static let glyphicaTypingSurvival = GameRecommendation(

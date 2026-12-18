@@ -30366,6 +30366,49 @@ static ssize_t ios_kw_recvmsg( int fd, struct msghdr *hdr, int flags )
 }
 
 
+/* ww-pre-open: would a write to this buffer fault on a write watch? Read without
+ * the lock, as a hint only.
+ *
+ * read() and recvmsg() below are first tried without the lock; when the buffer
+ * has write-watched pages the kernel faults (EFAULT) and the call is retried
+ * under the lock with the pages opened. On Linux the data is still queued for
+ * the retry. On Darwin a read from a socket or a pipe that faults part-way can
+ * already have taken the data out of the queue, so the retry finds nothing and
+ * the data is lost (reported for macOS by the MetalSharp Wine project, whose
+ * test ws2_32:sock test_write_watch waited forever; not measured on iOS here).
+ * So when the hint says yes, the unlocked attempt is skipped and the call goes
+ * straight to the locked path, which is where it would have ended up anyway.
+ * A buffer with no write watch (the common case) takes the old path unchanged.
+ * pread() keeps the retry: reading again at an offset loses nothing.
+ * Off by default; MADEIRA_WW_PRE_OPEN=1 turns this on. Logs [ww-pre-open] (first 8 uses). */
+static BOOL ios_buffer_write_watched( const void *base, size_t size )
+{
+    static int enabled = -1;
+    static int said;
+    char *addr = ROUND_ADDR( base, host_page_mask );
+    size_t i;
+
+    if (enabled < 0)
+    {
+        const char *e = getenv( "MADEIRA_WW_PRE_OPEN" );
+        enabled = (e && e[0] == '1' && !e[1]);
+    }
+    if (!enabled || use_kernel_writewatch || !size) return FALSE;
+    size = ROUND_SIZE( base, size, host_page_mask );
+    for (i = 0; i < size; i += host_page_size)
+    {
+        if (get_host_page_vprot( addr + i ) & VPROT_WRITEWATCH)
+        {
+            if (__atomic_fetch_add( &said, 1, __ATOMIC_RELAXED ) < 8)
+                dprintf( 2, "[ww-pre-open] read into a write-watched buffer %p+0x%lx: pages opened before the read "
+                            "(MADEIRA_WW_PRE_OPEN=1 is set)\n", base, (unsigned long)size );
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+
 /***********************************************************************
  *           virtual_locked_read
  */
@@ -30374,11 +30417,14 @@ ssize_t virtual_locked_read( int fd, void *addr, size_t size )
     sigset_t sigset;
     BOOL has_write_watch = FALSE;
     int err = EFAULT;
-    ssize_t ret;
+    ssize_t ret = -1;   /* ww-pre-open: the unlocked attempt may be skipped */
 
     if (ios_kw_has_rw_alias( (uintptr_t)addr, (uintptr_t)addr + size )) return ios_kw_read( fd, addr, size, 0, FALSE );
-    ret = read( fd, addr, size );
-    if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
+    if (!ios_buffer_write_watched( addr, size ))   /* ww-pre-open */
+    {
+        ret = read( fd, addr, size );
+        if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
+    }
 
     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
     if (!check_write_access( addr, size, &has_write_watch ))
@@ -30429,14 +30475,19 @@ ssize_t virtual_locked_recvmsg( int fd, struct msghdr *hdr, int flags )
     size_t i;
     BOOL has_write_watch = FALSE;
     int err = EFAULT;
-    ssize_t ret;
+    ssize_t ret = -1;   /* ww-pre-open: the unlocked attempt may be skipped */
 
     for (i = 0; i < hdr->msg_iovlen; i++)
         if (ios_kw_has_rw_alias( (uintptr_t)hdr->msg_iov[i].iov_base,
                                  (uintptr_t)hdr->msg_iov[i].iov_base + hdr->msg_iov[i].iov_len ))
             return ios_kw_recvmsg( fd, hdr, flags );
-    ret = recvmsg( fd, hdr, flags );
-    if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
+    for (i = 0; i < hdr->msg_iovlen; i++)   /* ww-pre-open */
+        if (ios_buffer_write_watched( hdr->msg_iov[i].iov_base, hdr->msg_iov[i].iov_len )) break;
+    if (i == hdr->msg_iovlen)
+    {
+        ret = recvmsg( fd, hdr, flags );
+        if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
+    }
 
     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
     for (i = 0; i < hdr->msg_iovlen; i++)

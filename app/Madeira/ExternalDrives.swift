@@ -119,8 +119,10 @@ final class ExternalDrives: ObservableObject {
         var next = folders
         for i in folders.indices {
             let folder = folders[i]
+            LogStore.shared.log("[external] \(folder.name): checking")         // external-mount-wait: before validateRoot of an already-open drive
             if let root = mounted[folder.id], (try? Self.validateRoot(root, identity: folder.libraryID)) != nil { continue }
             mounted.removeValue(forKey: folder.id)?.stopAccessingSecurityScopedResource()
+            LogStore.shared.log("[external] \(folder.name): opening")          // external-mount-wait: shows where a stuck open stops
             do {
                 var stale = false
                 let url = try URL(resolvingBookmarkData: folder.bookmark, bookmarkDataIsStale: &stale)
@@ -130,6 +132,7 @@ final class ExternalDrives: ObservableObject {
                     try link(folder, to: url, owned: true)
                     if stale { next[i].bookmark = try url.bookmarkData() }
                     mounted[folder.id] = url
+                    LogStore.shared.log("[external] \(folder.name): opened")
                 } catch { url.stopAccessingSecurityScopedResource(); throw error }
             } catch {
                 LogStore.shared.log("[external] \(folder.name) unavailable: \(error.localizedDescription)")
@@ -137,6 +140,7 @@ final class ExternalDrives: ObservableObject {
             }
         }
         do { try save(next) } catch { LogStore.shared.log("[external] bookmark refresh could not be saved") }
+        LogStore.shared.log("[external] links done; listing Steam libraries")
         publishOpened()
         refreshSteam()
         SteamOwnedLibrary.shared.externalStorageReconnected()

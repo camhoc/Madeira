@@ -3804,7 +3804,26 @@ struct ContentView: View {
         logStore.log("Wine prefix: \(winePrefixPath)")
 
         // Link external drives before the server lists dosdevices.
-        ExternalDrives.shared.mountAll()
+        // MADEIRA (external-mount-wait): reopening a saved drive can block for good when its
+        // file provider does not answer (Fallout: New Vegas on 0.2.77: no line after
+        // "Wine prefix:" for 58 s, Wine never started). Reopen them on their own thread and
+        // wait at most 10 s; a drive still opening then is simply missing for this run.
+        // env.MADEIRA_EXTERNAL_MOUNT_WAIT = 0 restores the old wait-forever call.
+        if MadeiraConfig.flag("MADEIRA_EXTERNAL_MOUNT_WAIT", fallback: true) {
+            let mountStart = CFAbsoluteTimeGetCurrent()
+            let mounted = DispatchSemaphore(value: 0)
+            let mount = { ExternalDrives.shared.mountAll(); mounted.signal() }
+            let mountThread = Thread { mount() }
+            mountThread.name = "madeira.external-mount"
+            mountThread.start()
+            if mounted.wait(timeout: .now() + 10) == .timedOut {
+                logStore.log("[external] drives still opening after 10 s: Wine starts without them (env.MADEIRA_EXTERNAL_MOUNT_WAIT = 0 waits)", level: .error)
+            } else {
+                logStore.log(String(format: "[external] drives opened in %.0f ms", (CFAbsoluteTimeGetCurrent() - mountStart) * 1000.0))
+            }
+        } else {
+            ExternalDrives.shared.mountAll()
+        }
         let result = wineserver_start(winePrefixPath)
         if result == 0 {
             logStore.log("Wineserver thread launched successfully", level: .success)

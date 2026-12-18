@@ -117,19 +117,50 @@ extension GameRecommendations {
 
     // MARK: -
 
+    /// (recommended-after-get-help) What Madeira or Get Help added to the end of a config: from the first
+    /// "# Get Help added these" or "# Added by Madeira:" comment to the end, kept exactly as it is (a line the
+    /// player typed below that comment included). `base` is what stands above it, trailing blank lines dropped.
+    /// A config with no such comment is all `base`, unchanged.
+    static func splitAdded(_ text: String) -> (base: String, tail: String) {
+        var rows = text.components(separatedBy: "\n")
+        if rows.last == "" { rows.removeLast() }
+        guard let i = rows.firstIndex(where: { isAddedHeader($0) }) else { return (text, "") }
+        var head = Array(rows[..<i])
+        while let last = head.last, last.trimmingCharacters(in: .whitespaces).isEmpty { head.removeLast() }
+        return (head.isEmpty ? "" : head.joined(separator: "\n") + "\n", rows[i...].joined(separator: "\n") + "\n")
+    }
+
+    private static func isAddedHeader(_ row: String) -> Bool {
+        let r = row.trimmingCharacters(in: .whitespaces)
+        return r.hasPrefix("# Get Help added these") || r.hasPrefix("# Added by Madeira:")
+    }
+
     private static func due(_ windowsPath: String, _ found: GameRecommendation?, ownLines: String?,
                             title: String) -> (rec: GameRecommendation, kind: Write)? {
         let mark = marks[windowsPath.lowercased()]
-        guard mark != "", let rec = found else { return nil }
+        guard let rec = found else { return nil }
         let text = GameProfile(windowsPath: windowsPath).text
+        // (recommended-after-get-help) Get Help's and Madeira's own additions at the end do not count as the
+        // player's config: the list is compared and written without them, and they are put back after it.
+        let (base, tail) = splitAdded(text)
+        if mark == "" {
+            // Kept its own config at first sight. When all that is in it is Madeira's or Get Help's additions,
+            // nothing of the player's is there to protect: the list is written as on first sight. A config the
+            // player emptied has no additions and stays empty.
+            guard base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  (ownLines ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            LogStore.shared.log("[recommended] \(title): only Get Help's or Madeira's own lines in the config; \(rec.id) v\(rec.version) goes in above them")
+            return (rec: rec, kind: .firstSight)
+        }
         if let mark {
-            // Written before: a newer list replaces it while the file is exactly what was written.
-            guard mark != stamp(rec), mark.hasSuffix("#" + fileHash(text)) else { return nil }
+            // Written before: a newer list replaces it while the file above the additions is exactly what was written.
+            guard mark != stamp(rec), mark.hasSuffix("#" + fileHash(base)) else { return nil }
             // The standard list gives way to the game's own list as on first sight, switches too.
             let fromStandard = mark.hasPrefix(standard.id + "#") && rec.id != standard.id
             return (rec: rec, kind: fromStandard ? Write.firstSight : Write.updated)
         }
-        if !(text + (ownLines ?? "")).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !(base + (ownLines ?? "")).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // First seen with a config of its own: it stays, now and later.
             setMark("", windowsPath)
             LogStore.shared.log("[recommended] \(title): keeps its own config; \(rec.id) v\(rec.version) is one Reset to Recommended away")
@@ -144,8 +175,11 @@ extension GameRecommendations {
     private static func put(_ rec: GameRecommendation, to windowsPath: String, _ kind: Write, title: String,
                             switches: Bool = true) -> Bool {
         let file = GameProfile(windowsPath: windowsPath)
-        file.text = rec.fileText
-        guard file.text == rec.fileText else {
+        // (recommended-after-get-help) Madeira's and Get Help's additions stay, below the list. A reset writes the list alone.
+        let tail = kind == .reset ? "" : splitAdded(file.text).tail
+        let want = tail.isEmpty ? rec.fileText : rec.fileText + "\n" + tail
+        file.text = want
+        guard file.text == want else {
             LogStore.shared.log("[recommended] \(title): could not write \(rec.id)", level: .error)
             return false
         }

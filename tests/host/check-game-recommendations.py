@@ -582,9 +582,9 @@ for name in ('GameRecommendations.swift', 'GameRecommendationsApply.swift'):
     assert project.count(f'/* {name} */') == 3, name              # fileRef, PBXFileReference and the group
 # The rules: first sight only for a game with nothing of its own; switches only on first sight or a reset.
 due = block(apply_src, '    private static func due(', '\n    }\n')
-assert due.index('guard mark != "", let rec = found else { return nil }') < due.index('let text = GameProfile(windowsPath: windowsPath).text')
-assert 'guard mark != stamp(rec), mark.hasSuffix("#" + fileHash(text)) else { return nil }' in due
-assert '!(text + (ownLines ?? "")).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty' in due and 'setMark("", windowsPath)' in due
+assert due.index('guard let rec = found else { return nil }') < due.index('let text = GameProfile(windowsPath: windowsPath).text')
+assert 'guard mark != stamp(rec), mark.hasSuffix("#" + fileHash(base)) else { return nil }' in due   # (recommended-after-get-help) compared without the additions
+assert '!(base + (ownLines ?? "")).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty' in due and 'setMark("", windowsPath)' in due
 # The standard list for every other game and the Desktop, and later a game's own list over it as on first sight.
 fallback = block(apply_src, '    static func recommendation(windowsPath: String, steamAppID: Int?) -> GameRecommendation? {', '\n    }\n')
 assert 'if let rec = match(windowsPath: windowsPath, steamAppID: steamAppID, fileExists: driveFileExists) { return rec }' in fallback
@@ -594,7 +594,7 @@ assert 'entry.desktop == true ? standard : recommendation(windowsPath: entry.win
 assert 'if let found = due(entry.windowsPath, recommendation(for: entry), ownLines: entry.config, title: entry.title),' in apply_src
 assert 'guard entry.desktop != true' not in apply_src, 'prepare takes the Desktop too'
 put = block(apply_src, '    private static func put(', '\n    }\n')
-assert 'guard file.text == rec.fileText' in put and 'if kind != .updated && switches {' in put
+assert 'guard file.text == want' in put and 'if kind != .updated && switches {' in put
 assert ('if let on = rec.avx { LibraryPrefs.setAVX(on, for: windowsPath) }' in put
         and 'if let on = rec.nvidia { LibraryPrefs.setNvidia(on, for: windowsPath) }' in put
         and 'if let on = rec.olderNvidia { LibraryPrefs.setOlderNvidia(on, for: windowsPath) }' in put
@@ -880,7 +880,30 @@ UserDefaults.standard.set(marks, forKey: key)
 LibraryPrefs.setAVX(true, for: rdr2)
 check(!R.prepare(&red) && file(rdr2) == R.rdr2Steam.fileText, "an untouched older list is updated")
 check(LibraryPrefs.avx(rdr2) && !R.prepare(&red), "an update leaves the switches, once")
-print("PASS: first sight writes the list and its switches once; changed or emptied configs stay; Reset writes it again; untouched lists follow newer versions")
+// (recommended-after-get-help) Get Help's and Madeira's own lines at the end do not stop the list.
+let gh = "\n# Get Help added these on Nov 15. Undo: Game details > Advanced > Undo Get Help\npool-split = 1\n"
+GameProfile(windowsPath: rdr2).text = older + gh
+marks = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+marks[rdr2.lowercased()] = "rdr2-steam#0#" + String(LibraryPrefs.stableHash(older), radix: 16)
+UserDefaults.standard.set(marks, forKey: key)
+check(!R.prepare(&red) && file(rdr2) == R.rdr2Steam.fileText + gh, "an untouched older list with Get Help's lines below it is updated, the lines kept")
+GameProfile(windowsPath: rdr2).text = older.replacingOccurrences(of: "2048", with: "4096") + gh
+marks[rdr2.lowercased()] = "rdr2-steam#0#" + String(LibraryPrefs.stableHash(older), radix: 16)
+UserDefaults.standard.set(marks, forKey: key)
+check(!R.prepare(&red) && file(rdr2) == older.replacingOccurrences(of: "2048", with: "4096") + gh, "a line the player changed above the additions keeps the config")
+GameProfile(windowsPath: rdr2).text = gh
+marks[rdr2.lowercased()] = ""
+UserDefaults.standard.set(marks, forKey: key)
+check(!R.prepare(&red) && file(rdr2) == R.rdr2Steam.fileText + gh, "a config kept at first sight that holds only Get Help's lines gets the list above them")
+GameProfile(windowsPath: rdr2).text = ""
+marks[rdr2.lowercased()] = ""
+UserDefaults.standard.set(marks, forKey: key)
+check(!R.prepare(&red) && file(rdr2).isEmpty, "a config the player emptied stays empty")
+// Put RDR2 back as the checks above left it: the list written, and recorded as written by Madeira.
+GameProfile(windowsPath: rdr2).text = R.rdr2Steam.fileText
+marks[rdr2.lowercased()] = "rdr2-steam#\(R.rdr2Steam.version)#" + String(LibraryPrefs.stableHash(R.rdr2Steam.fileText), radix: 16)
+UserDefaults.standard.set(marks, forKey: key)
+print("PASS: first sight writes the list and its switches once; changed or emptied configs stay; Reset writes it again; untouched lists follow newer versions, Get Help's lines kept")
 
 var gtaEntry = LibraryEntry(title: "GTA V Enhanced", windowsPath: gta, steamAppID: 3240220)
 GameProfile(windowsPath: gta).text = "vram-mb = 4096\n"

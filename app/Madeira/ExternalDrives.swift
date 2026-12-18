@@ -93,9 +93,23 @@ final class ExternalDrives: ObservableObject {
         return folder
     }
 
+    // MARK: external-validate-stat
+    // Dec 6 2026, build 190, iPad16,8: 0x8BADF00D (scene watchdog) with the exFAT drive plugged in. The crash report shows
+    // madeira.external-mount-launch inside __getattrlist <- URL.resourceValues <- validateRoot holding CoreServices'
+    // MountInfo lock, and the main thread plus 4 other threads (a cache write, cover-cache trim, crash-report scan,
+    // scene persistence) all waiting on that lock in MountInfoPrepare. URL resource values take that process-wide lock;
+    // plain stat()/lstat() do not, so a stuck drive now blocks only the thread that asked about it.
+    // Off: env.MADEIRA_EXTERNAL_STAT_VALIDATE = 0 (the old URL calls).
+    static var statValidate: Bool { MadeiraConfig.flag("MADEIRA_EXTERNAL_STAT_VALIDATE") }
+
     private static func validateRoot(_ root: URL, identity: String?) throws {
-        guard try root.checkResourceIsReachable(),
-              try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw ExternalStorageError.unavailable }
+        if statValidate {
+            var info = Darwin.stat()
+            guard Darwin.stat(root.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { throw ExternalStorageError.unavailable }
+        } else {
+            guard try root.checkResourceIsReachable(),
+                  try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw ExternalStorageError.unavailable }
+        }
         if let identity { try ExternalStorageIdentity.verify(identity, root: root) }
     }
 

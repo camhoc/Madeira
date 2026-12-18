@@ -80,9 +80,18 @@ enum ExternalStorageIdentity {
 
     static func verify(_ id: String, root: URL) throws {
         let url = try ExternalStoragePath.native(marker, root: root)
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true,
-              (values.fileSize ?? 1024) <= 128,
+        // (external-validate-stat) lstat(), not URL resource values: those take CoreServices' process-wide MountInfo lock,
+        // which a stuck drive holds for good. Off: env.MADEIRA_EXTERNAL_STAT_VALIDATE = 0.
+        let regular: Bool, symlink: Bool, size: Int
+        if ExternalDrives.statValidate {
+            var info = Darwin.stat()
+            guard Darwin.lstat(url.path, &info) == 0 else { throw ExternalStorageError.identityMismatch }
+            regular = (info.st_mode & S_IFMT) == S_IFREG; symlink = false; size = Int(info.st_size)
+        } else {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            regular = values.isRegularFile == true; symlink = values.isSymbolicLink == true; size = values.fileSize ?? 1024
+        }
+        guard regular, !symlink, size <= 128,
               try String(contentsOf: url, encoding: .utf8) == id else {
             throw ExternalStorageError.identityMismatch
         }

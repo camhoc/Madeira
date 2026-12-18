@@ -3542,7 +3542,17 @@ struct ContentView: View {
             let options = await SteamOwnedLibrary.shared.launchOptions(appID: game.id)
             let installFolder = MadeiraDock.drive.appendingPathComponent(game.library + "/common/" + game.installDir)
             let steamEntry = options.flatMap { SteamDirectStart.choose($0, installFolder: installFolder) }
-            let chosen = steamEntry?.launchIndex
+            var chosen = steamEntry?.launchIndex
+            // (dock-launch-entry-fallback) With no entry that is an .exe on disk (tModLoader: its only
+            // non-beta Windows entry is start-tModLoader.bat), the default was entry 0, which can be a
+            // beta-branch entry whose program is not installed (Steam: "missing executable ...
+            // tModLoader.exe", launch-client-error=28). Take the best Windows entry outside beta
+            // branches instead. Off: env.MADEIRA_DOCK_LAUNCH_FALLBACK = 0.
+            if chosen == nil, MadeiraConfig.flag("MADEIRA_DOCK_LAUNCH_FALLBACK"),
+               let list = options, let alternative = SteamDirectStart.dockFallbackIndex(list) {
+                chosen = alternative
+                LogStore.shared.log("[dock-launch-fallback] app=\(game.id) no entry was an .exe on disk: launch option \(alternative) (Windows, not a beta branch)")
+            }
             // madeira-bcd exe-window-mb: measure the game's own fixed-base exe now, so the
             // JIT pool is placed above it (StikJITHelper.allocatePool reads this once).
             if let need = StikJITHelper.fixedBaseWindowMB(in: installFolder) {

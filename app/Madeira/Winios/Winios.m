@@ -919,15 +919,54 @@ static int winios_drain_text(const winios_input_event_t *e) {
     return 1;
 }
 
+/* input-queue-keep-ups (R-W2): when the 256-entry ring is full the NEWEST event used
+ * to be dropped (the old comment said "oldest"), so a button-up or key-up arriving while
+ * Wine's message loop was stalled (shader compile, loading) was lost = stuck button.
+ * Now a full ring makes room for an up by discarding the OLDEST pure mouse move; moves
+ * and downs still drop when full. Off: MADEIRA_QUEUE_KEEP_UPS=0. */
+static int winios_ev_is_pure_move(const winios_input_event_t *e) {
+    /* no button down/up (0x2..0x100), wheel (0x800) or hwheel (0x1000) bits */
+    return e->type == WINIOS_EV_MOUSE && (e->flags & 0x19FEu) == 0;
+}
+static int winios_ev_is_up(unsigned int type, unsigned int flags) {
+    if (type == WINIOS_EV_KEY) return (flags & KEYEVENTF_KEYUP) != 0;
+    if (type == WINIOS_EV_MOUSE) return (flags & (0x4u | 0x10u | 0x40u | 0x100u)) != 0; /* L/R/M/X up */
+    return 0;
+}
 static void winios_q_push_ev(unsigned int type, int x, int y, unsigned int flags, unsigned int data) {
+    static int keep = -1;
+    static unsigned dropped_logged;
+    if (keep < 0) { const char *k = getenv("MADEIRA_QUEUE_KEEP_UPS"); keep = !(k && k[0] == '0'); }
     pthread_mutex_lock(&g_input_q.lock);
     unsigned int next = (g_input_q.head + 1) % WINIOS_RING_SIZE;
+    if (next == g_input_q.tail && keep && winios_ev_is_up(type, flags)) {
+        /* full: discard the oldest pure move to make room for this up */
+        unsigned int i = g_input_q.tail;
+        while (i != g_input_q.head && !winios_ev_is_pure_move(&g_input_q.buf[i])) i = (i + 1) % WINIOS_RING_SIZE;
+        if (i == g_input_q.head) {
+            /* no move to drop: lose the oldest event of any kind rather than the up */
+            g_input_q.tail = (g_input_q.tail + 1) % WINIOS_RING_SIZE;
+        } else {
+            for (unsigned int j = i; ; j = (j + 1) % WINIOS_RING_SIZE) {
+                unsigned int n = (j + 1) % WINIOS_RING_SIZE;
+                if (n == g_input_q.head) break;
+                g_input_q.buf[j] = g_input_q.buf[n];
+            }
+            g_input_q.head = (g_input_q.head + WINIOS_RING_SIZE - 1) % WINIOS_RING_SIZE;
+        }
+        if (dropped_logged < 5) {
+            dropped_logged++;
+            fprintf(stderr, "[input-queue] ring full, kept up (type=%u flags=0x%x) by dropping an older event\n", type, flags);
+        }
+        next = (g_input_q.head + 1) % WINIOS_RING_SIZE;
+    }
     if (next != g_input_q.tail) {
         g_input_q.buf[g_input_q.head] = (winios_input_event_t){type, x, y, flags, data};
         g_input_q.head = next;
+    } else if (dropped_logged < 5) {
+        dropped_logged++;
+        fprintf(stderr, "[input-queue] ring full, dropped new event (type=%u flags=0x%x)\n", type, flags);
     }
-    /* If buffer is full we drop the oldest event by simply not advancing —
-     * better than blocking the UI thread on a Wine event drain. */
     pthread_mutex_unlock(&g_input_q.lock);
 }
 

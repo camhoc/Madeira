@@ -563,7 +563,31 @@ final class MetalBackedView: UIView {
         guard let v = getenv(name), let i = Int(String(cString: v)) else { return def }
         return i
     }
+    /// trackpad-click-sync: a trackpad press (tap click, long-press drag,
+    /// two-finger right click) carried no position, so Wine pressed at ITS
+    /// cursor, which nothing had moved yet: the first taps of a Dock session
+    /// clicked at (0,0) while the drawn trackpad cursor sat at the centre
+    /// (0.2.97 logs Megabonk 21-51-09 / DaveTheDiver 22-04-07:
+    /// `drv_post_mouse hwnd=0x0 flags=0x2 x=576 y=400` then
+    /// `[srv-input] btn msg=0x201 at (0,0)`). Each press is now preceded by one
+    /// absolute move to `Self.cursor`, so it lands where the cursor is drawn.
+    /// Off: `env.MADEIRA_TRACKPAD_CLICK_SYNC = 0` (game config or madeira.cfg).
+    /// Read at each press (presses are rare), so a game's own line applies
+    /// to that game without restarting Madeira.
+    private static func trackpadClickSync() -> Bool {
+        MadeiraConfig.gameValue("env.MADEIRA_TRACKPAD_CLICK_SYNC").map { $0 != "0" }
+            ?? MadeiraConfig.flag("MADEIRA_TRACKPAD_CLICK_SYNC")
+    }
+    private static var trackpadClickSyncLogged = 0
+
     private func postPointer(_ flags: UInt32, data: Int32 = 0) {
+        if flags & (F_LDOWN | F_RDOWN) != 0, Self.trackpadClickSync() {
+            if Self.trackpadClickSyncLogged < 5 {
+                Self.trackpadClickSyncLogged += 1
+                fputs("[trackpad-click-sync] press at cursor \(Int32(Self.cursor.x)),\(Int32(Self.cursor.y))\n", stderr)
+            }
+            postSurfacePointer(Int32(Self.cursor.x), Int32(Self.cursor.y), F_MOVE | F_ABS)
+        }
         postSurfacePointer(Int32(Self.cursor.x), Int32(Self.cursor.y), flags, data: UInt32(bitPattern: data))
     }
 

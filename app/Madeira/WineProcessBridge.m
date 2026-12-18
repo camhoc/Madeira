@@ -794,6 +794,50 @@ static BOOL madeira_bundle_has_i386(NSString *bundle)
     return access(ntdll.fileSystemRepresentation, R_OK) == 0;
 }
 
+/* mfc-sysx64: MFC (mfc140.dll, mfc140u.dll) for a 64-bit game in a session whose
+ * system32 is not the ARM64EC set: a Steam (Dock) launch, where dockhost.exe is ARM64
+ * and the game takes its 64-bit DLLs from C:\windows\sysx64 (ntdll's mixed-arch
+ * fallback). The Microsoft runtime overlay further down links MFC into system32 only
+ * when use_arm64ec, and sysx64 holds Wine's ARM64EC set, which has no MFC. DOOM (2016)
+ * from Steam: "Library mfc140u.dll (which is needed by ...\\DOOM\\CChromaEditorLibrary.dll)
+ * not found", then the game called address 0 (iPhone logs, Dec 3 2026, 19:27 and 19:37).
+ * Only the two MFC DLLs are linked: every other runtime DLL in sysx64 stays the builtin.
+ * Sources, as for system32: Documents/vcruntime first, then the bundle's
+ * x86_64-vcruntime. env.MADEIRA_MFC = 0 leaves MFC out and removes a link left from an
+ * earlier session. Wine ships no mfc140*.dll, so nothing of its own is replaced. */
+static void madeira_overlay_mfc_sysx64(NSFileManager *fm, NSString *prefix, NSString *bundlePath)
+{
+    const char *e = getenv("MADEIRA_MFC");   /* the existing MFC switch, on by default */
+    BOOL off = e && e[0] == '0';
+    NSString *farmDir = [prefix stringByAppendingPathComponent:@"drive_c/windows/sysx64"];
+    NSArray<NSString *> *sources = @[
+        [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject
+            stringByAppendingPathComponent:@"vcruntime"],
+        [bundlePath stringByAppendingPathComponent:@"x86_64-vcruntime"],
+    ];
+    int linked = 0, absent = 0;
+    for (NSString *want in @[@"mfc140.dll", @"mfc140u.dll"]) {
+        NSString *dst = [farmDir stringByAppendingPathComponent:want];
+        NSString *old = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
+        if (old) [fm removeItemAtPath:dst error:nil];   /* only a link of ours, never a real file */
+        if (off) continue;
+        NSString *src = nil;
+        for (NSString *dir in sources) {
+            for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+                if ([f.lowercaseString isEqualToString:want]) { src = [dir stringByAppendingPathComponent:f]; break; }
+            }
+            if (src) break;
+        }
+        if (!src) { absent++; continue; }
+        if ([fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil]) linked++;
+    }
+    if (off)
+        dprintf(STDERR_FILENO, "[WineProc] mfc-sysx64: MFC left out of sysx64 (MADEIRA_MFC=0)\n");
+    else
+        dprintf(STDERR_FILENO, "[WineProc] mfc-sysx64: %d MFC DLL(s) linked into sysx64 for 64-bit games of this session, %d not on the device "
+                "(Documents/vcruntime, then the bundle; MADEIRA_MFC=0 leaves them out)\n", linked, absent);
+}
+
 /* Microsoft's x86 Visual C++ runtime, taken out of Microsoft's installer by the app
  * (VCRedist.swift) into Documents/vcruntime32: linked over Wine's i386 builtins in
  * syswow64 for 32-bit programs, as the x86_64-vcruntime overlay below does for 64-bit
@@ -2308,6 +2352,10 @@ static void *wine_process_thread(void *arg) {
                             farms[i].farm, farmLinked, farms[i].arch);
                 }
             }
+
+            /* mfc-sysx64: after the sysx64 farm above. An ARM64EC session has MFC in
+             * system32 already (the overlay below). */
+            if (!use_arm64ec) madeira_overlay_mfc_sysx64(fm, prefix, bundlePath);
 
             /* WoW64: the i386 farm, syswow64\wbem and the x86 side-by-side
              * store for every session once the bundle has it (docs/WOW64.md).

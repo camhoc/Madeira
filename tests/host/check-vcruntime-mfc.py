@@ -74,6 +74,22 @@ check("on: MFC goes through the same symlink as the runtime DLLs",
       blk.index('hasPrefix:@"mfc"') < blk.index("createSymbolicLinkAtPath:dst withDestinationPath:src"))
 check("the game's env lines are exported before the links are made",
       m.index('const char *gameCfg = getenv("MADEIRA_CFG_GAME");') < m.index('const char *mfcEnv = getenv("MADEIRA_MFC");'))
+# mfc-sysx64: a Steam (Dock) session is not ARM64EC, and its 64-bit games read sysx64.
+fn = m[m.index("static void madeira_overlay_mfc_sysx64("):]
+fn = fn[:fn.index("\n}\n") + 3]
+check("mfc-sysx64: links only mfc140.dll and mfc140u.dll, into sysx64",
+      '@[@"mfc140.dll", @"mfc140u.dll"]' in fn and '@"drive_c/windows/sysx64"' in fn and "system32" not in fn.split("{", 1)[1])
+check("mfc-sysx64: Documents/vcruntime is searched before the bundle",
+      fn.index('@"vcruntime"]') < fn.index('@"x86_64-vcruntime"]'))
+check("mfc-sysx64: MADEIRA_MFC=0 removes an earlier link and links nothing",
+      "BOOL off = e && e[0] == '0';" in fn and 'getenv("MADEIRA_MFC")' in fn
+      and fn.index("removeItemAtPath:dst") < fn.index("if (off) continue;") < fn.index("createSymbolicLinkAtPath:dst"))
+check("mfc-sysx64: only a symbolic link is ever removed",
+      re.search(r"destinationOfSymbolicLinkAtPath:dst error:nil\];\s*if \(old\) \[fm removeItemAtPath:dst", fn) is not None)
+call = "if (!use_arm64ec) madeira_overlay_mfc_sysx64(fm, prefix, bundlePath);"
+check("mfc-sysx64: called once, for non-EC sessions, after the sysx64 farm and after the game's env lines",
+      m.count(call) == 1 and m.index('{ "sysx64",  "arm64ec-windows" },') < m.index(call)
+      and m.index('const char *gameCfg = getenv("MADEIRA_CFG_GAME");') < m.index(call))
 doc = (root / "tools/fetch-vcruntime.md").read_text()
 check("tools/fetch-vcruntime.md lists MFC", "mfc140.dll" in doc and "mfc140u.dll" in doc and "Fourteen files" in doc)
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()

@@ -1295,6 +1295,34 @@ final class LibraryModel: ObservableObject {
         guard entries.contains(where: { $0.itchGameID == gameID }) else { return }
         persist(entries.filter { $0.itchGameID != gameID })
     }
+    /// A Game Jolt download finished (GameJoltLibrary): the game gets a library entry (it is
+    /// listed under Other games), found again by its program. A new entry gets the game's cover.
+    @MainActor
+    func upsertGameJolt(title: String, programPath: String, installBytes: Int64, cover: URL?) async {
+        guard !readOnly else { return }
+        var entry = entries.first { $0.relativePath == programPath } ?? LibraryEntry(title: title, relativePath: programPath, bits: 0)
+        entry.folderBytes = installBytes
+        let program = Self.drive.appendingPathComponent(programPath)
+        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
+            entry.bits = inspected.bits
+            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
+        }
+        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
+            let dir = Self.documents.appendingPathComponent("madeira-art", isDirectory: true)
+            let name = entry.id.uuidString + ".jpg"
+            if (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+               (try? jpeg.write(to: dir.appendingPathComponent(name), options: .atomic)) != nil {
+                entry.coverFile = name
+            }
+        }
+        entry.metadataChecked = nil
+        save(entry)
+    }
+    /// A Game Jolt game was uninstalled: its entry goes with its files.
+    func removeGameJolt(programPath: String) {
+        guard entries.contains(where: { $0.relativePath == programPath }) else { return }
+        persist(entries.filter { $0.relativePath != programPath })
+    }
     /// An EA download finished (EALibrary): the game gets its library entry, or an
     /// existing one follows the new build's program and keeps its title, artwork and
     /// settings. Arguments follow the build's manifest unless the player changed them.
@@ -3550,6 +3578,7 @@ struct LibraryView: View {
                 GOGSettingsSection(open: { settingsSheet = $0 })
             }
             if ItchLibrary.enabled, settingsShow("itch.io", "itch", "API key", "sign in", "account") { ItchSettingsSection() }
+            if GameJoltLibrary.enabled, settingsShow("Game Jolt", "gamejolt", "add a game") { GameJoltSettingsSection() }
             if EpicLibrary.enabled, settingsShow("Epic", "Epic Games", "sign in", "account") {
                 EpicSettingsSection(open: { settingsSheet = $0 })
             }

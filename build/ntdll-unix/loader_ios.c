@@ -4034,10 +4034,37 @@ DECLSPEC_EXPORT void wine_ios_child_main( int argc, char *argv[], int child_fd_s
      * parent's CreateProcess wait, so the one-time capture is safe. */
     {
         static PEB *ios_initial_peb;
-        if (!ios_initial_peb) ios_initial_peb = peb;
+        static WORD ios_initial_machine;   /* kcb-table-1: the session's own exe machine */
+        if (!ios_initial_peb)
+        {
+            ios_initial_peb = peb;
+            ios_initial_machine = main_image_info.Machine;
+        }
         dprintf(STDERR_FILENO, "[Wine child] cloning PEB from initial %p (global peb=%p)\n",
                 ios_initial_peb, peb);
         memcpy( child_peb, ios_initial_peb, sizeof(PEB) );
+        /* kcb-table-1 (Overwatch 2, 2026-11-29): a 32-bit (WoW64) session's
+         * PEB holds wow64win's callback table, which only works on a WoW64
+         * thread.  A 64-bit child that inherits it and gets a win32u callback
+         * before its own user32 starts runs wow64win's thunk on an x64/EC
+         * thread and faults in libwow64fex BTCpuGetContext (0.2.181:
+         * "AV READ of 0" at libwow64fex+0x126d3c, Overwatch.exe lived 0.61 s).
+         * Leave the table NULL; the child's user32 process_attach sets its
+         * own, and KeUserModeCallback refuses callbacks until then.
+         * An aarch64 session's table (its own user32) is left as before.
+         * Off: env.MADEIRA_KCB_TABLE_FIX = 0. */
+        {
+            extern int ios_kcb_table_fix_enabled(void);
+            if (ios_initial_machine && !is_machine_64bit( ios_initial_machine ) &&
+                ios_child_main_machine && is_machine_64bit( ios_child_main_machine ) &&
+                ios_kcb_table_fix_enabled())
+            {
+                dprintf(STDERR_FILENO, "[kcb-table] 64-bit child (machine=0x%x) under a 32-bit session "
+                        "(machine=0x%x): not inheriting the session callback table %p rev=kcb-table-1\n",
+                        ios_child_main_machine, ios_initial_machine, child_peb->KernelCallbackTable);
+                child_peb->KernelCallbackTable = NULL;
+            }
+        }
         /* Copy the debug channel table too. dbg_init() writes it at
          * peb + 2*page_size (0x2000) in the SESSION peb only; PE-side
          * __wine_dbg_get_channel_flags reads it from the CURRENT peb at the

@@ -10784,6 +10784,33 @@ __ASM_GLOBAL_FUNC( user_mode_abort_thread,
 
 
 /***********************************************************************
+ *           ios_kcb_table_fix_enabled  (kcb-table-1, Overwatch 2, 2026-11-29)
+ *
+ * A 64-bit child pseudo-process clones the session PEB.  When the session is
+ * a 32-bit (WoW64) program, the session PEB's KernelCallbackTable is
+ * wow64win's user_callbacks, which only work on a WoW64 thread.  Until the
+ * child's own user32 runs process_attach, a win32u callback (seen: id 15
+ * NtUserLoadImage, right after [win32u-first]) ran wow64win's thunk on the
+ * x64 thread and faulted in libwow64fex BTCpuGetContext (NULL thread state).
+ * loader_ios.c now leaves such a child's table NULL; KeUserModeCallback
+ * refuses a callback while the table is NULL (upstream Wine would jump to
+ * NULL[id]).  Off: env.MADEIRA_KCB_TABLE_FIX = 0 (both parts).
+ */
+int ios_kcb_table_fix_enabled(void)
+{
+    static int cached = -1;
+    if (cached < 0)
+    {
+        const char *e = getenv( "MADEIRA_KCB_TABLE_FIX" );   /* env.MADEIRA_KCB_TABLE_FIX = 0 turns it off */
+        cached = !(e && e[0] == '0' && !e[1]);
+        dprintf( 2, "[kcb-table] rev=kcb-table-1 %s\n",
+                 cached ? "on" : "off (MADEIRA_KCB_TABLE_FIX=0)" );
+    }
+    return cached;
+}
+
+
+/***********************************************************************
  *           KeUserModeCallback
  */
 NTSTATUS KeUserModeCallback( ULONG id, const void *args, ULONG len, void **ret_ptr, ULONG *ret_len )
@@ -10794,6 +10821,24 @@ NTSTATUS KeUserModeCallback( ULONG id, const void *args, ULONG len, void **ret_p
 
     if ((char *)ntdll_get_thread_data()->kernel_stack + min_kernel_stack > (char *)&frame)
         return STATUS_STACK_OVERFLOW;
+
+    /* kcb-table-1: no callback table yet (this pseudo-process's user32 has not
+     * run process_attach).  The dispatcher would read KernelCallbackTable[id]
+     * from NULL; fail the callback instead (win32u callers treat a failed
+     * callback as "no result", e.g. LoadImageW returns 0). */
+    if (!NtCurrentTeb()->Peb->KernelCallbackTable && ios_kcb_table_fix_enabled())
+    {
+        static volatile int kcb_refused = 0;
+        if (kcb_refused < 20)
+        {
+            __sync_add_and_fetch( &kcb_refused, 1 );
+            dprintf( 2, "[kcb-table] tid=%04x peb=%p id=%u refused: no callback table yet "
+                     "(user32 not started in this process) rev=kcb-table-1\n",
+                     (unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread,
+                     (void *)NtCurrentTeb()->Peb, id );
+        }
+        return STATUS_NOT_IMPLEMENTED;
+    }
 
     stack->args = stack->args_data;
     stack->len  = len;

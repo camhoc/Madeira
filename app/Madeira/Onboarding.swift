@@ -748,6 +748,8 @@ struct SteamSettingsSection: View {
     @State private var confirmSignOut = false
     /// Settings › Steam › Game language (SteamLanguage); "" follows the device.
     @State private var language = SteamLanguage.chosen ?? ""
+    /// Settings › Steam › Download server (SteamDownloadRegion); 0 is Automatic.
+    @State private var region = SteamDownloadRegion.chosen
     /// Settings › Steam › Downloads from PCs on this network (SteamLANSetting).
     @State private var lanOn = SteamLANSetting.enabled
     /// A fixed PC address; "" finds the PC through Steam.
@@ -770,6 +772,14 @@ struct SteamSettingsSection: View {
             }
             .pickerStyle(.navigationLink)
             .onChange(of: language) { _, value in SteamLanguage.choose(value.isEmpty ? nil : value) }
+            // (download-region-picker) Off: env.MADEIRA_DOWNLOAD_REGION_PICKER = 0.
+            if SteamDownloadRegion.enabled {
+                Picker("Download server", selection: $region) {
+                    ForEach(SteamDownloadRegion.choices(including: region), id: \.self) { Text(SteamDownloadRegion.title($0)).tag($0) }
+                }
+                .pickerStyle(.navigationLink)
+                .onChange(of: region) { _, value in SteamDownloadRegion.choose(value) }
+            }
             // Off: no Steam Cloud checks, transfers or prompts before Play (docs/STEAM_CLOUD.md).
             if SteamOwnedLibrary.enabled {
                 Toggle("Steam Cloud saves", isOn: $cloud.on)

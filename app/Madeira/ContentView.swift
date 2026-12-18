@@ -3552,6 +3552,23 @@ struct ContentView: View {
             } else {
                 StikJITHelper.exeWindowAutoMB = 0
             }
+            // [stale-start] Black Ops III (311210) writes blackops3.start into its folder at start
+            // and deletes it on a clean exit. Left over from a run that was force-closed or
+            // crashed, it makes the next start ask "start in Safe Mode?" (proven on 0.2.83:
+            // the lookup found it, "ret 0", and the box followed), and that box cannot be
+            // answered by touch yet. No game is running here (checked above), so a marker
+            // that exists now is stale. Off switch: env.MADEIRA_STALE_START_CLEAR = 0 in madeira.cfg.
+            if game.id == 311210, MadeiraConfig.flag("MADEIRA_STALE_START_CLEAR") {
+                let marker = installFolder.appendingPathComponent("blackops3.start")
+                if FileManager.default.fileExists(atPath: marker.path) {
+                    do {
+                        try FileManager.default.removeItem(at: marker)
+                        LogStore.shared.log("[stale-start] removed blackops3.start left by the last run (it was not closed cleanly), so the game does not ask about Safe Mode")
+                    } catch {
+                        LogStore.shared.log("[stale-start] could not remove blackops3.start: \(error.localizedDescription)", level: .error)
+                    }
+                }
+            }
             let launchOption = chosen ?? 0
             LogStore.shared.log("[madeira-dock] launch option \(launchOption)\(chosen == nil ? " (none chosen: the default)" : "")")
             await SteamOwnedLibrary.shared.prepareDock()

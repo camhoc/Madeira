@@ -67,6 +67,8 @@ check('removeItem(at: folder' not in source and 'keptSuffix = ".madeira-launcher
       'the launcher is kept, never deleted, under a name the Program picker does not list')
 check('unityData: MadeiraConfig.flag("MADEIRA_DOCK_START_UNITY_DATA"))' in start,
       'the Unity data link has its switch (env.MADEIRA_DOCK_START_UNITY_DATA = 0 turns it off)')
+check('dllLinks: MadeiraConfig.flag("MADEIRA_DOCK_START_DLL_LINKS")' in start and 'madeira-dlllinks' in source,
+      'the DLL links of a program from another folder have their switch (env.MADEIRA_DOCK_START_DLL_LINKS = 0 turns them off) and a list of what Madeira made')
 check('guard isLink(link, files: files) else { return false }' in source and
       'createSymbolicLink(atPath: link.path, withDestinationPath: destination)' in source and
       'relativePath(from: link.deletingLastPathComponent(), to: data)' in source,

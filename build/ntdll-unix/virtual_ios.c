@@ -8970,6 +8970,14 @@ static int ios_place_proven_full( size_t size, uint64_t now )
            ios_place_proof_epoch == __atomic_load_n( &ios_va_release_epoch, __ATOMIC_RELAXED );
 }
 
+/* [exact-fit] switch, read once (env.MADEIRA_EXACT_FIT = 0 = off; default on). */
+static int ios_exact_fit_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv( "MADEIRA_EXACT_FIT" ); on = !(e && e[0] == '0'); }
+    return on;
+}
+
 static void *ios_ml1027_place( size_t size, int prot )
 {
     mach_vm_address_t raddr = 0x100000000ull;   /* below this is images/furniture */
@@ -22365,9 +22373,44 @@ static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,
             if (limit_low && (void *)limit_low > start) start = (void *)limit_low;
         }
 
+        size_t ef_padded = 0;   /* [exact-fit]: the padded size, while an exact pick is held */
         for (;;)
         {
-            if ((ptr = anon_mmap_alloc( view_size, unix_prot )) == MAP_FAILED)
+            if (ef_padded) { view_size = ef_padded; ef_padded = 0; }   /* a retry pads again */
+            if ((ptr = anon_mmap_alloc( view_size, unix_prot )) == MAP_FAILED &&
+                view_size > host_size && ios_exact_fit_on())
+            {
+                /* [exact-fit]: the padded request (size + one 64 KB granule, so unmap_extra_space
+                 * can align it) can miss a hole of exactly `size`. 0.2.87 BO3 log: "[mmap-place]
+                 * ml1027 NO GAP FITS size=0x200010000 ... largest gap 8192 MB" with
+                 * "[va-gaps] FREE 0x7d00000000..0x7f00000000 = 8192 MB", so its 8 GB reserve
+                 * failed. Ask once for the exact size and keep it only if it is already aligned.
+                 * env.MADEIRA_EXACT_FIT = 0 turns this off. */
+                int saved = errno;
+                void *exact = anon_mmap_alloc( host_size, unix_prot );
+                static unsigned ef_logs;
+
+                if (exact != MAP_FAILED && !((UINT_PTR)exact & align_mask))
+                {
+                    if (ef_logs++ < 16)
+                        dprintf( 2, "[exact-fit] padded 0x%lx failed; exact 0x%lx at %p is aligned, kept "
+                                    "(MADEIRA_EXACT_FIT=0 turns this off)\n",
+                                 (unsigned long)view_size, (unsigned long)host_size, exact );
+                    ptr = exact;
+                    ef_padded = view_size;
+                    view_size = host_size;
+                }
+                else
+                {
+                    if (ef_logs++ < 16)
+                        dprintf( 2, "[exact-fit] padded 0x%lx failed; exact 0x%lx %s\n",
+                                 (unsigned long)view_size, (unsigned long)host_size,
+                                 exact == MAP_FAILED ? "failed too" : "landed unaligned, released" );
+                    if (exact != MAP_FAILED) munmap( exact, host_size );
+                    errno = saved;
+                }
+            }
+            if (ptr == MAP_FAILED)
             {
                 ios_af_set( 3, errno, NULL, view_size );
                 status = (errno == ENOMEM) ? STATUS_NO_MEMORY : STATUS_INVALID_PARAMETER;

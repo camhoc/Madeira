@@ -1173,6 +1173,8 @@ struct SteamGameSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var freeSpace: Int64?
     @State private var partial = false
+    /// False until the partial-download check has answered (it runs off the main thread).
+    @State private var partialKnown = false
     @State private var confirmCancel = false
     @ObservedObject private var drives = ExternalDrives.shared
     /// Where a new download goes (Install on); the setting's choice by default.
@@ -1219,7 +1221,7 @@ struct SteamGameSheet: View {
                             Picker("Install on", selection: Binding(get: { target ?? steam.library(for: appID) }, set: { target = $0 })) {
                                 ForEach(choices, id: \.library) { Text($0.name).tag($0.library) }
                             }
-                            .disabled(steam.downloads[appID] != nil || partial)
+                            .disabled(steam.downloads[appID] != nil || partial || !partialKnown)
                         }
                         if item.installed == nil { SteamGameLanguagePicker(appID: appID) }
                         if item.installed == nil { SteamBranchPicker(appID: appID) }
@@ -1261,7 +1263,9 @@ struct SteamGameSheet: View {
             .navigationTitle("Steam").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task(id: "\(String(describing: steam.downloads[appID]?.state))\(target ?? "")") {
-                partial = steam.hasPartialDownload(appID)
+                let found = await steam.hasPartialDownloadAsync(appID)
+                if Task.isCancelled { return }   // a newer run owns the answer
+                partial = found; partialKnown = true
                 freeSpace = SteamOwnedLibrary.drive.appendingPathComponent(target ?? steam.library(for: appID)).freeSpace
             }
             .task(id: appID) { await steam.refreshBranches(appID) }
@@ -1300,7 +1304,7 @@ struct SteamGameSheet: View {
         } else if item.owned != nil {
             Button { steam.install(appID, library: partial ? nil : target) } label: {
                 steamActionLabel(partial ? "Resume download" : "Install", symbol: "arrow.down.circle.fill")
-            }.buttonStyle(.borderedProminent).disabled(!steam.signedIn)
+            }.buttonStyle(.borderedProminent).disabled(!steam.signedIn || !partialKnown)
         }
     }
 
@@ -1319,7 +1323,7 @@ struct SteamGameSheet: View {
                 return { steam.install(appID) }
             }
         } else if item.owned != nil {
-            return steam.signedIn ? { steam.install(appID, library: partial ? nil : target) } : nil
+            return steam.signedIn && partialKnown ? { steam.install(appID, library: partial ? nil : target) } : nil
         }
         return nil
     }

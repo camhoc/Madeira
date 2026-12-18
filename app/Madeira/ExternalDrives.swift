@@ -38,6 +38,14 @@ final class ExternalDrives: ObservableObject {
     private static var installTarget: String?
     private static var installMissing: String?
     private static var opened: [String: (root: URL, identity: String?)] = [:]
+    /// When each opened root last passed validateRoot (a directory read and a
+    /// marker-file read on the drive). A drive busy with a download can take
+    /// seconds to answer, and the Steam cloud check asked on the main thread
+    /// (iOS killed Madeira for that, 0x8BADF00D, Nov 17). Only callers that pass
+    /// `cached: true` (read-only Steam cloud lookups) reuse a pass, for 30 s.
+    /// Off with `env.MADEIRA_EXTERNAL_VERIFY_CACHE = 0`.
+    private static var verifiedAt: [String: Date] = [:]
+    private static let verifyCacheSeconds: TimeInterval = 30
     private var loadFailure: Error?
     static var steamLibraries: [String] { lock.lock(); defer { lock.unlock() }; return libraries }
     /// The library Madeira's Steam downloads go to, or nil for drive_c's own.
@@ -82,14 +90,20 @@ final class ExternalDrives: ObservableObject {
         let next = Dictionary(uniqueKeysWithValues: folders.compactMap { folder in
             mounted[folder.id].map { (folder.name, (root: $0, identity: folder.libraryID)) }
         })
-        Self.lock.lock(); Self.opened = next; Self.lock.unlock()
+        Self.lock.lock(); Self.opened = next; Self.verifiedAt = [:]; Self.lock.unlock()
     }
 
-    static func externalRoot(for relative: String) throws -> (root: URL, identity: String?)? {
+    static func externalRoot(for relative: String, cached: Bool = false) throws -> (root: URL, identity: String?)? {
         guard let name = driveName(library: relative) else { return nil }
         lock.lock(); let folder = opened[name]; lock.unlock()
         guard let folder else { throw ExternalStorageError.unavailable }
+        let cacheOn = cached && MadeiraConfig.flag("MADEIRA_EXTERNAL_VERIFY_CACHE")
+        if cacheOn {
+            lock.lock(); let at = verifiedAt[folder.root.path]; lock.unlock()
+            if let at, Date().timeIntervalSince(at) < verifyCacheSeconds { return folder }
+        }
         try validateRoot(folder.root, identity: folder.identity)
+        if cacheOn { lock.lock(); verifiedAt[folder.root.path] = Date(); lock.unlock() }
         return folder
     }
 
@@ -99,9 +113,9 @@ final class ExternalDrives: ObservableObject {
         if let identity { try ExternalStorageIdentity.verify(identity, root: root) }
     }
 
-    static func nativeURL(_ relative: String, write: Bool = false) throws -> URL {
+    static func nativeURL(_ relative: String, write: Bool = false, cached: Bool = false) throws -> URL {
         _ = try ExternalStoragePath.components(relative)
-        guard let external = try externalRoot(for: relative) else { return MadeiraDock.drive.appendingPathComponent(relative) }
+        guard let external = try externalRoot(for: relative, cached: cached) else { return MadeiraDock.drive.appendingPathComponent(relative) }
         if write, try external.root.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly == true {
             throw CocoaError(.fileWriteVolumeReadOnly)
         }

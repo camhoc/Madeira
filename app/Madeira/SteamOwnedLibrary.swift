@@ -732,8 +732,20 @@ final class SteamOwnedLibrary: ObservableObject {
         let steamID = session.steamID
         guard let info = try await fetcher.fetchAppInfo(appID: UInt32(appID)) else { return nil }
         let drive = Self.drive
-        let external = try ExternalDrives.externalRoot(for: game.library)
-        let install = try ExternalDrives.nativeURL(game.library + "/common/" + game.installDir)
+        // The drive check reads the disk, so it runs off the main thread and may
+        // reuse a 30 s pass (env.MADEIRA_EXTERNAL_VERIFY_CACHE = 0: the old in-line calls).
+        let library = game.library, installDir = game.installDir
+        let external: (root: URL, identity: String?)?
+        let install: URL
+        if MadeiraConfig.flag("MADEIRA_EXTERNAL_VERIFY_CACHE") {
+            (external, install) = try await Task.detached(priority: .utility) {
+                (try ExternalDrives.externalRoot(for: library, cached: true),
+                 try ExternalDrives.nativeURL(library + "/common/" + installDir, cached: true))
+            }.value
+        } else {
+            external = try ExternalDrives.externalRoot(for: library)
+            install = try ExternalDrives.nativeURL(library + "/common/" + installDir)
+        }
         let paths = SteamCloudPaths(
             drive: drive, userFolder: user.url,
             installFolder: install,
@@ -1290,6 +1302,17 @@ final class SteamOwnedLibrary: ObservableObject {
 
     func hasPartialDownload(_ appID: Int) -> Bool {
         DepotDownloader.hasPartialDownload(appID: UInt32(appID), steamApps: steamApps(for: appID))
+    }
+
+    /// Same answer, read off the main thread: the downloading folder can be on a
+    /// drive busy with a download (iOS killed Madeira for a main-thread read
+    /// there, Nov 17). Off with `env.MADEIRA_PARTIAL_ASYNC = 0` (reads in line).
+    func hasPartialDownloadAsync(_ appID: Int) async -> Bool {
+        guard SteamSignIn.flag("MADEIRA_PARTIAL_ASYNC", default: true) else { return hasPartialDownload(appID) }
+        let apps = steamApps(for: appID)
+        return await Task.detached(priority: .utility) {
+            DepotDownloader.hasPartialDownload(appID: UInt32(appID), steamApps: apps)
+        }.value
     }
 
     /// Installs or updates a game: queues it and starts when nothing else downloads.

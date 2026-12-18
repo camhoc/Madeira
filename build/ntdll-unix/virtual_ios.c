@@ -10662,6 +10662,23 @@ int ios_wow_in_window( const void *addr )
     return base && (ULONG_PTR)addr >= base && (ULONG_PTR)addr < base + IOS_WOW_WINDOW_SIZE;
 }
 
+/* wow-image-anywindow: is addr inside ANY live 32-bit guest window, whichever process the
+ * calling thread belongs to? ios_wow_in_window() answers for the caller's own window only.
+ * Lock-free read of the slot table: a slot's base is written once, before the window is
+ * used, and dead/leaked only ever go from 0 to 1. */
+int ios_wow_in_any_window( const void *addr )
+{
+    unsigned i, n = ios_wow_window_count;
+
+    for (i = 0; i < n; i++)
+    {
+        ULONG_PTR base = ios_wow_windows[i].base;
+        if (!base || ios_wow_windows[i].dead || ios_wow_windows[i].leaked) continue;
+        if ((ULONG_PTR)addr >= base && (ULONG_PTR)addr < base + IOS_WOW_WINDOW_SIZE) return 1;
+    }
+    return 0;
+}
+
 ULONG ios_wow_guest_addr( const void *host )
 {
     ULONG_PTR base = ios_wow_base();
@@ -12429,6 +12446,7 @@ void ios_wow_session_arm(void) { }
 ULONG_PTR ios_wow_base_for_peb( void *peb_id ) { return 0; }
 ULONG_PTR ios_wow_base(void) { return 0; }
 int ios_wow_in_window( const void *addr ) { return 0; }
+int ios_wow_in_any_window( const void *addr ) { return 0; }
 ULONG ios_wow_guest_addr( const void *host ) { return PtrToUlong( host ); }
 void ios_wow_translate_limits( ULONG_PTR *l, ULONG_PTR *h ) { }
 NTSTATUS ios_wow_window_reserve(void) { return STATUS_NOT_SUPPORTED; }
@@ -18094,7 +18112,27 @@ static int ios_guest_image_is_host_data( const void *base, size_t size )
     struct file_view *view;
 
     if (!ios_guest_image_write_enabled()) return 0;
-    if (!ios_wow_in_window( base )) return 0;
+    if (!ios_wow_in_window( base ))
+    {
+        /* wow-image-anywindow (Battle.net + Overwatch 2, bnettest16 log 41384ecd): the caller can be
+         * another process. Wine's virtual_enable_write_exceptions, run by the first x64 process,
+         * re-protects every view in the shared address space; on that x64 thread the 32-bit views of
+         * the other processes failed the current-window test, kept PROT_EXEC and were copied into the
+         * JIT pool (libcef.dll, 160 MB, in each of six Battle.net processes -> EXHAUSTED). A SEC_IMAGE
+         * view inside any 32-bit window is i386 whoever re-protects it. env MADEIRA_GUEST_IMAGE_ANYWIN=0
+         * keeps the old current-window-only test. */
+        static int anywin = -1;
+        static unsigned long anywin_n;
+        if (anywin < 0)
+        {
+            const char *e = getenv( "MADEIRA_GUEST_IMAGE_ANYWIN" );
+            anywin = !(e && e[0] == '0');
+        }
+        if (!anywin || !ios_wow_in_any_window( base )) return 0;
+        if (++anywin_n <= 8 && !ios_in_mach_exc)
+            dprintf( 2, "[guest-image-anywin] #%lu %p+0x%lx is in another process's 32-bit window: kept out of the pool "
+                        "rev=wow-image-anywindow\n", anywin_n, base, (unsigned long)size );
+    }
     if (!(view = find_view( base, size )))
     {
         /* ml2020: the request is host-page rounded while an image view ends on a

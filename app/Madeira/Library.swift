@@ -778,6 +778,23 @@ struct LibraryEntry: Codable, Identifiable {
         }
     }
 
+    /// unity-vdcfg: a Unity player (UnityPlayer.dll beside the program) asks QueryDisplayConfig for the
+    /// monitor; without env.MADEIRA_VDCFG_PATH = 1 the virtual monitor has no path, Unity finds no
+    /// monitor and makes a 1x1 window, so the game shows a white screen with sound (Brown Dust II:
+    /// RenderTexture.Create failed ... width & height must be larger than 0, window 9x35; fixed on the
+    /// iPad with that one line). Exported only when nothing chose it: madeira.cfg's own line, a
+    /// game's own line and env.MADEIRA_UNITY_VDCFG = 0 (madeira.cfg) all win.
+    private func unityNeedsVdcfgPath() -> Bool {
+        guard !isBatch, servicesScript == nil,
+              MadeiraConfig.get("env.MADEIRA_UNITY_VDCFG") != "0",
+              MadeiraConfig.get("env.MADEIRA_VDCFG_PATH") == nil,
+              let url = Self.hostURL(ofWindowsPath: launchWindowsPath) else { return false }
+        let player = url.deletingLastPathComponent().appendingPathComponent("UnityPlayer.dll")
+        guard FileManager.default.fileExists(atPath: player.path) else { return false }
+        LogStore.shared.log("[unity-vdcfg] \(url.lastPathComponent) is a Unity player: env.MADEIRA_VDCFG_PATH = 1 for it (env.MADEIRA_UNITY_VDCFG = 0 turns this off)")
+        return true
+    }
+
     /// Runs on the launch worker, before the JIT pool is taken.
     func applyEnvironment() {
         configureLaunch()
@@ -791,6 +808,8 @@ struct LibraryEntry: Codable, Identifiable {
         case .full: setenv("FEX_X87REDUCEDPRECISION", "0", 1)
         case .automatic: unsetenv("FEX_X87REDUCEDPRECISION")   // madeira.cfg's line, if any, comes later (WineProcessBridge per_launch)
         }
+        // unity-vdcfg: set or unset, so one game's choice never stays for the next session.
+        if unityNeedsVdcfgPath() { setenv("MADEIRA_VDCFG_PATH", "1", 1) } else { unsetenv("MADEIRA_VDCFG_PATH") }
         // Exported only when chosen: unset keeps the engine's own default (and any
         // madeira.cfg setting), as before these choices existed.
         // Unset otherwise, so a previous game's choice (a launch that died before the

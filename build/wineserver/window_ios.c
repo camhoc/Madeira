@@ -1100,6 +1100,63 @@ user_handle_t shallow_window_from_point( struct desktop *desktop, int x, int y )
     return desktop->top_window->handle;
 }
 
+/* [tap-route]: env.MADEIRA_TAP_ROUTE = 0 turns this off (default on).
+ *
+ * Measured on 0.2.83 (BO3 "Safe mode" message box, hwnd 0x10060, vis={535,250,873,397}):
+ * three trackpad clicks at (732,372), inside the box, were all routed to the desktop
+ * ("[srv-input] btn msg=0x201 at (732,372) hit win=00010020"), so the box never got
+ * them and Yes / No could not be pressed. Why the hit test missed is not proven yet.
+ *
+ * Called for every mouse BUTTON message; does nothing unless the hit was the desktop
+ * (no top-level window held the point). It logs the point before and after map_point_raw_to_virt and every visible
+ * top-level window (first 8 such misses, up to 12 windows each), then, unless switched
+ * off, returns the top-most visible, enabled, non-transparent top-level window whose
+ * visible rect holds the mapped (virtual) point. 0 = keep the desktop. Off switch read
+ * from the game's config first (madeira_cfg_get), then the environment, once. */
+user_handle_t ios_tap_route_fallback( struct desktop *desktop, user_handle_t hit, user_handle_t addressed, int x, int y )
+{
+    static int mode = -1;
+    static unsigned logs;
+    struct window *ptr, *pick = NULL;
+    int vx = x, vy = y, n = 0, dolog;
+
+    if (mode < 0)
+    {
+#ifdef WINE_IOS
+        char buf[16];
+        const char *e = madeira_cfg_get( "env.MADEIRA_TAP_ROUTE", buf, sizeof(buf) )
+                        ? buf : getenv( "MADEIRA_TAP_ROUTE" );
+#else
+        const char *e = getenv( "MADEIRA_TAP_ROUTE" );
+#endif
+        mode = !(e && e[0] == '0');
+    }
+    if (!desktop || !desktop->top_window || hit != desktop->top_window->handle) return 0;
+    map_point_raw_to_virt( desktop, &vx, &vy );
+    dolog = logs++ < 8;
+    if (dolog)
+        fprintf( stderr, "[tap-route] desktop hit: raw (%d,%d) -> virt (%d,%d) msg->win=%08x%s\n",
+                 x, y, vx, vy, addressed, mode ? "" : " (MADEIRA_TAP_ROUTE=0: log only)" );
+    LIST_FOR_EACH_ENTRY( ptr, &desktop->top_window->children, struct window, entry )
+    {
+        const struct rectangle *r = &ptr->visible_rect;
+        int in_raw = point_in_rect( r, x, y ), in_virt = point_in_rect( r, vx, vy );
+        int usable = (ptr->style & WS_VISIBLE) && !(ptr->style & WS_DISABLED) &&
+                     (ptr->ex_style & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) != (WS_EX_LAYERED|WS_EX_TRANSPARENT);
+
+        if (!(ptr->style & WS_VISIBLE)) continue;
+        if (dolog && n++ < 12)
+            fprintf( stderr, "[tap-route]   win=%08x style=%08x ex=%08x vis={%d,%d,%d,%d} region=%d in_raw=%d in_virt=%d\n",
+                     ptr->handle, ptr->style, ptr->ex_style, r->left, r->top, r->right, r->bottom,
+                     ptr->win_region != NULL, in_raw, in_virt );
+        if (!pick && usable && in_virt) pick = ptr;   /* rects are virtual; in_raw is logged only */
+    }
+    if (dolog)
+        fprintf( stderr, "[tap-route] %s %08x\n", pick && mode ? "routed to" : "no route,",
+                 pick ? pick->handle : 0 );
+    return (pick && mode) ? pick->handle : 0;
+}
+
 /* return thread of top-most window containing point (in absolute raw coords) */
 struct thread *window_thread_from_point( user_handle_t scope, int x, int y )
 {

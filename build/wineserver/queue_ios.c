@@ -1864,6 +1864,8 @@ found:
     return 1;
 }
 
+extern user_handle_t ios_tap_route_fallback( struct desktop *desktop, user_handle_t hit, user_handle_t addressed, int x, int y );   /* window_ios.c [tap-route] */
+
 /* find the window that should receive a given hardware message */
 static user_handle_t find_hardware_message_window( struct desktop *desktop, struct thread_input *input,
                                                    struct message *msg, unsigned int *msg_code,
@@ -1894,6 +1896,12 @@ static user_handle_t find_hardware_message_window( struct desktop *desktop, stru
         {
             if (is_window_visible( msg->win ) && !is_window_transparent( msg->win )) win = msg->win;
             else win = shallow_window_from_point( desktop, msg->x, msg->y );
+            /* [tap-route]: a button press that found no top-level window */
+            if (get_hardware_msg_bit( msg->msg ) == QS_MOUSEBUTTON)
+            {
+                user_handle_t alt = ios_tap_route_fallback( desktop, win, msg->win, msg->x, msg->y );
+                if (alt) win = alt;
+            }
             *thread = window_thread_from_point( win, msg->x, msg->y );
             /* iOS S2 diag: trace button routing (spammy for moves — buttons only) */
             if (get_hardware_msg_bit( msg->msg ) == QS_MOUSEBUTTON)

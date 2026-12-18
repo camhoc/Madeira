@@ -34109,6 +34109,24 @@ void ios_reserve_fex_arena(void)
         void *base;
         kern_return_t kr;
 
+        /* short-map-arena: on a 454 GB map (task ceiling between 64 GB and 496 GB)
+         * every step above 4 GB fails and the 4 GB step leaves only ~1 GB of the ~5 GB
+         * band for the guest (StS2 on iPhone19,4: its 895 MB image then fails to map).
+         * Working StS2 runs use 1.4 to 2.1 GB of their arena, so a 3 GB arena is enough
+         * there. Never taken on a 512 GB map (the 16 GB step succeeds first) or a 63 GB
+         * map (ceiling below 64 GB). env.MADEIRA_SHORT_MAP_ARENA_3GB = 0 turns it off. */
+        if (size == 0x100000000ull && arena_task_max > 0x1000000000ull && arena_task_max < 0x7c00000000ull)
+        {
+            const char *sm = getenv( "MADEIRA_SHORT_MAP_ARENA_3GB" );
+            if (!(sm && sm[0] == '0'))
+            {
+                size = 0xc0000000ull;
+                dprintf( 2, "[fex-arena] short-map-arena: task ceiling 0x%llx, using a 3 GB arena for %s "
+                            "(MADEIRA_SHORT_MAP_ARENA_3GB=0 keeps 4 GB)\n",
+                         arena_task_max, plan[i].what );
+            }
+        }
+
         /* madeira-bcd: env.MADEIRA_SC_PA_POOLS = 1 moves the first candidate 4 GB
          * up and holds the 4 GB below it (ios_sc_pa_hold_arena); without it this
          * is never taken. */

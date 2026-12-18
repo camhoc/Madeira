@@ -10639,6 +10639,26 @@ NTSTATUS call_user_exception_dispatcher( EXCEPTION_RECORD *rec, CONTEXT *context
  */
 extern NTSTATUS call_user_mode_callback( ULONG64 user_sp, void **ret_ptr, ULONG *ret_len,
                                          void *func, TEB *teb );
+
+/* [ios-callback-fpcr] Wine bug 60453: call_user_mode_callback packs FPSR into
+ * the LOW half of the saved FPCR word (bfi #0), so user_mode_callback_return
+ * (msr fpcr, x5 / lsr #32 / msr fpsr) loads FPSR bits into FPCR and zero into
+ * FPSR. Upstream packs FPSR into the HIGH half (bfi #32). The asm below reads
+ * this flag; it is set once by ios_callback_fpcr_init() from
+ * MADEIRA_IOS_CALLBACK_FPCR. 0 (default) = stock behaviour. */
+int ios_callback_fpcr_on __attribute__((used, visibility("hidden"))) = 0;
+
+static void ios_callback_fpcr_init(void)
+{
+    static int done;
+    if (!done)
+    {
+        const char *e = getenv( "MADEIRA_IOS_CALLBACK_FPCR" );
+        ios_callback_fpcr_on = (e && e[0] == '1' && !e[1]);
+        if (ios_callback_fpcr_on) dprintf( 2, "[ios-callback-fpcr] on\n" );
+        done = 1;
+    }
+}
 __ASM_GLOBAL_FUNC( call_user_mode_callback,
                    "stp x29, x30, [sp,#-0xd0]!\n\t"
                    __ASM_CFI(".cfi_def_cfa_offset 0xd0\n\t")
@@ -10669,8 +10689,14 @@ __ASM_GLOBAL_FUNC( call_user_mode_callback,
                    "mov x18, x4\n\t"              /* teb */
                    "mrs x1, fpcr\n\t"
                    "mrs x2, fpsr\n\t"
-                   "bfi x1, x2, #0, #32\n\t"
-                   "ldr x2, [x18]\n\t"            /* teb->Tib.ExceptionList */
+                   /* [ios-callback-fpcr] x4/x5 are free here (teb now in x18) */
+                   "adrp x5, " __ASM_NAME("ios_callback_fpcr_on") "@PAGE\n\t"
+                   "ldr w5, [x5, " __ASM_NAME("ios_callback_fpcr_on") "@PAGEOFF]\n\t"
+                   "cbnz w5, 8f\n\t"
+                   "bfi x1, x2, #0, #32\n\t"     /* stock */
+                   "b 9f\n\t"
+                   "8:\tbfi x1, x2, #32, #32\n\t" /* upstream: FPSR in high half */
+                   "9:\tldr x2, [x18]\n\t"       /* teb->Tib.ExceptionList */
                    "stp x1, x2, [x29, #0xb0]\n\t"
 
                    "ldr x7, [x18, #0x378]\n\t"    /* thread_data->syscall_frame */
@@ -10822,6 +10848,7 @@ NTSTATUS KeUserModeCallback( ULONG id, const void *args, ULONG len, void **ret_p
                     disp, pKiUserCallbackDispatcher,
                     cross ? "  <-- SESSION THREAD, CHILD DISPATCHER (BUG)" : "");
         }
+        ios_callback_fpcr_init();
         return call_user_mode_callback( sp, ret_ptr, ret_len, disp, NtCurrentTeb() );
     }
 }

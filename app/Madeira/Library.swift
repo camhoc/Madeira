@@ -4444,6 +4444,17 @@ struct LibraryDetail: View {
         if let error { Section { Text(error).foregroundStyle(.red) } }
     }
 
+    /// (find-on-steam-keep-name) Find on Steam takes Steam's name only while the title is still the
+    /// one Madeira made from the program's file name (or empty): a name the player typed stays.
+    /// env.MADEIRA_FIND_STEAM_KEEP_NAME = 0 always takes Steam's name, as before.
+    private var renamesFromSteam: Bool {
+        guard MadeiraConfig.flag("MADEIRA_FIND_STEAM_KEEP_NAME") else { return true }
+        let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let made = URL(fileURLWithPath: entry.relativePath).deletingPathExtension().lastPathComponent
+            .replacingOccurrences(of: "_", with: " ")
+        return title.isEmpty || title.caseInsensitiveCompare(made) == .orderedSame
+    }
+
     /// The game's folder under drive_c, where Settings files looks for .ini files.
     private var iniGameFolder: String {
         var isDirectory: ObjCBool = false
@@ -4605,7 +4616,11 @@ struct LibraryDetail: View {
         .alert("Shared setup", isPresented: Binding(get: { setupError != nil }, set: { if !$0 { setupError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(setupError ?? "") }
-        .sheet(isPresented: $findCover) { SteamSearchView(query: entry.title) { match in entry.steamID = match.id; entry.title = match.name; entry.coverFile = nil } }
+        .sheet(isPresented: $findCover) { SteamSearchView(query: entry.title) { match in
+            entry.steamID = match.id
+            if renamesFromSteam { entry.title = match.name }
+            entry.coverFile = nil
+        } }
         .fileImporter(isPresented: $importCover, allowedContentTypes: [.image]) { result in
             do {
                 let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }

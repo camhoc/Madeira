@@ -377,9 +377,11 @@ token stays in sign-in's Keychain store), and Madeira Dock
 `WineMonoModel` (`app/Madeira/WineMono.swift`, below).
 
 **First-run setup.** On a new install (and once after an update that raises
-the setup revision, below) the library opens a full-screen setup: welcome, **Install LocalDevVPN** (only when it is missing: every JIT way
-reaches the device through it; **Get LocalDevVPN** opens the App Store, and
-Madeira checks again with `canOpenURL` whenever it comes back to the front),
+the setup revision, below) the library opens a full-screen setup: welcome, **Set up WireGuard** (only when the WireGuard app is missing: every JIT way
+reaches the device through its loopback; **Get WireGuard** opens the App Store,
+and once it is installed **Share the profile** shares the tunnel profile for
+WireGuard to import; Madeira checks again with `canOpenURL` and the route
+whenever it comes back to the front),
 **Set up JIT**, **Sign in to Steam**, **Prepare Madeira Dock**
 (Valve's client components, about 73 MB, only when Dock is available),
 **Add .NET Framework support** (Wine Mono, only when the device has none),
@@ -394,13 +396,14 @@ page has **Skip setup**. Finishing or skipping stores the setup revision
 (`madeiraOnboardingRevision`) in the app's UserDefaults, which iOS removes with
 the app. Setup opens on a new install, and once after an update whose
 `OnboardingRules.revision` is higher than the stored one; raise it in a release
-whose setup every existing install should see. Revision 2 (Install LocalDevVPN,
-in-app pairing, the Madeira JIT shortcut) also reopens setup for installs
+whose setup every existing install should see. Revision 2 (in-app pairing)
+also reopens setup for installs
 that finished it before revisions (`madeiraOnboardingDone`). After an update,
 setup shows only the pages added since the revision the device last saw
 (`Step.introduced`), under **New in Madeira**: revision 3 adds Wine Mono, so an
 install that finished revision 2 sees just that page, and nothing at all when
-it already has Wine Mono; revision 4 adds the Visual C++ runtime the same way.
+it already has Wine Mono; revision 4 adds the Visual C++ runtime, and revision
+5 the WireGuard loopback page, the same way.
 A new install and **Run setup again** show every page.
 The JIT page is always available; Steam pages follow their feature
 switches. Setup never opens over a running session.
@@ -454,8 +457,9 @@ when they are cached or downloadable, and checks the wiring. Log tags:
 
 Setup starts no Wine session and allocates no JIT pool. It stores the selected
 JIT method and may store a validated pairing file (paired on the device or
-imported) in the Keychain (docs/JIT.md). On iOS 27, a Connect automatically
-page after the JIT guide offers the Madeira JIT shortcut and its switch; the
+imported) in the Keychain (docs/JIT.md). The WireGuard page before the JIT
+guide offers **Get WireGuard** when the app is missing, or **Share the
+profile** once it is installed; the
 component download runs Dock's own
 verified download without Wine. It changes no engine switch or launch
 configuration.

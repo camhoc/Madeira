@@ -11,6 +11,49 @@ import os
 import StikJIT
 #endif
 
+/// Progress channel for the helper. NSLog's %@ is rewritten to <private> on iOS 26+,
+/// which hid every StikJIT enable step from diagnosis; os_log with an explicit
+/// .public privacy is not redacted, so the enable progress is readable in syslog.
+private let jitLog = OSLog(subsystem: "com.willfaust.madeora.jit-helper", category: "jit")
+
+private func logPublic(_ message: String) {
+    os_log("MadeiraJIT %{public}@", log: jitLog, type: .default, message)
+}
+
+/// Runs the WireGuard loopback reflector for the duration of `work`: starts it,
+/// waits until it answers (or another app holds the port and answers for it),
+/// runs `work`, then stops it.
+///
+/// Enabling built-in JIT attaches a debugger to Madeira, and attaching suspends
+/// every thread of the target — including the app's own reflector, which is what
+/// carries the very tunnel the attach rides on. This helper is not the debug
+/// target, so a reflector here keeps answering while Madeira is suspended. The
+/// app released the port before sending the request, so this bind should take at
+/// once; BIND_RETRY is 3 s, so give it a few tries to be sure.
+private enum MadeiraLoopbackReflector {
+    #if targetEnvironment(simulator)
+    static func runDuringJIT<T>(_ work: () throws -> T) throws -> T { try work() }
+    #else
+    static func runDuringJIT<T>(_ work: () throws -> T) throws -> T {
+        madeira_loopback_start()
+        var code: Int32 = 0
+        for _ in 0..<40 {                      // ~4 s, well past a 3 s BIND_RETRY
+            var seenMs: Int64 = -1
+            code = madeira_loopback_status(&seenMs)
+            if code == 1 || code == 2 { break }  // answering, or another app answers for it
+            usleep(100_000)
+        }
+        switch code {
+        case 1: logPublic("enable: loopback reflector answering in the helper")
+        case 2: logPublic("enable: port held by another app; the loopback answers through it")
+        default: logPublic("enable: loopback reflector NOT answering — the tunnel may not come up")
+        }
+        defer { madeira_loopback_stop() }
+        return try work()
+    }
+    #endif
+}
+
 #if targetEnvironment(simulator)
 private struct DDIPaths {
     static func `default`(in directory: URL) -> DDIPaths { DDIPaths() }
@@ -59,12 +102,13 @@ private enum MadeiraJITWork {
                   message.contains("system: cryptex already exists:"),
                   message.contains("com.apple.security.cryptex: 17)"),
                   (try? verifyMounted()) == true else { throw error }
-            NSLog("[MadeiraJIT] DDI cryptex already installed and mounted; retrying once")
+            logPublic("DDI cryptex already installed and mounted; retrying once")
             return try operation()
         }
     }
 
     static func handle(_ request: MadeiraJITRequest) -> MadeiraJITRequest.Response {
+        logPublic("handle: \(request.operation), targetPID=\(request.targetPID ?? -1)")
         let manager = FileManager.default
         let root = manager.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("StikJIT", isDirectory: true)
@@ -94,7 +138,7 @@ private enum MadeiraJITWork {
                 }) {
                     let state = StikJIT.prepareDevice(
                         pairingFile: pairingURL, paths: paths,
-                        progress: { NSLog("[MadeiraJIT] prepare: %@", String(describing: $0)) })
+                        progress: { logPublic("prepare: \(String(describing: $0))") })
                     if case .preparationFailed(let reason) = state {
                         throw NSError(domain: "MadeiraJITHelper", code: 3,
                                       userInfo: [NSLocalizedDescriptionKey: reason])
@@ -104,7 +148,7 @@ private enum MadeiraJITWork {
                 switch readiness {
                 case .ready(let security):
                     return .init(success: true,
-                                 message: "LocalDevVPN is reachable and the Developer Disk Image is ready.",
+                                 message: "The WireGuard loopback is reachable and the Developer Disk Image is ready.",
                                  txmPresent: security.isTXMPresent)
                 case .unreachable(let reason), .preparationFailed(let reason):
                     return .init(success: false, message: reason,
@@ -122,19 +166,22 @@ private enum MadeiraJITWork {
                                   userInfo: [NSLocalizedDescriptionKey:
                                     "The target process or Madeira JIT script was not provided."])
                 }
-                try retryInstalledCryptex(verifyMounted: {
-                    try StikJIT.isDDIMounted(pairingFile: pairingURL)
-                }) {
-                    try StikJIT.enableJIT(
-                        targetPID: targetPID,
-                        pairingFile: pairingURL,
-                        ddiPaths: paths,
-                        script: .customBase64(scriptBase64),
-                        forceScript: true,
-                        preparationProgress: {
-                            NSLog("[MadeiraJIT] prepare: %@", String(describing: $0))
-                        },
-                        progress: { NSLog("[MadeiraJIT] %@", $0) })
+                try MadeiraLoopbackReflector.runDuringJIT {
+                    try retryInstalledCryptex(verifyMounted: {
+                        try StikJIT.isDDIMounted(pairingFile: pairingURL)
+                    }) {
+                        logPublic("enable: calling StikJIT.enableJIT for PID \(targetPID)")
+                        try StikJIT.enableJIT(
+                            targetPID: targetPID,
+                            pairingFile: pairingURL,
+                            ddiPaths: paths,
+                            script: .customBase64(scriptBase64),
+                            forceScript: true,
+                            preparationProgress: {
+                                logPublic("prepare: \(String(describing: $0))")
+                            },
+                            progress: { logPublic($0) })
+                    }
                 }
                 return .init(success: true,
                              message: "Madeira detached cleanly from its built-in JIT helper.",
@@ -143,6 +190,7 @@ private enum MadeiraJITWork {
                 preconditionFailure("Handled above")
             }
         } catch {
+            logPublic("handle failed: \(error.localizedDescription)")
             return .init(success: false, message: error.localizedDescription,
                          txmPresent: StikJIT.isTXMPresent)
         }
@@ -242,7 +290,7 @@ private enum MadeiraExtensionProbeWork {
             "anywhere16MB_maxRWX=\(rwxKr == KERN_SUCCESS ? "ok" : "refused(kr=\(rwxKr))") " +
             "fixed@0x7000000000=\(fixed(0x70_0000_0000)) fixed@0x14c000000=\(fixed(0x1_4c00_0000)) " +
             "\(vm) available=\(mb(UInt64(os_proc_available_memory()))) mprotect_exec=\(exec)"
-        NSLog("[MadeiraJIT] ext-probe: %@", message)
+        logPublic("ext-probe: \(message)")
         return .init(success: true, message: message, txmPresent: nil)
     }
 }

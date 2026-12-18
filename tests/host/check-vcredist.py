@@ -61,10 +61,10 @@ require(redist.count('"vcruntime140_1.dll"') >= 2 and 'arch == "x86" ? dllNames.
         "x86 expects no vcruntime140_1.dll (Microsoft ships none)")
 
 # ------------------------------------------------------------------ static: wiring
-require('case welcome, localDevVPN = "localdevvpn", jit, signIn = "sign-in", dockClient = "dock-client",\n'
+require('case welcome, loopbackVPN = "loopback-vpn", jit, signIn = "sign-in", dockClient = "dock-client",\n'
         '             wineMono = "wine-mono", vcRedist = "vc-redist", done' in onboarding
-        and "case .vcRedist: return 4" in onboarding and "static let revision = 4" in onboarding,
-        "setup: the vc-redist step, introduced by revision 4")
+        and "case .vcRedist: return 4" in onboarding and "static let revision = 5" in onboarding,
+        "setup: the vc-redist step, introduced by revision 4 (the WireGuard page followed in 5)")
 page = block(onboarding, "private var vcRedistPage: some View {")
 require('secondary("Set up later") { model.next() }' in page and "redist.install()" in page and "No Windows session" in page,
         "setup page: Set up later, install through the model, says no session runs")

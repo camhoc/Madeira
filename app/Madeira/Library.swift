@@ -3411,7 +3411,7 @@ struct LibraryView: View {
         // Enable JIT, for one) waited until the Library tab came back.
         .alert(jitProblem == nil ? L("Library") : L("Couldn't Enable JIT"),
                isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
-            if let jitProblem { jitConnectionActions(jitProblem, retry: enableJIT) { model.error = nil } }
+            if let jitProblem { jitConnectionActions(jitProblem) { model.error = nil } }
             Button("OK", role: .cancel) { model.error = nil }
         } message: { Text(model.error ?? "") }
         // Signing that runs out: the refresh, and the offer when it could not run (SigningRefresh.swift).
@@ -3517,7 +3517,7 @@ struct LibraryView: View {
             if settingsShow("ready to play", "JIT", "Memory+", "StikDebug", "status") {
                 Section { LibraryStatus().listRowBackground(Color.clear) }
             }
-            if settingsShow("JIT", "StikDebug", "built-in", "pairing", "LocalDevVPN") {
+            if settingsShow("JIT", "StikDebug", "built-in", "pairing", "WireGuard") {
                 JITSettingsSection()
             }
             if SigningRefresh.enabled, settingsShow("signing", "expires", "refresh", "Apple", "sign-in", "7 days") { SigningSettingsSection() }

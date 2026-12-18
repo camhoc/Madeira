@@ -20,7 +20,7 @@ later) and **In-app with pairing file** both select Built-in StikJIT,
 method unchanged.
 
 **Play** enables JIT itself when it is off: it runs the same flow as **Enable
-JIT** (the loopback check and the Madeira JIT shortcut included), then starts
+JIT** (the loopback check included), then starts
 the game once the debugger is attached. Meanwhile the button reads **Starting
 JIT**, with a spinner, and the game's page stays open. If JIT does not come on, the usual
 error is shown and the game is not started; enabling JIT later starts nothing.
@@ -31,8 +31,9 @@ and leaves, so no debugger is attached.
 
 1. Install [StikDebug](https://github.com/StikDebug/StikDebug/releases/latest).
 2. Import this iPhone's pairing file into StikDebug.
-3. Install and connect
-   [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044).
+3. Set up the WireGuard loopback ([WireGuard](https://apps.apple.com/us/app/wireguard/id1441195209)
+   from the App Store, then **Set up WireGuard** in Madeira and turn the tunnel
+   on — see [The WireGuard loopback](#the-wireguard-loopback)).
 4. In Madeira, tap **Enable JIT**.
 
 Madeira opens StikDebug's canonical `stikdebug://enable-jit` URL with Madeira's
@@ -49,10 +50,10 @@ Built-in StikJIT cannot find its helper even when the extension is bundled
 and signed. Reinstalling did not resolve the helper lookup failure in that
 report.
 
-The reporter enabled JIT with StikDebug 3.1.14 and LocalDevVPN, using a remote
+The reporter enabled JIT with StikDebug 3.1.14 and a loopback VPN, using a remote
 pairing file created for the headset from a Mac. Import the headset's pairing
 file into StikDebug, choose **StikDebug** under **Settings → JIT** in Madeira,
-connect LocalDevVPN, then tap **Enable JIT** in Madeira. The usual iPhone
+bring the loopback VPN up, then tap **Enable JIT** in Madeira. The usual iPhone
 in-app pairing steps below do not describe the headset's Settings UI.
 
 This is a reported workaround for the compatible iPad app, not native visionOS
@@ -79,8 +80,8 @@ needed.
    tap **Pair with Madeira**.
 3. Enter the code Madeira shows. It appears in iOS's background-task banner
    and as a notification, and in Madeira when you return.
-4. Back in Madeira, continue with LocalDevVPN, **Check setup** and
-   **Enable JIT** as below.
+4. Back in Madeira, set up the WireGuard loopback, then continue with
+   **Check setup** and **Enable JIT** as below.
 
 Madeira keeps running in the background while you are in Settings through an
 iOS continued-processing task (`<bundle id>.pairing.session`). If iOS refuses
@@ -107,7 +108,7 @@ only the Local Network permission is needed.
 
 ### Enabling JIT
 
-1. Install and connect LocalDevVPN.
+1. Set up the WireGuard loopback and turn its tunnel on (below).
 2. Tap **Check setup**. Madeira checks VPN reachability and downloads, mounts,
    and verifies the matching Developer Disk Image when needed.
 3. Tap **Enable JIT**.
@@ -146,15 +147,34 @@ If setup reports stale Developer Disk Image data after an iOS update, use
 
 If the device resets the connection, it no longer accepts the pairing (each
 in-app pairing replaces the last), so Madeira offers **Pair Again**. If the
-device can't be reached, it offers **Connect LocalDevVPN**, or **Get
-LocalDevVPN** when the app isn't installed; LocalDevVPN returns to Madeira
-through its `madeira://` URL scheme once connected.
+device can't be reached, it offers **Set up WireGuard**, which shares
+Madeira's profile for WireGuard to import.
 
-## LocalDevVPN, cellular data and the Madeira JIT shortcut
+## The WireGuard loopback
 
-Both methods reach this iPhone's `lockdownd` through LocalDevVPN's loopback
-(`10.7.0.1:62078`). The loopback works on Wi-Fi, or with no network at all,
-but not while cellular data is in use.
+Both JIT methods — and the signing refresh — reach this iPhone's `lockdownd`
+(10.7.0.1:62078) and its remote-pairing service (10.7.0.1:49152) through a
+WireGuard tunnel whose endpoint is this iPhone's own loopback address. The
+[WireGuard app](https://apps.apple.com/us/app/wireguard/id1441195209) carries
+the tunnel's packets; Madeira answers them itself.
+
+- The imported profile (shared by **Set up WireGuard** as
+  `MadeiraLoopback.conf`) gives the tunnel `Address 10.7.0.10/24`,
+  `AllowedIPs 10.7.0.1/32` and `Endpoint 127.0.0.1:51820`. Every packet for
+  the device's own address goes, encrypted, to this iPhone's loopback, never
+  over Wi-Fi or cellular.
+- A responder in `libmadeira_rppairing.a`
+  (`build/rppairing-ios/src/wireguard.rs`) listens at 127.0.0.1:51820: it
+  decrypts each packet, swaps its source and destination addresses,
+  re-encrypts it and sends it back — the reflection SideStore's em_proxy and
+  siboot do as well. Answering needs no entitlement, a plain UDP socket on
+  the loopback. Madeira starts it at launch and whenever JIT or the signing
+  refresh needs it; while SideStore's em_proxy or siboot holds the port, the
+  loopback works through that app meanwhile.
+- The keys are SideStore's em_proxy keys, published in SideStore.conf and
+  public on purpose: the tunnel only ever carries this iPhone's own packets,
+  from and to 127.0.0.1. A tunnel a SideStore user already has works with
+  this side answering it too, whichever holds the port.
 
 **Enable JIT** first checks the loopback directly
 (`app/Madeira/JITNetwork.swift`), in two steps that do not depend on what
@@ -162,107 +182,41 @@ but not while cellular data is in use.
 closed the connection instead):
 
 1. The route: which interface traffic to `10.7.0.1` would leave by, asked of the
-   kernel without sending anything. It must be LocalDevVPN's tunnel, whose
-   address is in `10.7.0.0/16`. Through Wi-Fi or cellular, or through another
-   VPN that carries all traffic (it accepts the connection, and the JIT helper
-   then reads "early eof"), the check fails at once, so a network or VPN that
-   accepts any connection is never asked.
-2. Through a VPN interface: a TCP connection, at most 0.4 s. Through a working
+   kernel without sending anything. It must be the WireGuard tunnel's `utun`
+   interface, whose address is in `10.7.0.0/16` (the profile gives
+   `10.7.0.10/24`). Through Wi-Fi or cellular, or through another VPN that
+   carries all traffic (it also routes `10.7.0.1` and accepts the connection,
+   and the JIT helper then reads "early eof"), the check fails at once, so a
+   network or VPN that accepts any connection is never asked.
+2. Through the tunnel: a TCP connection, at most 0.4 s. Through a working
    loopback it opens in milliseconds, and JIT is enabled with nothing else
-   opening; over cellular data, where the tunnel does not work, it fails.
+   opening; when the tunnel is off or not routing, it fails.
+
+Because the endpoint is this iPhone's own loopback, the loopback's packets
+never leave the device: it works on Wi-Fi, over cellular data, and with no
+network at all. (The LocalDevVPN loopback it replaced did not work while
+cellular data was in use, and the **Madeira JIT** shortcut used to turn
+cellular data off and back on around it — that shortcut is gone along with
+LocalDevVPN. If a check still fails while Cellular Data is on, turn it off in
+**Settings → Cellular** and try again; that is now manual.)
 
 On a network that accepts any connection, the helper's own error reads "early
 eof"; after a check that found no loopback, Madeira explains any JIT failure as
-LocalDevVPN not routing.
+the WireGuard loopback not being up.
 
-When the loopback does not answer and **Settings → JIT → Madeira JIT
-shortcut** is on (`env.MADEIRA_JIT_SHORTCUT = 1`), Madeira runs your
-**Madeira JIT** shortcut:
+### Setting the loopback up
 
-- **"start"** (with "cellular" when Madeira sees cellular data and no Wi-Fi):
-  keep the VPN that is connected now, if any (iOS connects one VPN at a time,
-  so LocalDevVPN replaces it); turn Cellular Data off, only when asked; connect
-  LocalDevVPN; and output the kept VPN, which tells Madeira whether one was on.
-  LocalDevVPN's Connect can return before its tunnel routes, so Madeira checks
-  the loopback again for up to 15 s, going on the moment it works, and enables
-  JIT.
-- **"done"**: with "cellular", turn Cellular Data back on; with "vpn-off" (no
-  VPN was on), disconnect LocalDevVPN; with "vpn-restore", connect the kept VPN
-  again (it replaces LocalDevVPN). Neither VPN word when LocalDevVPN was already
-  connected. Madeira runs it once a game's JIT pool is mapped and the debugger
-  has detached, before Wine starts, or at once if enabling JIT fails.
+First-run setup offers it when WireGuard is missing (**Get WireGuard** opens
+its App Store page); when WireGuard is installed, **Share the profile** hands
+`MadeiraLoopback.conf` to the share sheet for WireGuard to import.
+**Settings → JIT → Set up WireGuard** does the same from anywhere, as does the
+**Set up WireGuard** button a JIT error or a signing-refresh error offers. In
+WireGuard, add the imported tunnel and turn it on. The setup page shows
+**The WireGuard tunnel is on** once the tunnel is up, and asks again whenever
+Madeira comes back to the front.
 
-The shortcut keeps the VPN with **Store Content** (iOS 27): only that keeps a
-VPN that **Set VPN** accepts. Saved as text (to a file, or as a name Madeira
-passes back) it is only its name, and Set VPN cannot convert it ("couldn't
-convert from Text to VPN"). Madeira keeps the "done" it owes on disk, so if it
-is closed or crashes in between, the next launch runs it. On iOS 26, which has
-no Store Content, use the LocalDevVPN prompt instead.
-
-With the shortcut on, Madeira never opens LocalDevVPN's own link: when JIT still
-cannot connect, the alert offers **Connect with Madeira JIT**, which enables JIT
-again through the shortcut (on the JIT setup page it runs the shortcut, then
-checks the loopback). Without it, the alert offers **Connect LocalDevVPN**.
-
-An app can only run a shortcut by opening the Shortcuts app, so each run leaves
-Madeira for a moment and returns through `madeira://jit-network/…`
-(x-callback-url). Between **Enable JIT** and the game starting, cellular data
-stays off.
-
-**Known gap: no network at all.** With Wi-Fi and Cellular Data both off and
-LocalDevVPN not connected, the shortcut cannot help: LocalDevVPN does not
-connect without any network, so after the 15 s wait the JIT attempt times out
-(`[jit-loopback] … no route`) and Madeira reports it cannot reach the device.
-LocalDevVPN that was already connected keeps working with no network. Untested
-fixes: the shortcut turning Wi-Fi on first (the radio alone, without joining a
-network, may be enough; Control Center's Wi-Fi button only disconnects and
-leaves the radio on, while Settings turns it off), or turning Cellular Data on
-just long enough to connect LocalDevVPN, then off again. Madeira can tell this
-case apart (its network path has no interface) and could pass the shortcut a
-word for it.
-
-### Getting the shortcut
-
-On iOS 27 and later, setup shows **Connect automatically** on its own page
-after any JIT guide, with **Add the shortcut** and the **Use it for JIT**
-switch, and **Settings → JIT** has **Add the Madeira JIT shortcut**. Both open its iCloud link, which takes Shortcuts straight to **Add
-Shortcut**, but needs a connection: iOS opens a shortcut directly only from an
-iCloud link. Without one, **No internet connection? Add local copy** shares
-the bundled `app/Madeira/Madeira JIT.shortcut` (a signed export): choose the
-**Shortcuts** app in the share sheet, then **Add Shortcut**. Only the share sheet
-can hand a file to Shortcuts: iOS gives Shortcuts the file only when the user
-picks it there. Either way it is named **Madeira JIT**; then turn it on.
-
-The iCloud link lives only while the shared shortcut stays in its owner's
-library: deleting it there breaks the link. The iCloud link and the bundled
-file must be the same shortcut. After changing
-it, share a new iCloud link and export a new file (**Share** → **Options** →
-**Anyone** → **Save to Files**), and replace both (`JITShortcutFile` in
-`JITNetwork.swift`, and the file, keeping its name). The file's signing
-certificate expires on 26 Oct 2027.
-
-Its steps, to make it by hand (name it exactly **Madeira JIT**):
-
-1. **Text**, with the *Shortcut Input* variable inside it. (*Shortcut Input* on
-   its own is untyped, so **If** offers only "has any value"; its text offers
-   "contains".)
-2. **If** *Text* contains `start`
-   1. **Get Current VPN** (before LocalDevVPN replaces it).
-   2. **Store Content**: *Current VPN*, named `previous VPN`.
-   3. **If** *Text* contains `cellular`: **Set Cellular Data** *Off*. End If.
-   4. LocalDevVPN's **Connect** action (or **Set VPN** → *Connect* → LocalDevVPN).
-   5. **Stop and Output** *Current VPN*.
-3. **Otherwise**
-   1. **If** *Text* contains `cellular`: **Set Cellular Data** *On*. End If.
-   2. **If** *Text* contains `vpn-off`: LocalDevVPN's **Disconnect** action (or
-      **Set VPN** → *Disconnect*). End If.
-   3. **If** *Text* contains `vpn-restore`: **Get Stored Content** `previous
-      VPN`, then **Set VPN** → *Connect* → that stored content, wired straight in
-      (no Text in between). End If.
-4. End If.
-
-Then turn on **Settings → JIT → Madeira JIT shortcut**. Without the shortcut,
-leave it off: Shortcuts would only report that the shortcut is missing.
+Another VPN that carries all traffic also routes `10.7.0.1`, and the loopback
+check refuses it, so turn the other VPN off while using the loopback.
 
 ## Signing and installation
 
@@ -350,18 +304,19 @@ A refresh (`app/Madeira/SigningRefresh.swift`):
    (iloader does, and SideStore and AltStore for an app that asks for one);
 3. downloads the team provisioning profile, and checks that it grants what the
    installed copy is signed with and lists one of its certificates;
-4. installs it on this device through LocalDevVPN, with the Built-in StikJIT
-   pairing file (`madeira_rppairing_install_profile` in `build/rppairing-ios`:
-   idevice's misagent client over the remote-pairing tunnel StikJIT uses too).
+4. installs it on this device through the WireGuard loopback, with the
+   Built-in StikJIT pairing file (`madeira_rppairing_install_profile` in
+   `build/rppairing-ios`: idevice's misagent client over the remote-pairing
+   tunnel StikJIT uses too).
 
 An extension an installer gave an App ID and a profile of its own (SideStore,
 AltStore and Xcode do; SideInstaller and iloader sign the JIT helper with the
 app's profile) is renewed the same way, in the same refresh.
 
-It runs by itself when the library is on screen, LocalDevVPN is connected and
-five days or fewer are left, and not while JIT is being enabled or a debugger
-is attached. In the last two days, when that has not worked, the library says so
-once a day and offers **Connect LocalDevVPN** or **Refresh Now**. The profile in
+It runs by itself when the library is on screen, the WireGuard loopback is up
+and five days or fewer are left, and not while JIT is being enabled or a
+debugger is attached. In the last two days, when that has not worked, the
+library says so once a day and offers **Set up WireGuard** or **Refresh Now**. The profile in
 the bundle stays the one Madeira was installed with, so the new date is kept in
 UserDefaults, for this installation.
 

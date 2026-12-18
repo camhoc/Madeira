@@ -16,12 +16,14 @@
 //!
 //! The same pairing file also renews Madeira's signing
 //! (`madeira_rppairing_install_profile`, app/Madeira/SigningRefresh.swift): a
-//! tunnel to the device through LocalDevVPN, as StikJIT opens one, then the
-//! new provisioning profile goes to the device's misagent service. The Apple
-//! ID sign-in that asks Apple for that profile, for a copy no installer left
-//! one for, is in `apple_id`.
+//! tunnel to the device through the WireGuard loopback (`wireguard`),
+//! as StikJIT opens one, then the new
+//! provisioning profile goes to the device's misagent service. The Apple ID
+//! sign-in that asks Apple for that profile, for a copy no installer left one
+//! for, is in `apple_id`.
 
 mod apple_id;
+mod wireguard;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
@@ -329,7 +331,7 @@ pub unsafe extern "C" fn madeira_rppairing_free(session: *mut MadeiraRPPairing) 
 
 /// Why a profile could not be installed, as `madeira_rppairing_install_profile` returns it.
 enum InstallFailure {
-    /// Nothing answered at the device's address: LocalDevVPN is off or not routing.
+    /// Nothing answered at the device's address: the WireGuard tunnel is off or not routing.
     Unreachable(String),
     /// The device answered and does not accept this pairing file.
     Pairing(String),
@@ -365,7 +367,7 @@ impl From<std::io::Error> for InstallFailure {
 }
 
 /// Opens a tunnel to the device at `address` (its remote-pairing port, reached
-/// through LocalDevVPN) with `file`, and installs `profile` there.
+/// through the WireGuard loopback) with `file`, and installs `profile` there.
 async fn install_profile(mut file: RpPairingFile, address: SocketAddr, profile: Vec<u8>) -> Result<(), InstallFailure> {
     let stream = tokio::net::TcpStream::connect(address)
         .await
@@ -405,7 +407,7 @@ async fn install_profile(mut file: RpPairingFile, address: SocketAddr, profile: 
 
 /// Installs a provisioning profile (the bytes of a `.mobileprovision`) on the
 /// device that `pairing` (an RPPairing plist) belongs to, reached at
-/// `host`:`port` (10.7.0.1:49152 through LocalDevVPN). An app the profile
+/// `host`:`port` (10.7.0.1:49152 through the WireGuard loopback). An app the profile
 /// covers stays valid until the profile expires, without being installed again.
 /// Blocks, for at most `timeout_seconds`.
 ///

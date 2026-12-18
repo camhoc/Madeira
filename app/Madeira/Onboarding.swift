@@ -36,22 +36,23 @@ enum OnboardingRules {
     /// release whose setup every existing install should see once.
     static let revisionKey = "madeiraOnboardingRevision"
     /// 1 was the first setup, stored as `madeiraOnboardingDone` (no longer read); 2 adds
-    /// Install LocalDevVPN, on-device pairing and the Madeira JIT shortcut; 3 adds the
-    /// Wine Mono download.
-    static let revision = 4
+    /// the loopback VPN install page and on-device pairing; 3 adds the Wine Mono download;
+    /// 4 the Visual C++ runtime; 5 the loopback VPN page now sets up WireGuard (the old
+    /// VPN app is gone), so every install sees it once more.
+    static let revision = 5
 
     /// `env.MADEIRA_ONBOARDING = 0` (madeira.cfg or the environment) never opens
     /// setup and hides "Run setup again". On by default.
     static var enabled: Bool { MadeiraConfig.flag("MADEIRA_ONBOARDING") }
 
     enum Step: String, CaseIterable {
-        case welcome, localDevVPN = "localdevvpn", jit, signIn = "sign-in", dockClient = "dock-client",
+        case welcome, loopbackVPN = "loopback-vpn", jit, signIn = "sign-in", dockClient = "dock-client",
              wineMono = "wine-mono", vcRedist = "vc-redist", done
 
         /// The revision whose setup first had this page.
         var introduced: Int {
             switch self {
-            case .localDevVPN: return 2
+            case .loopbackVPN: return 5
             case .wineMono: return 3
             case .vcRedist: return 4
             default: return 1
@@ -59,17 +60,17 @@ enum OnboardingRules {
         }
     }
 
-    /// LocalDevVPN comes first when it is not installed (`localDevVPN`): every JIT way
+    /// The loopback VPN comes first when it is not installed (`loopbackVPN`): every JIT way
     /// reaches this device through it. JIT is always offered. Sign-in is offered when
     /// Steam sign-in is enabled, or when Madeira Dock is available (Dock needs a
     /// sign-in). Valve's client components are offered only when Dock is available,
     /// Wine Mono only when this device has none (`wineMono`), the Visual C++ runtime only
     /// when the prefix does not have it yet (`vcRedist`). With `since` (the revision this
     /// device last saw, after an update) only the pages added after it are offered.
-    static func steps(signIn: Bool, dock: Bool, localDevVPN: Bool = false, wineMono: Bool = false,
+    static func steps(signIn: Bool, dock: Bool, loopbackVPN: Bool = false, wineMono: Bool = false,
                       vcRedist: Bool = false, since: Int = 0) -> [Step] {
         var list: [Step] = [.welcome]
-        if localDevVPN { list.append(.localDevVPN) }
+        if loopbackVPN { list.append(.loopbackVPN) }
         list.append(.jit)
         if signIn || dock { list.append(.signIn) }
         if dock { list.append(.dockClient) }
@@ -81,8 +82,8 @@ enum OnboardingRules {
 
     /// Whether there is anything to set up between the welcome and done pages.
     static func hasSetup(_ steps: [Step]) -> Bool {
-        steps.contains(.jit) || steps.contains(.signIn) || steps.contains(.dockClient) || steps.contains(.wineMono)
-            || steps.contains(.vcRedist)
+        steps.contains(.loopbackVPN) || steps.contains(.jit) || steps.contains(.signIn) || steps.contains(.dockClient)
+            || steps.contains(.wineMono) || steps.contains(.vcRedist)
     }
 
     /// Whether setup opens by itself when the library appears.
@@ -119,9 +120,9 @@ enum OnboardingRules {
     /// 0 on a new install, and on one that finished setup before revisions (revision 1).
     static var seen: Int { UserDefaults.standard.integer(forKey: OnboardingRules.revisionKey) }
 
-    /// LocalDevVPN was missing when setup opened, so its page is offered. Fixed for that
+    /// WireGuard was missing when setup opened, so its page is offered. Fixed for that
     /// run of setup: installing it on the way does not renumber the steps.
-    private var offerLocalDevVPN = false
+    private var offerLoopbackVPN = false
     /// The same for Wine Mono: offered when this device had none when setup opened.
     private var offerWineMono = !WineMonoModel.available
     /// The same for the Visual C++ runtime (VCRedist.swift): offered, when its switch is on,
@@ -132,7 +133,7 @@ enum OnboardingRules {
     @Published private(set) var since = 0
     var steps: [Step] { steps(since: since) }
     private func steps(since: Int) -> [Step] {
-        OnboardingRules.steps(signIn: SteamSignIn.isEnabled, dock: MadeiraDock.enabled, localDevVPN: offerLocalDevVPN,
+        OnboardingRules.steps(signIn: SteamSignIn.isEnabled, dock: MadeiraDock.enabled, loopbackVPN: offerLoopbackVPN,
                               wineMono: offerWineMono, vcRedist: offerVCRedist, since: since)
     }
     private static func vcRedistOffered() -> Bool {
@@ -150,6 +151,7 @@ enum OnboardingRules {
     func presentIfNeeded() {
         guard !considered else { return }
         considered = true
+        offerLoopbackVPN = !WireGuardLoopback.isInstalled
         offerWineMono = !WineMonoModel.available
         offerVCRedist = Self.vcRedistOffered()
         guard OnboardingRules.shouldShow(seen: Self.seen, enabled: Self.enabled, steps: steps(since: Self.seen)) else { return }
@@ -162,7 +164,7 @@ enum OnboardingRules {
     private func open(reason: String, since: Int) {
         // Never over a running session.
         guard available, LibraryModel.shared.current == nil, wine_process_is_running() == 0 else { return }
-        offerLocalDevVPN = !LocalDevVPN.isInstalled
+        offerLoopbackVPN = !WireGuardLoopback.isInstalled
         offerWineMono = !WineMonoModel.available
         offerVCRedist = Self.vcRedistOffered()
         self.since = since
@@ -208,21 +210,20 @@ struct OnboardingView: View {
     @ObservedObject private var pairing = OnDevicePairing.shared
     @ObservedObject private var signIn = SteamSignInModel.shared
     @ObservedObject private var dock = MadeiraDockModel.shared
-    @ObservedObject private var shortcut = JITNetworkShortcut.shared
     @ObservedObject private var mono = WineMonoModel.shared
     @ObservedObject private var redist = VCRedistModel.shared
     @State private var showSignIn = false
     @State private var importingPairingFile = false
     @State private var pairingImportError: String?
     @State private var jitPath: JITSetupPath?
-    /// Asked again whenever Madeira comes back to the front (from the App Store, say).
-    @State private var localDevVPNInstalled = LocalDevVPN.isInstalled
+    /// Asked again whenever Madeira comes back to the front (from the App Store or the
+    /// WireGuard app, say).
+    @State private var wireGuardInstalled = WireGuardLoopback.isInstalled
+    @State private var loopbackVPNUp = LoopbackProbe.vpnInterfaceUp
     @Environment(\.scenePhase) private var scenePhase
 
     enum JITSetupPath: String {
         case onDevice = "in-app", pairingFile = "pairing-file", stikDebug = "stikdebug"
-        /// After a way in is set up (iOS 27): the Madeira JIT shortcut, on its own page.
-        case shortcut
     }
 
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
@@ -237,7 +238,7 @@ struct OnboardingView: View {
                     }
                     switch model.step {
                     case .welcome: welcome
-                    case .localDevVPN: localDevVPNPage
+                    case .loopbackVPN: loopbackVPNPage
                     case .jit: jitPage
                     case .signIn: signInPage
                     case .dockClient: dockClientPage
@@ -273,10 +274,14 @@ struct OnboardingView: View {
             jit.refreshPairingStatus()
             signIn.refresh()
             dock.refresh()
-            localDevVPNInstalled = LocalDevVPN.isInstalled
+            wireGuardInstalled = WireGuardLoopback.isInstalled
+            loopbackVPNUp = LoopbackProbe.vpnInterfaceUp
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { localDevVPNInstalled = LocalDevVPN.isInstalled }
+            if phase == .active {
+                wireGuardInstalled = WireGuardLoopback.isInstalled
+                loopbackVPNUp = LoopbackProbe.vpnInterfaceUp
+            }
         }
     }
 
@@ -332,7 +337,7 @@ struct OnboardingView: View {
             }
             let pages = model.steps
             let offered: [LocalizedStringKey] =
-                (pages.contains(.localDevVPN) ? ["Install LocalDevVPN, which Madeira enables JIT through."] : [])
+                (pages.contains(.loopbackVPN) ? ["Set up WireGuard, which carries the tunnel Madeira enables JIT through."] : [])
                 + (pages.contains(.jit) ? ["Choose how Madeira enables JIT."] : [])
                 + (pages.contains(.signIn) ? ["Sign in to Steam in Madeira."] : [])
                 + (pages.contains(.dockClient) ? ["Download Valve's Steam client components for Madeira Dock."] : [])
@@ -344,22 +349,34 @@ struct OnboardingView: View {
         }
     }
 
-    /// LocalDevVPN first, offered only when it was missing: every JIT way reaches this
-    /// device through it. LocalDevVPN.isInstalled asks iOS whether an app handles
-    /// localdevvpn:// (canOpenURL; the scheme is declared in Info.plist), so nothing opens.
-    private var localDevVPNPage: some View {
+    /// The loopback VPN first, offered only when WireGuard was missing: every JIT way
+    /// reaches this device through it. The tunnel is checked with LoopbackProbe
+    /// (.vpnInterfaceUp: traffic to 10.7.0.1 leaving by a 10.7.* utun) and WireGuard's
+    /// installation with WireGuardLoopback.isInstalled (canOpenURL on wireguard://; the
+    /// scheme is declared in Info.plist), so nothing opens. Both are asked again whenever
+    /// Madeira comes back to the front (from the App Store or the WireGuard app, say).
+    private var loopbackVPNPage: some View {
         VStack(alignment: .leading, spacing: 18) {
-            header("Install LocalDevVPN", symbol: "network")
-            Text("Madeira enables JIT through LocalDevVPN, a free app that gives Madeira a network path to this \(device). Install it from the App Store, then come back.")
+            header("Set up WireGuard", symbol: "network")
+            Text("Madeira enables JIT through WireGuard, the free app that carries a network path to this \(device). WireGuard moves the tunnel's packets; Madeira answers them itself, so nothing else needs installing.")
                 .fixedSize(horizontal: false, vertical: true)
-            if localDevVPNInstalled {
-                Label("LocalDevVPN is installed", systemImage: "checkmark.circle.fill")
+            if loopbackVPNUp {
+                Label("The WireGuard tunnel is on", systemImage: "checkmark.circle.fill")
                     .font(.headline).foregroundStyle(.green)
                 primary("Continue", symbol: "arrow.right") { model.next() }
+            } else if !wireGuardInstalled {
+                primary("Get WireGuard", symbol: "arrow.down.app") {
+                    LogStore.shared.log("[onboarding] WireGuard app-store")
+                    UIApplication.shared.open(WireGuardLoopback.appStore)
+                }
+                secondary("I'll do this later") { model.next() }
             } else {
-                primary("Get LocalDevVPN", symbol: "arrow.down.app") {
-                    LogStore.shared.log("[onboarding] LocalDevVPN app-store")
-                    UIApplication.shared.open(LocalDevVPN.appStore)
+                Text("Share the profile to WireGuard, add the tunnel, and turn it on in the app.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                primary("Share the profile", symbol: "square.and.arrow.up") {
+                    LogStore.shared.log("[onboarding] WireGuard profile shared")
+                    WireGuardLoopback.presentConfig()
                 }
                 secondary("I'll do this later") { model.next() }
             }
@@ -377,7 +394,6 @@ struct OnboardingView: View {
         case .onDevice: onDeviceGuide
         case .pairingFile: pairingFileGuide
         case .stikDebug: stikDebugGuide
-        case .shortcut: shortcutPage
         }
     }
 
@@ -460,7 +476,7 @@ struct OnboardingView: View {
             header("Use StikDebug", symbol: "ant")
             VStack(alignment: .leading, spacing: 14) {
                 point(1, "Install [StikDebug](https://github.com/StikDebug/StikDebug/releases/latest) and import this \(device)'s pairing file into it.")
-                point(2, "Install and connect [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044).")
+                point(2, "Set up the WireGuard tunnel: install [WireGuard](https://apps.apple.com/us/app/wireguard/id1441195209), import Madeira's profile and turn the tunnel on.")
                 point(3, "When you play, Madeira opens StikDebug to enable JIT, then comes back.")
             }
             primary("Use StikDebug", symbol: "arrow.right") {
@@ -472,15 +488,16 @@ struct OnboardingView: View {
         }
     }
 
-    /// Only on iOS 26: from iOS 27 the Connect automatically page that follows the guide
-    /// covers LocalDevVPN.
+    /// Shown in the built-in guides while the tunnel is not on: every JIT way reaches
+    /// this device through it, and setup's WireGuard page only came up when WireGuard
+    /// itself was missing.
     @ViewBuilder private var vpnNote: some View {
-        if !JITShortcutFile.supported { vpnNoteLabel }
+        if !LoopbackProbe.vpnInterfaceUp { vpnNoteLabel }
     }
 
     private var vpnNoteLabel: some View {
         Label {
-            Text("Before you play, connect [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044). Madeira enables JIT through it.")
+            Text("Before you play, turn on the WireGuard tunnel: install [WireGuard](https://apps.apple.com/us/app/wireguard/id1441195209), import Madeira's profile (Settings › JIT › JIT setup) and turn it on.")
         } icon: {
             Image(systemName: "network")
         }
@@ -540,54 +557,9 @@ struct OnboardingView: View {
         finishJIT()
     }
 
-    /// A way in is set up: the Madeira JIT shortcut's page on iOS 27, else the next step.
+    /// A way in is set up: the next step.
     private func finishJIT() {
-        if JITShortcutFile.supported, JITShortcutFile.url != nil {
-            jitPath = .shortcut
-        } else {
-            model.next()
-        }
-    }
-
-    /// The Madeira JIT shortcut (iOS 27; JITShortcutFile), on its own page so the JIT
-    /// guides fit on one screen. Add it from its iCloud link (straight to Add Shortcut)
-    /// or, with no internet connection, the local copy through the share sheet; then turn
-    /// it on.
-    /// It drives LocalDevVPN with LocalDevVPN's own Shortcuts action.
-    private var shortcutPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            header("Connect automatically", symbol: "bolt.horizontal.circle")
-            Text("With the \(JITNetworkShortcut.name) shortcut, Enable JIT connects LocalDevVPN for you, turns Cellular Data off while there's no Wi-Fi, and puts both back, along with any VPN you were using, once the game starts.")
-                .fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 14) {
-                point(1, "Install [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044).",
-                      done: LocalDevVPN.isInstalled)
-                point(2, "Tap **Add the shortcut**, then **Add Shortcut** in Shortcuts.")
-                point(3, "Turn on **Use it for JIT**.", done: shortcut.enabled)
-            }
-            Button {
-                LogStore.shared.log("[jit-shortcut] add: iCloud link")
-                UIApplication.shared.open(JITShortcutFile.iCloudLink)
-            } label: {
-                Label("Add the shortcut", systemImage: "plus.square.on.square")
-                    .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 36)
-            }
-            .buttonStyle(.bordered).controlSize(.large)
-            if let url = JITShortcutFile.url {
-                ShareLink(item: url) {
-                    Text("No internet connection? Add local copy, then choose the Shortcuts app in the share sheet that pops up.")
-                        .font(.footnote).frame(maxWidth: .infinity)
-                }
-            }
-            Toggle("Use it for JIT", isOn: $shortcut.enabled)
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(Color(uiColor: .secondarySystemGroupedBackground),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            primary("Continue", symbol: "arrow.right") {
-                LogStore.shared.log("[onboarding] JIT shortcut on=\(shortcut.enabled ? 1 : 0)")
-                model.next()
-            }
-        }
+        model.next()
     }
 
     private var signInPage: some View {

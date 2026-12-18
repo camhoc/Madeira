@@ -151,22 +151,24 @@ require(project.count('PRODUCT_BUNDLE_IDENTIFIER = "$(MADEIRA_BUNDLE_IDENTIFIER)
 problem = setup[setup.index("enum ConnectionProblem"):setup.index("var message: String")]
 require(problem.index('"connectionreset"') < problem.index("self = .pairing") < problem.index('"connectionrefused"')
         < problem.index('"timedout"') < problem.index("self = .vpn"),
-        "a reset connection reads as a rejected pairing; refused, timed out or unreachable as LocalDevVPN")
+        "a reset connection reads as a rejected pairing; refused, timed out or unreachable as the loopback problem")
 require(setup.count("helperFailure(response.message)") == 2,
         "Check setup and Enable JIT both explain connection problems")
 library_source = (app / "Library.swift").read_text()
-require("if let jitProblem { jitConnectionActions(jitProblem, retry: enableJIT) { model.error = nil } }" in library_source,
-        "the library's JIT error offers Pair Again and LocalDevVPN (or the shortcut)")
+require("if let jitProblem { jitConnectionActions(jitProblem) { model.error = nil } }" in library_source,
+        "the library's JIT error offers Pair Again and the WireGuard setup")
 # The error alert hangs off LibraryView's tab view, so it presents from Settings too
 # (an alert inside the Library page waited until that tab came back).
 body = library_source[library_source.index('struct LibraryView: View {'):]
 body = body[body.index('    var body: some View {'):body.index('    @ToolbarContentBuilder private var libraryToolbar')]
 require('.alert(jitProblem == nil ? L("Library") : L("Couldn\'t Enable JIT")' in body,
         "the library's error alert is on the tab view, shown on the Settings tab as well")
-require('URL(string: "localdevvpn://enable?scheme=madeira")' in setup
-        and "localdevvpn" in app_plist["LSApplicationQueriesSchemes"]
+require('UIApplication.shared.canOpenURL(URL(string: "wireguard://")!)' in setup
+        and "wireguard" in app_plist["LSApplicationQueriesSchemes"]
+        and "localdevvpn" not in app_plist["LSApplicationQueriesSchemes"]
         and any("madeira" in t.get("CFBundleURLSchemes", []) for t in app_plist.get("CFBundleURLTypes", [])),
-        "LocalDevVPN opens to connect and returns to Madeira's own URL scheme")
+        "the setup asks iOS about wireguard:// (declared in Info.plist), nothing else VPN-related, "
+        "and Madeira keeps its own URL scheme")
 
 # Play without JIT runs Enable JIT, then starts the game, once: only with the debugger
 # attached (so the start cannot ask again), and never after a failure.

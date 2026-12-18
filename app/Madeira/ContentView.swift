@@ -2462,11 +2462,11 @@ struct ContentView: View {
     }
 
     /// Whether a launch may ask for the JIT pool. In the library, `then` makes Play
-    /// enable JIT itself (the same flow as Enable JIT, LocalDevVPN and the Madeira JIT
-    /// shortcut included) and start the game once the debugger is attached; that also
-    /// covers CS_DEBUGGED set with no debugger attached (JIT enabled from StikDebug's
-    /// own list, which attaches and leaves). Without `then`, the library offers
-    /// Madeira's Enable JIT instead of starting a launch that cannot get its pool.
+    /// enable JIT itself (the same flow as Enable JIT, the loopback check included)
+    /// and start the game once the debugger is attached; that also covers CS_DEBUGGED
+    /// set with no debugger attached (JIT enabled from StikDebug's own list, which
+    /// attaches and leaves). Without `then`, the library offers Madeira's Enable JIT
+    /// instead of starting a launch that cannot get its pool.
     private func jitReadyForLaunch(inLibrary: Bool, entry: UUID? = nil, then launch: (() -> Void)? = nil) -> Bool {
         if StikJITHelper.ready { return true }
         if inLibrary, let launch {
@@ -3380,12 +3380,6 @@ struct ContentView: View {
             }
 
             winios_phase("detach-done")
-
-            // The Madeira JIT shortcut turned Cellular Data off or connected LocalDevVPN
-            // for this JIT (JITNetwork.swift). The pool is mapped and the debugger is
-            // gone, so put them back now: running the shortcut leaves Madeira for a
-            // moment, which is safe only before Wine starts drawing.
-            JITNetworkShortcut.restoreBlocking()
 
             // Step 2: Start wineserver
             self.startWineserver()

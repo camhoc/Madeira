@@ -35,6 +35,9 @@
 #include "process.h"
 #include "user.h"
 #include "unicode.h"
+#ifdef WINE_IOS
+#include "../madeira_cfg.h"   /* ios_claim_input_desktop */
+#endif
 
 /* a window property */
 struct property
@@ -612,6 +615,42 @@ void post_desktop_message( struct desktop *desktop, unsigned int message,
     if (win && win->thread) post_message( win->handle, message, wparam, lparam );
 }
 
+#ifdef WINE_IOS
+/* iOS: a new desktop window takes hardware input only when no other desktop
+ * already has it.  Every desktop window used to make its own desktop the input
+ * desktop, so a helper or service process that opens a second desktop later
+ * (CS2: a process started by services.exe) took every mouse button away from
+ * the game: the clicks hit the helper's desktop window, which has no thread,
+ * and were dropped.  The first desktop with a desktop window keeps the input;
+ * a child that shares it (GTA V's launcher stub) is unchanged.
+ * MADEIRA_KEEP_INPUT_DESKTOP=0 brings back the old behaviour. */
+static void ios_claim_input_desktop( struct desktop *desktop )
+{
+    static int keep = -1;
+    struct winstation *visible;
+    struct desktop *input;
+
+    if (!desktop->winstation) return;
+    if (keep < 0)
+    {
+        char buf[16];
+        const char *env = madeira_cfg_get( "env.MADEIRA_KEEP_INPUT_DESKTOP", buf, sizeof(buf) )
+                          ? buf : getenv( "MADEIRA_KEEP_INPUT_DESKTOP" );
+        keep = !(env && env[0] == '0' && !env[1]);
+    }
+    if (keep && (visible = get_visible_winstation()) &&
+        (input = visible->input_desktop) && input != desktop && input->top_window)
+    {
+        fprintf( stderr, "[input-desktop] kept input on desktop %p (top window %08x); "
+                 "new desktop %p does not take it\n", input,
+                 input->top_window->handle, desktop );
+        return;
+    }
+    desktop->winstation->flags |= 1 /* WSF_VISIBLE */;
+    desktop->winstation->input_desktop = desktop;
+}
+#endif
+
 /* create a new window structure (note: the window is not linked in the window tree) */
 static struct window *create_window( struct window *parent, struct window *owner, atom_t atom,
                                      mod_handle_t class_instance, mod_handle_t instance )
@@ -655,11 +694,7 @@ static struct window *create_window( struct window *parent, struct window *owner
                  * synthesized touch events from winios.drv. Wine normally
                  * only flags WinSta0 visible, but is_service_process()=TRUE
                  * on iOS routes us into a non-WinSta0 default. */
-                if (desktop->winstation)
-                {
-                    desktop->winstation->flags |= 1 /* WSF_VISIBLE */;
-                    desktop->winstation->input_desktop = desktop;
-                }
+                ios_claim_input_desktop( desktop );
                 /* iOS: monitors_get_union_rect returns (0,0,0,0) since we
                  * never report a monitor. That makes cursor.clip degenerate
                  * and update_desktop_cursor_pos clips every (x,y) to (0,0),
@@ -2371,11 +2406,7 @@ DECL_HANDLER(get_desktop_window)
             /* See companion patch in create_window: ensure winstation is
              * marked visible + has an input desktop so hardware-input
              * dispatch can deliver winios.drv-synthesized touches. */
-            if (desktop->winstation)
-            {
-                desktop->winstation->flags |= 1 /* WSF_VISIBLE */;
-                desktop->winstation->input_desktop = desktop;
-            }
+            ios_claim_input_desktop( desktop );
             /* Initialize cursor.clip to screen size — monitors_get_union_rect
              * returns (0,0,0,0) on iOS so update_desktop_cursor_pos clips
              * every (x,y) to (0,0) by default. Hardcode 1024x768 to match

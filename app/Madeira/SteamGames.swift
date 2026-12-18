@@ -1159,8 +1159,45 @@ struct SteamGameSheet: View {
     @State private var partial = false
     @State private var confirmCancel = false
     @ObservedObject private var drives = ExternalDrives.shared
+    /// Redraws the sizes when a DLC switch changes (dlc-size-total).
+    @ObservedObject private var dlcChoices = SteamDLCChoices.shared
     /// Where a new download goes (Install on); the setting's choice by default.
     @State private var target: String?
+    /// `env.MADEIRA_DLC_SIZE_TOTAL = 0`: the size rows show the game alone, as 0.2.85.
+    static let dlcSizeTotal = MadeiraConfig.flag("MADEIRA_DLC_SIZE_TOTAL")
+    /// `env.MADEIRA_PAUSE_FILLED = 0`: Pause is the light bordered button again, as 0.2.85.
+    static let pauseFilled = MadeiraConfig.flag("MADEIRA_PAUSE_FILLED")
+
+    /// The DLC that downloads with the game (owned, has files, switched on): bytes to download and on disk,
+    /// and whether every one of them states a size.
+    private func dlcOn(_ game: SteamOwnedGame) -> (download: UInt64, install: UInt64, downloadKnown: Bool, installKnown: Bool) {
+        guard Self.dlcSizeTotal, SteamOwnedLibrary.dlcEnabled, let dlc = game.dlc else { return (0, 0, true, true) }
+        let off = SteamDLC.off(appID)
+        var download: UInt64 = 0, install: UInt64 = 0, downloadKnown = true, installKnown = true
+        for item in dlc where !item.depots.isEmpty && !off.contains(item.id) {
+            download = download.addingReportingOverflow(item.downloadBytes).overflow ? .max : download + item.downloadBytes
+            install = install.addingReportingOverflow(item.installBytes).overflow ? .max : install + item.installBytes
+            if item.downloadBytes == 0 { downloadKnown = false }
+            if item.installBytes == 0 { installKnown = false }
+        }
+        return (download, install, downloadKnown, installKnown)
+    }
+
+    /// "About 97.69 GB", with "Game 28.78 GB + DLC 68.91 GB" under it when DLC is on.
+    @ViewBuilder private func sizeRow(_ title: String, game: UInt64, dlc: UInt64, allKnown: Bool) -> some View {
+        if dlc == 0 {
+            LabeledContent(title, value: (allKnown ? "About " : "At least ") + formatBytes(Int64(clamping: game)))
+        } else {
+            let sum = game.addingReportingOverflow(dlc)
+            LabeledContent(title) {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text((allKnown ? "About " : "At least ") + formatBytes(Int64(clamping: sum.overflow ? UInt64.max : sum.partialValue)))
+                    Text("Game \(formatBytes(Int64(clamping: game))) + DLC \(formatBytes(Int64(clamping: dlc)))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
 
     var body: some View {
         let owned = SteamOwnedLibrary.enabled ? steam.owned : []
@@ -1207,11 +1244,12 @@ struct SteamGameSheet: View {
                         if item.installed == nil { SteamGameLanguagePicker(appID: appID) }
                         if item.installed == nil { SteamBranchPicker(appID: appID) }
                         if item.installed == nil, let game = steam.game(appID) {
+                            let dlc = dlcOn(game)
                             if let bytes = game.downloadBytes {
-                                LabeledContent("Download size", value: "About " + formatBytes(Int64(clamping: bytes)))
+                                sizeRow("Download size", game: bytes, dlc: dlc.download, allKnown: dlc.downloadKnown)
                             }
                             if let bytes = game.installBytes {
-                                LabeledContent("Size on this device", value: "About " + formatBytes(Int64(clamping: bytes)))
+                                sizeRow("Size on this device", game: bytes, dlc: dlc.install, allKnown: dlc.installKnown)
                             }
                             if game.downloadBytes == nil && game.installBytes == nil {
                                 Text("Steam states no size for this game. Refresh your Steam library to read it again.")
@@ -1228,7 +1266,7 @@ struct SteamGameSheet: View {
                         } header: {
                             Text("DLC")
                         } footer: {
-                            Text("DLC you own downloads with the game, as in Steam. Turn one off to leave its files out; a change applies when the download next starts or resumes. The sizes above are the game's alone.")
+                            Text("DLC you own downloads with the game, as in Steam. Turn one off to leave its files out; a change applies when the download next starts or resumes. " + (Self.dlcSizeTotal ? "The sizes above include the DLC that is on." : "The sizes above are the game's alone."))
                         }
                     }
                     Section {
@@ -1271,8 +1309,14 @@ struct SteamGameSheet: View {
         } else if let download = steam.downloads[appID] {
             switch download.state {
             case .active, .queued:
-                Button { steam.pause(appID) } label: { steamActionLabel("Pause", symbol: "pause.fill") }
-                    .buttonStyle(.bordered)
+                if Self.pauseFilled {
+                    // A light bordered button over the blurred cover read as faded or turned off (Cameron, 0.2.84).
+                    Button { steam.pause(appID) } label: { steamActionLabel("Pause", symbol: "pause.fill") }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button { steam.pause(appID) } label: { steamActionLabel("Pause", symbol: "pause.fill") }
+                        .buttonStyle(.bordered)
+                }
             case .paused:
                 Button { steam.install(appID) } label: { steamActionLabel("Resume", symbol: "arrow.down.circle.fill") }
                     .buttonStyle(.borderedProminent)

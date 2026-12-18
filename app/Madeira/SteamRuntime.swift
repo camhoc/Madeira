@@ -143,6 +143,40 @@ enum SteamRuntimeFiles {
         try need(cursor == end)
     }
 
+    /// Whether the file at `path` is exactly the client build Madeira installs (clientSHA256).
+    static func isPinnedClient(atPath path: String) -> Bool {
+        #if canImport(CryptoKit)
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return false }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == clientSHA256
+        #else
+        return false
+        #endif
+    }
+
+    /// (steam-pin-cfg) Valve's bootstrapper reads steam.cfg in the Steam folder on EVERY start of
+    /// steam.exe, however it was started (generated bat, Desktop, Start menu). While steamclient64.dll
+    /// is exactly the pinned build, `BootStrapperInhibitAll=Enable` stops it moving the client to a
+    /// newer build Dock refuses (code 30). Only a steam.cfg Madeira wrote itself is ever removed.
+    static let pinCfgText = "BootStrapperInhibitAll=Enable\nBootStrapperForceSelfUpdate=False\n"
+    static func syncPinCfg(prefix: String, enabled: Bool, log: (String) -> Void) {
+        let fm = FileManager.default
+        for dir in ["\(prefix)/drive_c/Program Files (x86)/Steam", "\(prefix)/drive_c/Program Files/Steam"] {
+            let cfg = "\(dir)/steam.cfg"
+            let mine = (try? String(contentsOfFile: cfg, encoding: .utf8)) == pinCfgText
+            guard fm.fileExists(atPath: "\(dir)/steamclient64.dll") else { continue }
+            if enabled && isPinnedClient(atPath: "\(dir)/steamclient64.dll") {
+                if !fm.fileExists(atPath: cfg) {
+                    do { try pinCfgText.write(toFile: cfg, atomically: true, encoding: .utf8)
+                         log("[steam-pin-cfg] wrote steam.cfg: the pinned Steam client is kept, whichever way steam.exe is started") }
+                    catch { log("[steam-pin-cfg] could not write steam.cfg: \(error.localizedDescription)") }
+                }
+            } else if mine {
+                try? fm.removeItem(atPath: cfg)
+                log("[steam-pin-cfg] removed Madeira's steam.cfg (switch off, or the client is not the pinned build)")
+            }
+        }
+    }
+
     /// The registry value or file that stopped the last setup, for the log.
     nonisolated(unsafe) static var lastConflict: String?
 

@@ -2749,6 +2749,10 @@ struct ContentView: View {
         /* ml1095: one config file. Written once from any legacy madeira-*.txt. */
         MadeiraConfig.migrateLegacy { self.logStore.log($0) }
         MadeiraConfig.deleteLegacyFiles { self.logStore.log($0) }   /* ml1096: the old files go once the cfg exists */
+        /* (steam-pin-cfg) before any steam.exe starts: env.MADEIRA_STEAM_PIN_CLIENT = 0 turns it off. */
+        SteamRuntimeFiles.syncPinCfg(prefix: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!.appendingPathComponent("wine").path,
+                                     enabled: MadeiraConfig.flag("MADEIRA_STEAM_PIN_CLIENT", fallback: true),
+                                     log: { self.logStore.log($0) })
         /* ml2100: XInput (default) or the HID controller; before the wineserver starts. */
         GamepadInput.shared.beginPadSession()
         /* ml1990: player 1 exists before the game enumerates XInput. */

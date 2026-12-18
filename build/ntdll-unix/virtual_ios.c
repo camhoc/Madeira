@@ -33929,6 +33929,16 @@ void ios_reserve_fex_arena(void)
      * The VM's ceiling is 63GiB, so nothing above that can ever succeed. */
     static const struct { ULONG_PTR lo, hi; SIZE_T size; const char *what; } plan[] = {
         { 0x7c00000000ull, 0x7fffffffffull, 0x400000000ull, "hardware high band 16GB"  },
+        /* arena-top: with arena-mb capping the size, the next steps used to be
+         * low-address windows the kernel cannot serve, so the 4 GB arena landed by
+         * ANYWHERE search in the MIDDLE of the guest's free top band (0.2.84 BO3 log:
+         * "RESERVED 4GB @32-48G base=0x78279e0000", leaving 12.9 GB + 16.2 GB holes,
+         * and both 18 GB reserves failed). These two put a capped arena at the very
+         * top, as the 16 GB band was, so the band below stays in one piece. Only
+         * used when arena-mb is set (skipped otherwise, so the default ladder is unchanged).
+         * env.MADEIRA_ARENA_TOP = 0 skips them. */
+        { 0x7e00000000ull, 0x7fffffffffull, 0x200000000ull, "8GB top (arena-top)"      },
+        { 0x7f00000000ull, 0x7fffffffffull, 0x100000000ull, "4GB top (arena-top)"      },
         { 0x0800000000ull, 0x0fffffffffull, 0x200000000ull, "constrained 8GB"          },
         { 0x0400000000ull, 0x07ffffffffull, 0x200000000ull, "8GB @16-32G"              },
         { 0x0200000000ull, 0x03ffffffffull, 0x200000000ull, "8GB @8-16G"               },
@@ -34084,6 +34094,16 @@ void ios_reserve_fex_arena(void)
 
     for (i = 0; i < ARRAY_SIZE(plan); i++)
     {
+        if (strstr( plan[i].what, "(arena-top)" ))
+        {
+            const char *at = getenv( "MADEIRA_ARENA_TOP" );
+            if (!arena_size_cap) continue;   /* only with arena-mb: no change to the default ladder */
+            if ((at && at[0] == '0') || !madeira_cfg_int( "env.MADEIRA_ARENA_TOP", 1 ))
+            {
+                dprintf( 2, "[fex-arena] arena-top: SKIP %s (MADEIRA_ARENA_TOP=0)\n", plan[i].what );
+                continue;
+            }
+        }
         if (arena_size_cap && (unsigned long long)plan[i].size > arena_size_cap)
         {
             dprintf( 2, "[fex-arena] ml995 SKIP %s (%llu MB) -- over the %llu MB cap\n",

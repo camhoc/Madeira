@@ -1704,7 +1704,7 @@ final class LibraryModel: ObservableObject {
     /// Dock start): it is neither added to the library nor stamped as played.
     /// `dock`: the game a Madeira Dock start launches (DockStartScreen).
     func begin(_ entry: LibraryEntry, remember: Bool = true, dock: DockGame? = nil) {
-        wine_exit_status_reset()
+        wine_exit_status_reset(); RespawnGuard.reset()
         JITPoolMeter.reset(); smallPoolNoted = false
         quitRequested = false
  quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil
@@ -1906,7 +1906,8 @@ final class LibraryModel: ObservableObject {
         }
     }
     private func finish() {
-        if sawProcess, let next = steamRunRequest() { restartNotice = next }
+        if let note = RespawnGuard.finish(activeEntry) { error = note }   // respawn-guard
+        else if sawProcess, let next = steamRunRequest() { restartNotice = next }
         else if sawProcess, let report = exitReport() { error = report }
         timer?.invalidate(); timer = nil
         saveCurrentProfile()

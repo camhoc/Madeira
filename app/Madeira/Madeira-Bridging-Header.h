@@ -24,6 +24,9 @@ void wine_log_set_file(const char *path);
 // UI log callback (wine_log_ios.c) — forwards C logs to Swift UI
 typedef void (*wine_ui_log_callback_t)(const char *message);
 void wine_set_ui_log_callback(wine_ui_log_callback_t cb);
+// respawn-guard (process_ios.c): the image a self-respawn loop was stopped for this session, "" when none.
+int madeira_respawn_guard_image(char *buf, int len);
+void madeira_respawn_guard_reset(void);
 
 // Madeira in the background (audio_null_ios.c, BackgroundRun.swift): keep the
 // RemoteIO endpoint running with no client (keepalive), render silence (mute),

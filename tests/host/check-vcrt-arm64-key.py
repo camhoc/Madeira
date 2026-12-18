@@ -61,12 +61,12 @@ check("one getenv of MADEIRA_VCRT_ARM64_KEY, and the function returns on unset/e
       server.count('getenv( "MADEIRA_VCRT_ARM64_KEY" )') == 1
       and pub.index("return;") < pub.index("NtOpenKey") and pub.index("return;") < pub.index("ios_hw_key"))
 check("keys are made by the volatile level-by-level helper only (no NtCreateKey of its own)",
-      "ios_hw_key( machine, keys[i] )" in pub and "NtCreateKey" not in region)
+      "ios_hw_key_levels( machine, keys[i], parents_kept )" in pub and "NtCreateKey" not in region)
 check("an existing key is only opened for query, never written",
       "NtOpenKey( &key, KEY_QUERY_VALUE, &attr )" in pub and "KEY_SET_VALUE" not in pub)
 check("the region sits inside the WINE_IOS block that ends before server_ios.c's server_init_process",
       server.rindex("#ifdef WINE_IOS", 0, server.index("void ios_vcrt_arm64_key_publish(void)"))
-      < server.index("void ios_vcrt_arm64_key_publish(void)") < server.index("size_t server_init_process(void)"))
+      < server.index("void ios_vcrt_arm64_key_publish(void)") < server.index("void server_init_process( struct thread_data *data )"))
 
 # ------------------------------------------------------------ 2. against a fake registry
 harness = r'''
@@ -343,8 +343,17 @@ int main( void )
     add( add( add( root_node, "Registry", 0 ), "Machine", 0 ), "Software", 0 );
     setenv( "MADEIRA_VCRT_ARM64_KEY", "1", 1 );
     ios_vcrt_arm64_key_publish();
-    assert( find( K64 ) && !strcmp( vals( K64 ), DEF ) && find( K64 )->parent->is_volatile );
+    assert( find( K64 ) && !strcmp( vals( K64 ), DEF ) && !find( K64 )->parent->is_volatile && find( K64 )->is_volatile );
     assert( find( K32 ) && !open_handles );
+    reset();
+    node_count = 0;
+    root_node = add( NULL, "", 0 );
+    add( add( add( root_node, "Registry", 0 ), "Machine", 0 ), "Software", 0 );
+    setenv( "MADEIRA_VCRT_ARM64_KEY", "1", 1 );
+    setenv( "MADEIRA_VCRT_PARENTS", "0", 1 );
+    ios_vcrt_arm64_key_publish();
+    unsetenv( "MADEIRA_VCRT_PARENTS" );
+    assert( find( K64 ) && find( K64 )->parent->is_volatile && find( K32 ) && !open_handles );
 
     /* a registry that refuses: counted, no crash, no half-written line */
     reset();
@@ -359,7 +368,7 @@ int main( void )
     return 0;
 }
 '''
-harness = harness.replace("@@HK@@", func(server, "static HANDLE ios_hw_key( const char *base, const char *subpath )")) \
+harness = harness.replace("@@HK@@", "static HANDLE ios_hw_key_levels( const char *base, const char *subpath, int parents_kept );\n" + func(server, "static HANDLE ios_hw_key( const char *base, const char *subpath )") + "\n" + func(server, "static HANDLE ios_hw_key_levels( const char *base, const char *subpath, int parents_kept )\n{")) \
                  .replace("@@REGION@@", region)
 
 if not CC:

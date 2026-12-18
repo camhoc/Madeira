@@ -5865,7 +5865,20 @@ static uint64_t ios_hw_cntfrq(void)
  * named objects and a path whose parent is missing fails with
  * STATUS_OBJECT_NAME_NOT_FOUND (server/registry.c key_lookup_name), as on
  * Windows; only kernelbase's RegCreateKeyEx walks the path itself. */
+static HANDLE ios_hw_key_levels( const char *base, const char *subpath, int parents_kept );
+
 static HANDLE ios_hw_key( const char *base, const char *subpath )
+{
+    return ios_hw_key_levels( base, subpath, 0 );
+}
+
+/* Madeira vcrt-parents: parents_kept = 1 makes only the LAST level volatile; a
+ * missing level above it is made as an ordinary key. Wine refuses an ordinary
+ * key below a volatile one (server/registry.c key_init:
+ * STATUS_CHILD_MUST_BE_VOLATILE), so a volatile middle level blocks every
+ * installer that later writes there (the x64 Visual C++ redistributable's
+ * "Could not create key ...\VC\Runtimes\X64"). */
+static HANDLE ios_hw_key_levels( const char *base, const char *subpath, int parents_kept )
 {
     WCHAR nameW[256];
     UNICODE_STRING name;
@@ -5892,7 +5905,8 @@ static HANDLE ios_hw_key( const char *base, const char *subpath )
         nameW[len] = 0;
         init_unicode_string( &name, nameW );
         InitializeObjectAttributes( &attr, &name, OBJ_CASE_INSENSITIVE, parent, NULL );
-        if (NtCreateKey( &key, KEY_ALL_ACCESS, &attr, 0, NULL, REG_OPTION_VOLATILE, NULL )) key = 0;
+        if (NtCreateKey( &key, KEY_ALL_ACCESS, &attr, 0, NULL,
+                         (parents_kept && *end) ? 0 : REG_OPTION_VOLATILE, NULL )) key = 0;
         NtClose( parent );
         if (!key) return 0;
         parent = key;
@@ -6345,6 +6359,8 @@ void ios_vcrt_arm64_key_publish(void)
         "Software\\Wow6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\arm64",
     };
     const char *sw = getenv( "MADEIRA_VCRT_ARM64_KEY" );
+    const char *pk = getenv( "MADEIRA_VCRT_PARENTS" );
+    int parents_kept = !(pk && !strcmp( pk, "0" ));   /* default on; 0 = every new level volatile (0.2.99) */
     unsigned int v[4] = { 14, 44, 35211, 0 }, i, made = 0, kept = 0, failed = 0;
     char version[32], path[160];
     WCHAR pathW[160];
@@ -6373,7 +6389,7 @@ void ios_vcrt_arm64_key_publish(void)
             kept++;
             continue;
         }
-        if (!(key = ios_hw_key( machine, keys[i] )))
+        if (!(key = ios_hw_key_levels( machine, keys[i], parents_kept )))
         {
             failed++;
             continue;
@@ -6389,8 +6405,10 @@ void ios_vcrt_arm64_key_publish(void)
     }
     wine_log_write( "[vcrt-arm64] HKLM\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\arm64 "
                     "(volatile) Installed=1 Version %s: %u of %u view(s) written, %u already there and left alone, "
-                    "%u could not be made; MADEIRA_VCRT_ARM64_KEY unset or 0 turns it off",
-                    version, made, (unsigned int)ARRAY_SIZE(keys), kept, failed );
+                    "%u could not be made; MADEIRA_VCRT_ARM64_KEY unset or 0 turns it off; "
+                    "missing parent keys %s (env.MADEIRA_VCRT_PARENTS = 0: volatile too)",
+                    version, made, (unsigned int)ARRAY_SIZE(keys), kept, failed,
+                    parents_kept ? "made ordinary" : "made volatile" );
 }
 #endif
 

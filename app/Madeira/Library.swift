@@ -886,6 +886,12 @@ struct LibraryEntry: Codable, Identifiable {
         if epicAppName != nil, MadeiraConfig.get("env.MADEIRA_STORE_STEAM_IDENTITY") != "1" {
             setenv("MADEIRA_NO_STEAM_IDENTITY", "1", 1)
         }
+        // (steam-fixed-identity) A game's own config can switch the fixed identity off too: its Steam
+        // wrapper otherwise sees another title's app ID (Thumper's) and quits (Seasons after Fall).
+        if !startsSteamGameDirectly, MadeiraConfig.get("env.MADEIRA_STEAM_FIXED_IDENTITY") == "0" {
+            setenv("MADEIRA_NO_STEAM_IDENTITY", "1", 1)
+            LogStore.shared.log("[steam-env] this game's config: no fixed Steam identity (env.MADEIRA_STEAM_FIXED_IDENTITY = 0)")
+        }
         // ml1163: a game starts in launchDirectory (a chosen folder, Steam's for "The game",
         // else the program's own). It is exported when the bridge's default, the folder of
         // what it starts, differs: explorer.exe (desktop mode) and cmd.exe (a .bat, the

@@ -18852,6 +18852,19 @@ fail:
  * that turns their argument records into mesh dispatch arguments (madeira-bcd,
  * mad_kernels.metal; skipped without it). madeira.cfg dxil-tess = 0 keeps DXIL
  * hull/domain pipelines placeholders. */
+/* gs-empty-stagein: env.MADEIRA_GS_EMPTY_STAGEIN = 1 (default 0 = off, as before) */
+static int mad_gs_empty_stagein_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        char v[8] = {0};
+        DWORD n = GetEnvironmentVariableA("MADEIRA_GS_EMPTY_STAGEIN", v, sizeof v);
+        on = (n && n < sizeof v && v[0] == '1') ? 1 : 0;
+        d3d12_log("[madeira-d3d12] gs-empty-stagein = %d (%s)\n", on,
+                  on ? "geometry pipelines without an input layout get an empty-layout stage-in function"
+                     : "off: geometry pipelines without an input layout get no stage-in function");
+    }
+    return on;
+}
 static int mad_dtess_on(void) {
     static int on = -1;
     if (on < 0) {
@@ -19048,6 +19061,15 @@ static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,
             if (!L) { pso_Release((ID3D12PipelineState *)p); return E_OUTOFMEMORY; }
             mad_build_input_layout(desc, p, L);
             memset(&ov, 0, sizeof ov); ov.gs_emulation = 1; ov.topology = (UINT)desc->PrimitiveTopologyType; ov.layout = L->n ? L : NULL;
+            /* gs-empty-stagein (Dec 13, Elden Ring menus/HUD): a vertex shader with
+             * no input layout (sprites built from SV_VertexID) still needs a
+             * stage-in function, because the geometry-emulation pipeline links
+             * one unconditionally ("[winemetal] ml1138 geometry pipeline: missing
+             * library (stage-in 0 ...)", then the pipeline became a placeholder
+             * whose draws are skipped). Same rule the DXIL tessellation path
+             * already follows (mad_dtess_convert passes the layout even when
+             * empty). Off by default; on with env.MADEIRA_GS_EMPTY_STAGEIN = 1. */
+            if (!L->n && mad_gs_empty_stagein_on()) ov.layout = L;
             ov.lib2_out = &p->si_lib; ov.vs_output_size = &p->gs_vertex_size; ov.name_out = p->vs_name; ov.name_cap = sizeof p->vs_name;
             p->vs_fn = mad_convert_stage_opts(d, rs, desc->VS.pShaderBytecode, desc->VS.BytecodeLength, NULL, &p->vs_lib, "VS(gs)",
                                               vsin, 32, &nvsin, NULL, locs, &nl, &ov);

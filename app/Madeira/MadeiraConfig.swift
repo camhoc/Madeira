@@ -49,7 +49,7 @@ enum MadeiraConfig {
         cache.lock.lock()
         defer { cache.lock.unlock() }
         if let hit = cache.value, cache.stamp == stamp { return hit }
-        let parsed = stamp.isEmpty ? [:] : ((try? String(contentsOf: u, encoding: .utf8)).map(parse) ?? [:])
+        let parsed = stamp.isEmpty ? [:] : (readText(u).map(parse) ?? [:])
         cache.value = parsed; cache.stamp = stamp; cache.exists = !stamp.isEmpty
         return parsed
     }
@@ -79,6 +79,15 @@ enum MadeiraConfig {
         return out
     }
 
+    /// [cfg-lossy-decode] A config file as text. One byte that is not valid UTF-8 (a pasted Latin 1
+    /// character, a cut multi-byte one) used to make the whole read fail, so every other key looked
+    /// unset and the next write dropped them all (upstream issue 617). Now the file always decodes: bad bytes
+    /// become U+FFFD and every key stays. nil only when the file cannot be read at all.
+    nonisolated static func readText(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+    }
+
     /// The value for `key`, trimmed, or nil when unset. Falls back to the legacy
     /// file ONLY when madeira.cfg does not exist.
     static func get(_ key: String) -> String? {
@@ -105,7 +114,7 @@ enum MadeiraConfig {
     /// with the same parser GameProfile uses.
     static func gameValue(_ key: String) -> String? {
         guard let p = getenv("MADEIRA_CFG_GAME"), case let path = String(cString: p), !path.isEmpty,
-              let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+              let text = readText(URL(fileURLWithPath: path)) else { return nil }
         return parse(text)[key].flatMap { $0.isEmpty ? nil : $0 }
     }
 
@@ -131,7 +140,7 @@ enum MadeiraConfig {
         let pairs = parse(text ?? "")
         guard let u = gameURL else { return [:] }
         if let profileURL {
-            let profileText = (try? String(contentsOf: profileURL, encoding: .utf8)) ?? ""
+            let profileText = readText(profileURL) ?? ""
             let profilePairs = parse(profileText)
             if pairs.isEmpty || text == nil {
                 try? FileManager.default.removeItem(at: u)
@@ -188,7 +197,7 @@ enum MadeiraConfig {
     static func set(_ key: String, _ value: String?) -> Bool {
         guard let u = url else { return false }
         if !present { migrateLegacy(log: { _ in }) }
-        let text = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
+        let text = readText(u) ?? ""
         var lines = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }).map(String.init)
         if lines.last == "" { lines.removeLast() }
         lines.removeAll { line in

@@ -298,25 +298,67 @@ struct IniDocument: Equatable {
     var text: String { lines.joined(separator: newline) + (endsWithNewline ? newline : "") }
 }
 
-/// A file's bytes as text, and back in the same encoding (UTF-8, with or
-/// without a byte order mark, else Windows Latin 1, which every byte decodes as).
+/// A file's bytes as text, and back in the same encoding and byte order mark: UTF-8 (with or
+/// without a mark), UTF-16 either way round (with its mark, or without one when the NUL bytes
+/// give it away; [ini-utf16], upstream issue 618), else Windows Latin 1, which every byte decodes as.
+/// A UTF-16 file that does not decode is not opened (nil) rather than saved back damaged.
 struct IniFileText: Equatable {
+    enum Kind: Equatable { case utf8, latin1, utf16LE, utf16BE }
+
     var text: String
     let bom: Bool
-    let utf8: Bool
+    let kind: Kind
+    var utf8: Bool { kind == .utf8 }
 
-    init?(data: Data) {
-        let marker = Data([0xEF, 0xBB, 0xBF])
-        bom = data.starts(with: marker)
+    /// `utf16` false (env.MADEIRA_INI_UTF16 = 0) skips UTF-16 detection and reads the file as before this fix.
+    init?(data: Data, utf16: Bool = true) {
+        let utf8Mark = Data([0xEF, 0xBB, 0xBF])
+        let bytes = [UInt8](data)
+        var detected: Kind?
+        var marked = false
+        if !utf16 { detected = nil }
+        else if bytes.starts(with: [0xFF, 0xFE]) { detected = .utf16LE; marked = true }
+        else if bytes.starts(with: [0xFE, 0xFF]) { detected = .utf16BE; marked = true }
+        else if !data.starts(with: utf8Mark) { detected = IniFileText.unmarkedUTF16(bytes) }
+        if let detected {
+            let body = Data(marked ? bytes.dropFirst(2) : bytes[...])
+            let enc: String.Encoding = detected == .utf16LE ? .utf16LittleEndian : .utf16BigEndian
+            // A file that does not survive decode then re-encode (lone surrogate) is not opened: saving it would damage it.
+            guard bytes.count % 2 == 0, let s = String(data: body, encoding: enc), s.data(using: enc) == body else { return nil }
+            text = s; bom = marked; kind = detected
+            return
+        }
+        bom = data.starts(with: utf8Mark)
         let body = bom ? data.dropFirst(3) : data[...]
-        if let s = String(data: Data(body), encoding: .utf8) { text = s; utf8 = true }
-        else if let s = String(data: Data(body), encoding: .windowsCP1252) ?? String(data: Data(body), encoding: .isoLatin1) { text = s; utf8 = false }
+        if let s = String(data: Data(body), encoding: .utf8) { text = s; kind = .utf8 }
+        else if let s = String(data: Data(body), encoding: .windowsCP1252) ?? String(data: Data(body), encoding: .isoLatin1) { text = s; kind = .latin1 }
         else { return nil }
     }
 
+    /// UTF-16 without a mark: text with ASCII letters has a zero in every other byte. Looks at the first 64 bytes.
+    private static func unmarkedUTF16(_ bytes: [UInt8]) -> Kind? {
+        guard bytes.count >= 4, bytes.count % 2 == 0 else { return nil }
+        let pairs = min(bytes.count, 64) / 2
+        var evenZero = 0, oddZero = 0
+        for k in 0..<pairs {
+            if bytes[2 * k] == 0 { evenZero += 1 }
+            if bytes[2 * k + 1] == 0 { oddZero += 1 }
+        }
+        if oddZero * 10 >= pairs * 9, evenZero == 0 { return .utf16LE }
+        if evenZero * 10 >= pairs * 9, oddZero == 0 { return .utf16BE }
+        return nil
+    }
+
     func data(_ text: String) -> Data? {
-        guard let body = text.data(using: utf8 ? .utf8 : .windowsCP1252) ?? text.data(using: .isoLatin1) else { return nil }
-        return (bom ? Data([0xEF, 0xBB, 0xBF]) : Data()) + body
+        switch kind {
+        case .utf16LE, .utf16BE:
+            let le = kind == .utf16LE
+            guard let body = text.data(using: le ? .utf16LittleEndian : .utf16BigEndian) else { return nil }
+            return (bom ? Data(le ? [0xFF, 0xFE] : [0xFE, 0xFF]) : Data()) + body
+        case .utf8, .latin1:
+            guard let body = text.data(using: utf8 ? .utf8 : .windowsCP1252) ?? text.data(using: .isoLatin1) else { return nil }
+            return (bom ? Data([0xEF, 0xBB, 0xBF]) : Data()) + body
+        }
     }
 }
 
@@ -1066,11 +1108,13 @@ struct IniFileEditor: View {
     /// background; the page shows a spinner meanwhile and the log says how long each step took.
     private func load() async {
         let url = url, file = file
+        // MADEIRA_INI_UTF16=0: open UTF-16 .ini files the old way (as Latin-1), off switch for [ini-utf16]
+        let iniUTF16 = MadeiraConfig.flag("MADEIRA_INI_UTF16", fallback: true)
         let started = Date()
         let result = await Task.detached(priority: .userInitiated) { () -> (Data, IniFileText, IniDocument, Double, Double)? in
             guard let data = try? Data(contentsOf: url) else { return nil }
             let read = Date().timeIntervalSince(started)
-            guard let decoded = IniFileText(data: data) else { return nil }
+            guard let decoded = IniFileText(data: data, utf16: iniUTF16) else { return nil }
             let doc = IniDocument(text: decoded.text, cfgLines: GameIniFiles.isCfg(file), xml: GameIniFiles.isXML(file))
             return (data, decoded, doc, read, Date().timeIntervalSince(started))
         }.value

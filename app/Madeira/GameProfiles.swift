@@ -37,7 +37,7 @@ struct GameProfile {
     /// The whole file ("" when there is none). Setting "" deletes it.
     var text: String {
         get {
-            guard let u = url, let t = try? String(contentsOf: u, encoding: .utf8) else { return "" }
+            guard let u = url, let t = MadeiraConfig.readText(u) else { return "" }
             return t
         }
         nonmutating set {

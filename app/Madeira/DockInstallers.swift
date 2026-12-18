@@ -757,7 +757,7 @@ enum DockInstallers {
         guard ProcessInfo.processInfo.environment["MADEIRA_DOCK_INSTALLS_SESSION"] == "1",
               flag("MADEIRA_DOCK_INSTALL_LAYOUT"),   // 0: a session of one-time installs keeps the game's layout lines
               let path = ProcessInfo.processInfo.environment["MADEIRA_CFG_GAME"], !path.isEmpty,
-              let text = try? String(contentsOfFile: path, encoding: .utf8), let directory else { return [] }
+              let text = MadeiraConfig.readText(URL(fileURLWithPath: path)), let directory else { return [] }
         var dropped: [String] = []
         let kept = text.components(separatedBy: "\n").filter { line in
             let key = line.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""

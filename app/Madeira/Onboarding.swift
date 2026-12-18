@@ -280,21 +280,26 @@ struct OnboardingView: View {
         }
     }
 
+    /// (onboarding-translate) The helpers take a String, which SwiftUI shows as it is: look the
+    /// words up in Localizable.xcstrings first. env.MADEIRA_ONBOARDING_TRANSLATE = 0 shows them as written.
+    private static let translates = MadeiraConfig.flag("MADEIRA_ONBOARDING_TRANSLATE")
+    private func words(_ title: String) -> String { Self.translates ? L(title) : title }
+
     private func header(_ title: String, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
-            Text(title).font(.title.bold()).accessibilityAddTraits(.isHeader)
+            Text(words(title)).font(.title.bold()).accessibilityAddTraits(.isHeader)
         }
     }
 
     private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 36)
+            Label(words(title), systemImage: symbol).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 36)
         }.buttonStyle(.borderedProminent).controlSize(.large)
     }
 
     private func secondary(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action).frame(maxWidth: .infinity, minHeight: 44)
+        Button(words(title), action: action).frame(maxWidth: .infinity, minHeight: 44)
     }
 
     private func point(_ number: Int, _ text: LocalizedStringKey, done: Bool = false) -> some View {
@@ -404,7 +409,7 @@ struct OnboardingView: View {
 
     private var onDeviceGuide: some View {
         VStack(alignment: .leading, spacing: 18) {
-            header("Pair on this \(device)", symbol: "iphone.radiowaves.left.and.right")
+            header(String(format: words("Pair on this %@"), device), symbol: "iphone.radiowaves.left.and.right")
             VStack(alignment: .leading, spacing: 14) {
                 point(1, "Turn on Wi-Fi, then tap **Start pairing** and allow Local Network access.",
                       done: pairing.phase != .idle || pairedOnDevice)

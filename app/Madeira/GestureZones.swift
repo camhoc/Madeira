@@ -112,10 +112,10 @@ final class GestureZoneView: UIView {
             name: UIApplication.willResignActiveNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit { NotificationCenter.default.removeObserver(self); stickTimer?.invalidate() }
 
     func configure(_ z: GestureZone) {
-        if z.kind != zone.kind || z.stick != zone.stick { releaseAll() }
+        if z.kind != zone.kind || z.stick != zone.stick || z.mouseStick != zone.mouseStick { releaseAll() }
         zone = z
     }
     override func didMoveToWindow() { super.didMoveToWindow(); if window == nil { releaseAll() } }
@@ -125,6 +125,7 @@ final class GestureZoneView: UIView {
         for f in fingers.values { release(f) }
         fingers.removeAll()
         driver = nil
+        stopMouseStick()
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -165,12 +166,12 @@ final class GestureZoneView: UIView {
                 pulse(zone.tap)
             }
             release(f)
-            if key == driver { driver = nil; carryX = 0; carryY = 0 }
+            if key == driver { driver = nil; carryX = 0; carryY = 0; stopMouseStick() }
         }
     }
 
     private func release(_ f: Finger) {
-        if zone.kind == .stick {
+        if zone.kind == .stick, zone.mouseStick != true {
             if zone.stick.isPad { GamepadInput.shared.touch(owner: f.owner, control: zone.id, value: nil) }
             if let q = zone.stick.stickKeys { for vk in PadKeyboardMouse.sectorKeys(f.stickDir, q) { winios_post_key(vk, 0) } }
         }
@@ -181,7 +182,9 @@ final class GestureZoneView: UIView {
     private func moveStick(_ f: inout Finger, _ p: CGPoint) {
         let radius = 70 / max(0.25, zone.sensitivity)
         let x = Double(p.x - f.origin.x) / radius, y = Double(f.origin.y - p.y) / radius
-        if let name = zone.stick.padName {
+        if zone.mouseStick == true {
+            if Self.mouseStickEnabled { startMouseStick(x, y) }
+        } else if let name = zone.stick.padName {
             GamepadInput.shared.touch(owner: f.owner, control: zone.id,
                                       value: TouchPadAction.sample(name, x: x, y: y))
         } else if let q = zone.stick.stickKeys {
@@ -192,6 +195,62 @@ final class GestureZoneView: UIView {
             for vk in new.subtracting(old) { winios_post_key(vk, 1) }
             f.stickDir = next
         }
+    }
+
+    // ---- mouse stick ----
+    // The stick moves the mouse for as long as it is held off centre: speed follows
+    // how far it is pushed. A timer keeps it going while the finger rests.
+
+    /// env.MADEIRA_MOUSE_STICK = 0: a Mouse stick zone sends nothing and the Output menu
+    /// does not offer Mouse.
+    static let mouseStickEnabled = getenv("MADEIRA_MOUSE_STICK").map { String(cString: $0).trimmingCharacters(in: .whitespaces) != "0" } ?? true
+    /// Mouse counts per second at full deflection and speed 1.
+    private static let mouseStickRate = 900.0
+    private static let deadZone = 0.12
+    private var stickVec = (x: 0.0, y: 0.0)
+    private var stickTimer: Timer?
+    private var stickTime = 0.0
+    /// MouseTuning read once per touch, not 120 times a second (it reads the environment).
+    private var stickTuning = MouseTuning()
+
+    private func startMouseStick(_ x: Double, _ y: Double) {
+        let m = hypot(x, y)
+        if m <= Self.deadZone { stickVec = (0, 0) }
+        else {
+            // Rescale past the dead zone, cap at full, and ease the low end for fine aim.
+            let t = min(1, (m - Self.deadZone) / (1 - Self.deadZone))
+            let k = t * t / m
+            stickVec = (x * k, y * k)
+        }
+        guard stickTimer == nil else { return }
+        stickTuning = MouseTuning.current
+        LogStore.shared.log("[ctl-mouse-stick] on speed=\(zone.mouseStickSpeed ?? 1) stickSpeed=\(stickTuning.stickSpeed)")
+        stickTime = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.mouseStickTick() }
+        RunLoop.main.add(timer, forMode: .common)
+        stickTimer = timer
+    }
+
+    private func mouseStickTick() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = min(0.05, now - stickTime); stickTime = now
+        guard stickVec.x != 0 || stickVec.y != 0 else { return }
+        let tuning = stickTuning
+        let gain = Self.mouseStickRate * (zone.mouseStickSpeed ?? 1) * tuning.stickSpeed * dt
+        let xSign = zone.mouseInvertX == true ? -1.0 : 1.0
+        let ySign = (zone.mouseInvertY ?? tuning.invertY) ? -1.0 : 1.0
+        carryX += stickVec.x * gain * xSign
+        carryY -= stickVec.y * gain * ySign   // stick up is positive; screen down is positive
+        let dx = carryX.rounded(.towardZero), dy = carryY.rounded(.towardZero)
+        carryX -= dx; carryY -= dy
+        if dx != 0 || dy != 0 { HardwareInput.shared.postRelative(Int32(dx), Int32(dy)) }
+    }
+
+    private func stopMouseStick() {
+        if stickTimer != nil { LogStore.shared.log("[ctl-mouse-stick] off") }
+        stickTimer?.invalidate(); stickTimer = nil
+        stickVec = (0, 0)
+        carryX = 0; carryY = 0
     }
 
     // ---- look ----
@@ -347,7 +406,7 @@ private struct GestureZoneEditBox: View {
 
     private var caption: String {
         switch zone.kind {
-        case .stick: return "Stick: " + GestureZonePanel.name(zone.stick)
+        case .stick: return "Stick: " + (zone.mouseStick == true ? "Mouse" : GestureZonePanel.name(zone.stick))
         case .look:  return "Look"
         case .swipe: return "Swipe: " + zone.directions.title
         }
@@ -402,7 +461,20 @@ struct GestureZonePanel: View {
             }.pickerStyle(.segmented)
             switch zone.kind {
             case .stick:
-                row("Output", menu(binding(\.stick), Self.stickChoices))
+                row("Output", stickMenu)
+                if zone.mouseStick == true {
+                    HStack {
+                        Text("Mouse speed").font(.subheadline)
+                        Slider(value: Binding(get: { zone.mouseStickSpeed ?? 1 },
+                                              set: { v in if let i { z.zones[i].mouseStickSpeed = v } }), in: 0.25...3)
+                    }
+                    Toggle("Invert X", isOn: Binding(get: { zone.mouseInvertX ?? false },
+                                                     set: { v in if let i { z.zones[i].mouseInvertX = v ? true : nil } }))
+                        .font(.subheadline)
+                    Toggle("Invert Y", isOn: Binding(get: { zone.mouseInvertY ?? MouseTuning.current.invertY },
+                                                     set: { v in if let i { z.zones[i].mouseInvertY = v == MouseTuning.current.invertY ? nil : v } }))
+                        .font(.subheadline)
+                }
             case .look:
                 EmptyView()
             case .swipe:
@@ -448,6 +520,22 @@ struct GestureZonePanel: View {
 
     private func row(_ title: String, _ content: some View) -> some View {
         HStack { Text(title).font(.subheadline); Spacer(); content }
+    }
+
+    /// The stick Output menu: the usual choices plus Mouse (unless MADEIRA_MOUSE_STICK = 0).
+    private var stickMenu: some View {
+        Menu {
+            ForEach(Self.stickChoices, id: \.self) { a in
+                Button(Self.name(a)) { if let i { z.zones[i].stick = a; z.zones[i].mouseStick = nil } }
+            }
+            if GestureZoneView.mouseStickEnabled {
+                Button("Mouse") { if let i { z.zones[i].mouseStick = true } }
+            }
+        } label: {
+            Text(zone.mouseStick == true ? "Mouse" : Self.name(zone.stick)).font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(.white.opacity(0.15)))
+        }
     }
 
     private func menu(_ b: Binding<ControlAction>, _ choices: [ControlAction]) -> some View {

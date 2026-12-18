@@ -32614,6 +32614,145 @@ static void ios_oversize_commit_failed( const void *addr, SIZE_T size, NTSTATUS 
 }
 #endif
 
+#ifdef WINE_IOS
+/* [fex-spill] env.MADEIRA_BAND_FULL_FEX_SPILL = 1 (default off): when the guest's
+ * address space is full, small allocations use the idle top of the FEX arena.
+ *
+ * BeamNG.drive (0.2.190, iPhone, log BeamNG.drive.x64.exe-2026-12-06_01-47-22):
+ * the CEF layout (env.MADEIRA_SC_PA_POOLS = 2) leaves the game about 11 GB of the
+ * 64 GB band ("[va-gaps] FREE 0x710035c000..0x7200000000 = 4092 MB", "FREE
+ * 0x7300000000..0x7400000000 = 4096 MB", "FREE 0x7949ee8000..0x7a00000000 =
+ * 2913 MB"; the other 12288 MB of "usable" space are the FEX arena). About four
+ * minutes into gameplay that is gone: "[mmap-place] ml1027 NO GAP FITS
+ * size=0x810000 after 189171 regions ... largest gap 5 MB", "[alloc-fail] ml814
+ * #1024 status=c0000017 hint=0x0 size=0x290000", the game's shader compiler
+ * reports "error X3093: out of memory while parsing" and the process ends
+ * (status=0x80000101). At that moment the emulator used under a third of its
+ * arena: "[fex-headroom] arena=0x7d00000000..0x8000000000 used=3601MB
+ * free=8686MB (29% used) ... maxgap=8494008KB". The steering valve cannot help:
+ * the arena guard keeps it out of the arena and its second range
+ * [0x7400000000, 0x7800000000) is CEF's metadata hold in layout 2 ("[steer] #1
+ * ... armed=va-pressure -> FAILED, falling back", 20 of 20), and it only takes
+ * pure reserves of 32 MB to 1 GB anyway; the failing requests are 1 to 8 MB.
+ *
+ * With the switch, a NULL-base request of at most 64 MB with no address limit
+ * that has just failed with STATUS_NO_MEMORY is tried once more with limits
+ * inside the arena, top-down. The arena serves a request whose limits it
+ * contains (fex_arena_covers), below the tail kept for a 32-bit program's
+ * emulator (ios_fex_arena_tail_hold); the emulator fills its arena from the
+ * bottom, so the two meet last. The spill stops while the arena still has
+ * env.MADEIRA_BAND_FULL_FEX_KEEP_MB free (default 4096) beyond that tail, so the
+ * emulator's own growth (about 35 MB per thread) keeps its room; arena free
+ * space is measured from the view tree at most four times a second and
+ * estimated in between. A request that got a base inside the arena is an
+ * ordinary view: commits, protects and frees work as anywhere else. Not handled:
+ * a guest that releases part of such a block and reserves again at a fixed base
+ * inside it is refused by the arena guard (STATUS_CONFLICTING_ADDRESSES).
+ * Off, nothing changes. */
+static int ios_fex_spill_enabled(void)
+{
+    static int enabled = -1;
+    int v = __atomic_load_n( &enabled, __ATOMIC_ACQUIRE );
+
+    if (v < 0)
+    {
+        const char *e = getenv( "MADEIRA_BAND_FULL_FEX_SPILL" );   /* 1: when the guest's address space is full, allocations of 64 MB or less use the idle top of the FEX arena (default 0) */
+
+        v = e && e[0] == '1' && !e[1];
+        __atomic_store_n( &enabled, v, __ATOMIC_RELEASE );
+    }
+    return v;
+}
+
+/* Free bytes of the FEX arena [lo, hi) by the view tree. virtual_mutex held. */
+static size_t ios_fex_spill_arena_free( ULONG_PTR lo, ULONG_PTR hi )
+{
+    struct file_view *view;
+    ULONG_PTR cursor = lo;
+    size_t covered = 0;
+
+    WINE_RB_FOR_EACH_ENTRY( view, &views_tree, struct file_view, entry )
+    {
+        ULONG_PTR b = (ULONG_PTR)view->base, e;
+
+        if (b >= hi) break;
+        e = view->size > ~(ULONG_PTR)0 - b ? ~(ULONG_PTR)0 : b + view->size;
+        if (e <= lo || e <= b) continue;
+        if (b < lo) b = lo;
+        if (e > hi) e = hi;
+        if (e > cursor) { covered += e - (b > cursor ? b : cursor); cursor = e; }
+    }
+    return hi - lo - covered;
+}
+
+/* The retry. Returns the new status; on failure *ret and *size_ptr are as they were. */
+static NTSTATUS ios_fex_spill_try( void **ret, SIZE_T *size_ptr, ULONG type, ULONG protect, NTSTATUS failed )
+{
+    static const SIZE_T max_size = 0x4000000;   /* 64 MB */
+    static unsigned long keep_mb = ~0UL, spilled_n, refused_n;
+    static unsigned long long spilled_bytes;
+    static long long next_walk_ns;
+    static size_t free_est;
+    const ULONG_PTR lo = ios_fex_arena_base_unix, hi = ios_fex_arena_end_unix;
+    void *saved = *ret;
+    SIZE_T want = *size_ptr;
+    size_t need, keep;
+    struct timespec ts;
+    long long now;
+    sigset_t sigset;
+    NTSTATUS st;
+    int room;
+
+    if (!ios_fex_spill_enabled() || !lo || hi <= lo || !want || want > max_size) return failed;
+
+    clock_gettime( CLOCK_MONOTONIC, &ts );
+    now = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    need = (want + 0xffff) & ~(size_t)0xffff;
+
+    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+    if (keep_mb == ~0UL)
+    {
+        const char *e = getenv( "MADEIRA_BAND_FULL_FEX_KEEP_MB" );   /* MB of the FEX arena that env.MADEIRA_BAND_FULL_FEX_SPILL always leaves free for the emulator (default 4096) */
+        keep_mb = (e && e[0] >= '0' && e[0] <= '9') ? strtoul( e, NULL, 10 ) : 4096;
+    }
+    if (now >= next_walk_ns)
+    {
+        free_est = ios_fex_spill_arena_free( lo, hi );
+        next_walk_ns = now + 250000000LL;
+    }
+    keep = ((size_t)keep_mb << 20) + ios_fex_arena_tail_hold();
+    room = free_est >= keep && free_est - keep >= need;
+    if (room) free_est -= need;
+    else if (!refused_n++)
+        dprintf( 2, "[fex-spill] stopped: the FEX arena has %llu MB free and %llu MB of it are kept for the "
+                    "emulator (MADEIRA_BAND_FULL_FEX_KEEP_MB=%lu plus the 32-bit tail); request 0x%llx fails as before\n",
+                 (unsigned long long)(free_est >> 20), (unsigned long long)(keep >> 20), keep_mb,
+                 (unsigned long long)want );
+    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+    if (!room) return failed;
+
+    st = allocate_virtual_memory( ret, size_ptr, type | MEM_TOP_DOWN, protect, lo, hi - 1, 0, 0 );   /* limit_high is inclusive (map_view: end = limit_high + 1) */
+    if (st)
+    {
+        *ret = saved;
+        *size_ptr = want;
+        return failed;
+    }
+    {
+        unsigned long n = __atomic_add_fetch( &spilled_n, 1, __ATOMIC_RELAXED );
+        unsigned long long total = __atomic_add_fetch( &spilled_bytes, need, __ATOMIC_RELAXED );
+
+        if (n <= 16 || !(n & (n - 1)))
+            dprintf( 2, "[fex-spill] #%lu the guest's address space is full: 0x%llx bytes (type=0x%x) placed at %p in "
+                        "the FEX arena [0x%lx,0x%lx); %llu MB placed this way so far, about %llu MB of the arena "
+                        "free (MADEIRA_BAND_FULL_FEX_SPILL=0 turns this off)\n",
+                     n, (unsigned long long)want, (unsigned)type, *ret, (unsigned long)lo, (unsigned long)hi,
+                     total >> 20, (unsigned long long)(free_est >> 20) );
+    }
+    return STATUS_SUCCESS;
+}
+#endif
+
 NTSTATUS WINAPI NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR zero_bits,
                                          SIZE_T *size_ptr, ULONG type, ULONG protect )
 {
@@ -33296,6 +33435,9 @@ NTSTATUS WINAPI NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR z
             if (!ios_steered && *ret) ios_fd_reuse( *ret, *size_ptr, type );
             if (!ios_steered)
                 st = allocate_virtual_memory( ret, size_ptr, type, protect, 0, limit, 0, 0 );
+            /* [fex-spill]: the guest's address space is full -- see ios_fex_spill_try */
+            if (!ios_steered && st == STATUS_NO_MEMORY && !ios_req_hint && !limit)
+                st = ios_fex_spill_try( ret, size_ptr, type, protect, st );
 
             /* ml373 census: name what still lands in the guest band once the
              * valve has had its say. The [window] histogram gives sizes but no

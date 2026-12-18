@@ -6983,6 +6983,29 @@ void sysparams_init(void)
     }
     if (!system_dpi) system_dpi = USER_DEFAULT_SCREEN_DPI;
 
+#ifdef WINE_IOS
+    /* fix: system-dpi-96. The virtual monitor (ios_screen_size) and the app's
+     * compositor and pointer mapping (Winios.m, desk=WxH) count the guest's
+     * pixels at 96 dpi. A prefix whose LogPixels is not 96 makes win32u scale
+     * every DPI-unaware program's windows by LogPixels/96: with 144 a
+     * 1160x536 desktop becomes 1740x804 physical pixels on a 1160x536
+     * monitor, and the pointer, clamped to the monitor, reaches only the
+     * top-left 2/3 of the game. The line below is logged whenever the value
+     * is not 96 (logging only). env.MADEIRA_SYSTEM_DPI_96 = 1 makes this
+     * process use 96 whatever the registry says; unset or 0 changes nothing. */
+    if (system_dpi != USER_DEFAULT_SCREEN_DPI)
+    {
+        const char *e = getenv( "MADEIRA_SYSTEM_DPI_96" );
+        int force = e && (!strcmp( e, "1" ) || !strcasecmp( e, "on" ) || !strcasecmp( e, "true" ) || !strcasecmp( e, "yes" ));
+
+        dprintf( 2, "[system-dpi] LogPixels=%u (not 96): windows of DPI-unaware programs are scaled %u/96 against the "
+                 "virtual monitor; %s\n", (unsigned)system_dpi, (unsigned)system_dpi,
+                 force ? "MADEIRA_SYSTEM_DPI_96=1: using 96 for this process"
+                       : "env.MADEIRA_SYSTEM_DPI_96 = 1 uses 96" );
+        if (force) system_dpi = USER_DEFAULT_SCREEN_DPI;
+    }
+#endif
+
     /* FIXME: what do the DpiScalingVer flags mean? */
     get_dword_entry( (union sysparam_all_entry *)&entry_DPISCALINGVER, 0, &dpi_scaling, 0 );
 

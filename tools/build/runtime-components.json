@@ -214,5 +214,22 @@
       "gl/libvulkan_kosmickrisp.dylib",
       "licenses/KosmicKrisp-Mesa-license.rst"
     ]
+  },
+  "winemetalgl": {
+    "pins": [],
+    "inputs": [
+      "tools/build/runtime-components.json",
+      "build/winemetalgl-ios/fetch.sh",
+      "tools/build/build-runtime-component.sh"
+    ],
+    "outputs": [
+      "gl/libwinemetalgl.*",
+      "licenses/WineMetalGL-*"
+    ],
+    "required": [
+      "gl/libwinemetalgl.dylib",
+      "licenses/WineMetalGL-LGPL-3.0.txt",
+      "licenses/WineMetalGL-GPL-3.0.txt"
+    ]
   }
 }

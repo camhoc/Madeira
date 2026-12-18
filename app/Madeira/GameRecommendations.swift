@@ -2156,12 +2156,15 @@ extension GameRecommendations {
     /// Resident Evil Requiem (Steam App ID 3764200). Ported on 2026-10-26 from the tested list for it in thebcd69's BCD (its
     /// version 2); not device-tested here.
     static let residentEvilRequiem = GameRecommendation(
-        id: "resident-evil-requiem", title: "Resident Evil Requiem", version: 1,
+        id: "resident-evil-requiem", title: "Resident Evil Requiem", version: 2,
         config: """
         # Madeira's recommended settings for Resident Evil Requiem.
         # Reset to Recommended, at the bottom of the game's settings, brings them back.
         env.MADEIRA_EC_HOOK_TRACE = 0
-        exe-window-mb = 592
+        exe-window-mb = 576
+        # Pool sizing (Nov 25 2026): re9.exe needs 575MB, so 576 (592 wasted 16MB of address space). The 1152MB pool
+        # cannot fit beside it, so region C takes the free run below the window for FEX's code buffers (pool-low = 0 turns it off).
+        pool-low = 1
         env.MADEIRA_X64_IMAGE_NOCOPY = 1
         d3d12-pso-cached-blob = 1
         # The defaults this list was tested with (upstream's differ).

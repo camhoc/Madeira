@@ -22,6 +22,7 @@
 
 import Foundation
 import SwiftUI
+import CryptoKit
 
 // MARK: - Pin
 
@@ -455,5 +456,201 @@ struct VCRedistSettingsSection: View {
             Text("Games go back to Wine's own C++ runtime (and the copy bundled with this build, if any) at their next start.")
         }
         .onAppear { redist.refresh() }
+    }
+}
+
+// MARK: - .NET 10 runtime (Settings › Runtimes)
+
+/// Microsoft's .NET 10 Desktop Runtime for x64 games built with .NET 10 (Emuera and other
+/// WinForms/WPF tools whose launcher says "You must install .NET Desktop Runtime"). Madeira
+/// downloads Microsoft's two official zips (base runtime + Windows Desktop runtime), checks
+/// size and SHA-512 against the pins, and unpacks them into the Wine prefix at
+/// C:\Program Files\dotnet\x64 (the folder the app launcher searches by default on ARM
+/// Windows; no registry entry needed). Nothing is bundled. Log tag: [dotnet10].
+/// env.MADEIRA_DOTNET10 = 0 hides the feature.
+enum DotNet10Pin {
+    static let version = "10.0.9"
+    static let host = "builds.dotnet.microsoft.com"
+    struct Package: Sendable {
+        let title: String, url: URL, sha512: String, bytes: Int64
+        var fileName: String { url.lastPathComponent }
+    }
+    static let runtime = Package(
+        title: ".NET Runtime 10.0.9 x64",
+        url: URL(string: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.9/dotnet-runtime-10.0.9-win-x64.zip")!,
+        sha512: "f690e9d14a93f38482cc5d3fd825efa9b422385f907587cbe3b53f5265f8a116e97a5ef0d906b8a905b5e164b20874468f461a437a9fcd9554073d36174be70f",
+        bytes: 36_831_955)
+    static let desktop = Package(
+        title: ".NET Windows Desktop Runtime 10.0.9 x64",
+        url: URL(string: "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.9/windowsdesktop-runtime-10.0.9-win-x64.zip")!,
+        sha512: "d87a22592f9bd231721dfff5ea01d45d9da67ace9caf690c5b3c6be0d66bdb86034bada364b36ec74f0abcd6b308856bff3736e6ba6c770fdfa2fde46bf042bb",
+        bytes: 39_132_437)
+    static let packages = [runtime, desktop]
+    static var totalMegabytes: Int { Int((Double(packages.reduce(0) { $0 + $1.bytes }) / 1_048_576).rounded()) }
+}
+
+@MainActor final class DotNet10Model: ObservableObject {
+    static let shared = DotNet10Model()
+    static var enabled: Bool { MadeiraConfig.flag("MADEIRA_DOTNET10") }
+    enum Phase: Equatable { case idle, downloading(Double), installing }
+
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var installed = false
+    @Published var error: String?
+    private var observations: [NSKeyValueObservation] = []
+    private init() {}
+
+    var busy: Bool { phase != .idle }
+    /// C:\Program Files\dotnet\x64 in the prefix.
+    static var folder: URL { MadeiraDock.drive.appendingPathComponent("Program Files/dotnet/x64", isDirectory: true) }
+    var status: String {
+        switch phase {
+        case .downloading(let f): return "Downloading… \(Int((f * 100).rounded()))%"
+        case .installing: return "Unpacking…"
+        case .idle: return installed ? "Installed (\(DotNet10Pin.version))" : "Not installed"
+        }
+    }
+    private func log(_ line: String) { LogStore.shared.log("[dotnet10] " + line) }
+
+    func refresh() {
+        let fm = FileManager.default, base = Self.folder
+        installed = fm.fileExists(atPath: base.appendingPathComponent("dotnet.exe").path)
+            && fm.fileExists(atPath: base.appendingPathComponent("host/fxr/\(DotNet10Pin.version)").path)
+            && fm.fileExists(atPath: base.appendingPathComponent("shared/Microsoft.NETCore.App/\(DotNet10Pin.version)").path)
+            && fm.fileExists(atPath: base.appendingPathComponent("shared/Microsoft.WindowsDesktop.App/\(DotNet10Pin.version)").path)
+    }
+
+    func install() {
+        guard !busy else { return }
+        guard wine_process_is_running() == 0, wineserver_is_running() == 0, LibraryModel.shared.current == nil else {
+            error = "A session is running. Try again when it has ended."; return
+        }
+        error = nil
+        phase = .downloading(0)
+        let total = Double(DotNet10Pin.packages.reduce(0) { $0 + $1.bytes })
+        log("install: .NET \(DotNet10Pin.version) x64, \(DotNet10Pin.totalMegabytes) MB from Microsoft")
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                var files: [URL] = []
+                var done: Int64 = 0
+                for package in DotNet10Pin.packages {
+                    let base = done
+                    files.append(try await self.download(package) { received in
+                        self.phase = .downloading(Double(base + received) / total)
+                    })
+                    done += package.bytes
+                }
+                self.phase = .installing
+                let target = Self.folder
+                try await Task.detached(priority: .userInitiated) {
+                    let fm = FileManager.default
+                    let scratch = fm.temporaryDirectory.appendingPathComponent("madeira-dotnet10", isDirectory: true)
+                    try? fm.removeItem(at: scratch)
+                    try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+                    defer { try? fm.removeItem(at: scratch) }
+                    let base = scratch.appendingPathComponent("runtime", isDirectory: true)
+                    let desktop = scratch.appendingPathComponent("desktop", isDirectory: true)
+                    guard try ItchArchive.unpackAny(files[0], to: base) != nil, try ItchArchive.unpackAny(files[1], to: desktop) != nil else {
+                        throw VCRedistError.message("A .NET download was not a zip file.")
+                    }
+                    // The desktop zip holds only shared/Microsoft.WindowsDesktop.App/<version>.
+                    let shared = base.appendingPathComponent("shared", isDirectory: true)
+                    try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+                    try fm.moveItem(at: desktop.appendingPathComponent("shared/Microsoft.WindowsDesktop.App", isDirectory: true),
+                                    to: shared.appendingPathComponent("Microsoft.WindowsDesktop.App", isDirectory: true))
+                    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    let retired = target.deletingLastPathComponent().appendingPathComponent("x64.old", isDirectory: true)
+                    try? fm.removeItem(at: retired)
+                    let had = fm.fileExists(atPath: target.path)
+                    if had { try fm.moveItem(at: target, to: retired) }
+                    do { try fm.moveItem(at: base, to: target) }
+                    catch { if had { try? fm.moveItem(at: retired, to: target) }; throw error }
+                    try? fm.removeItem(at: retired)
+                }.value
+                for file in files { try? FileManager.default.removeItem(at: file) }
+                self.refresh()
+                self.phase = .idle
+                if self.installed { self.log("installed in \(Self.folder.path)") }
+                else { self.fail("The files were placed, but reading them back failed. Export the log.") }
+            } catch { self.fail(error.localizedDescription) }
+        }
+    }
+
+    private func download(_ package: DotNet10Pin.Package, progress: @escaping @MainActor (Int64) -> Void) async throws -> URL {
+        let kept = FileManager.default.temporaryDirectory.appendingPathComponent("madeira-" + package.fileName)
+        func sha512(_ file: URL) throws -> String {
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            var hasher = SHA512()
+            while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+        let temp: URL = try await withCheckedThrowingContinuation { continuation in
+            let task = URLSession.shared.downloadTask(with: package.url) { temp, response, failure in
+                if let failure { continuation.resume(throwing: failure); return }
+                guard let temp, let http = response as? HTTPURLResponse else {
+                    continuation.resume(throwing: VCRedistError.message("No response from Microsoft's download server.")); return
+                }
+                guard http.statusCode == 200 else {
+                    continuation.resume(throwing: VCRedistError.message("Microsoft's download server answered \(http.statusCode) for \(package.fileName).")); return
+                }
+                guard response?.url?.scheme == "https", let host = response?.url?.host, host == DotNet10Pin.host || host.hasSuffix(".microsoft.com") else {
+                    continuation.resume(throwing: VCRedistError.message("\(package.fileName) was served from an unexpected address.")); return
+                }
+                try? FileManager.default.removeItem(at: kept)
+                do { try FileManager.default.moveItem(at: temp, to: kept); continuation.resume(returning: kept) }
+                catch { continuation.resume(throwing: error) }
+            }
+            observations.append(task.observe(\.countOfBytesReceived) { task, _ in
+                let received = task.countOfBytesReceived
+                Task { @MainActor in progress(min(received, package.bytes)) }
+            })
+            task.resume()
+        }
+        observations.removeAll()
+        let size = (try FileManager.default.attributesOfItem(atPath: temp.path)[.size] as? Int64) ?? 0
+        guard size == package.bytes, try sha512(temp) == package.sha512 else {
+            try? FileManager.default.removeItem(at: temp)
+            throw VCRedistError.message("\(package.fileName) does not match its pinned size and SHA-512. Nothing was installed.")
+        }
+        log("\(package.fileName): \(size) bytes, SHA-512 verified")
+        return temp
+    }
+
+    func remove() {
+        guard !busy, wine_process_is_running() == 0, wineserver_is_running() == 0 else { return }
+        try? FileManager.default.removeItem(at: Self.folder)
+        refresh(); error = nil; log("removed")
+    }
+
+    private func fail(_ message: String) { phase = .idle; error = message; log("failed: " + message) }
+}
+
+struct DotNet10SettingsSection: View {
+    @ObservedObject private var model = DotNet10Model.shared
+    @State private var confirmRemove = false
+    var body: some View {
+        Section {
+            LabeledContent(".NET 10 Desktop Runtime", value: model.status)
+            if case .downloading(let f) = model.phase { ProgressView(value: f) }
+            if model.phase == .installing { ProgressView() }
+            if let error = model.error { Text(error).font(.caption).foregroundStyle(.red) }
+            if !model.busy {
+                Button { model.install() } label: {
+                    Label(model.installed ? "Install again" : (model.error == nil ? "Download and install" : "Try Again"),
+                          systemImage: "arrow.down.circle")
+                }
+                if model.installed { Button("Remove the runtime", role: .destructive) { confirmRemove = true } }
+            }
+        } header: {
+            Text(".NET 10")
+        } footer: {
+            Text("Some games and tools are .NET 10 programs and stop with \"You must install .NET Desktop Runtime\". Madeira downloads Microsoft's own .NET \(DotNet10Pin.version) zips (about \(DotNet10Pin.totalMegabytes) MB), checks them, and unpacks them into the Windows folder Program Files\\dotnet on this device. Nothing restarts: the next game start finds it. Microsoft's licence terms for .NET apply.")
+        }
+        .confirmationDialog("Remove .NET 10?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { model.remove() }
+        } message: { Text(".NET 10 programs will stop with the missing-runtime message again.") }
+        .onAppear { model.refresh() }
     }
 }

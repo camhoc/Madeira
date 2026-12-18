@@ -1525,6 +1525,25 @@ static int ea_cef_kind( const WCHAR *image, int image_len, const WCHAR *cl, int 
     return browser ? EA_BROWSER : EA_NOT_CEF;
 }
 
+/* madeira-bcd steam-webhelper-flags: env.MADEIRA_STEAM_CEF_FLAGS = <switches>
+ * appends the switches to the command line of Steam's web helper browser
+ * process (steamwebhelper.exe without --type=), after the --single-process set
+ * NtCreateUserProcess already adds. Unset, empty or 0 = nothing is added (the
+ * default). It exists so the GPU-off set two macOS Wine wrappers start the
+ * helper with (--disable-gpu --disable-gpu-compositing; RobbOliver/crossbottle
+ * and xSeraphic/Sili PR 5, read 2026-12-11) can be tried from a config without
+ * taking the one env.MADEIRA_CHILD_ARGS slot. Returns the switches, or NULL. */
+static const char *steam_webhelper_extra_flags( const char *env, const WCHAR *image, int image_len,
+                                                const WCHAR *cl, int cl_len )
+{
+    if (!env) return NULL;
+    while (*env == ' ' || *env == '\t') env++;
+    if (!*env || (env[0] == '0' && !env[1])) return NULL;
+    if (!ios_image_name_is( image, image_len, "steamwebhelper.exe" )) return NULL;
+    if (sc_switch_end( cl, cl_len, "--type=" ) >= 0) return NULL;
+    return env;
+}
+
 /* madeira-bcd: env.MADEIRA_CHILD_ARGS = "<exe name> <arguments>" appends the
  * arguments to the command line of every started process whose image file is
  * <exe name> (any directory, ASCII case ignored). GTA V's PlayGTAV.exe starts
@@ -2421,6 +2440,31 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
                         dprintf(2, "[proc-gate] cmdline-tail(ml428): ...%s\n", tail);
                     }
                 }
+            }
+        }
+    }
+
+    /* madeira-bcd steam-webhelper-flags: env.MADEIRA_STEAM_CEF_FLAGS -- see steam_webhelper_extra_flags. */
+    {
+        int cl_len = params->CommandLine.Length / sizeof(WCHAR);
+        const char *extra = steam_webhelper_extra_flags( getenv( "MADEIRA_STEAM_CEF_FLAGS" ),   /* switches added to Steam's web helper browser; unset/0: none */
+                                                         params->ImagePathName.Buffer, params->ImagePathName.Length / sizeof(WCHAR),
+                                                         params->CommandLine.Buffer, cl_len );
+        if (extra)
+        {
+            int n = (int)strlen( extra ), k;
+            WCHAR *nbuf = malloc( (cl_len + n + 2) * sizeof(WCHAR) );   /* leaks once per helper start, as below */
+
+            if (nbuf)
+            {
+                memcpy( nbuf, params->CommandLine.Buffer, cl_len * sizeof(WCHAR) );
+                nbuf[cl_len] = ' ';
+                for (k = 0; k < n; k++) nbuf[cl_len + 1 + k] = (WCHAR)(unsigned char)extra[k];
+                nbuf[cl_len + 1 + n] = 0;
+                params->CommandLine.Buffer = nbuf;
+                params->CommandLine.Length = (cl_len + 1 + n) * sizeof(WCHAR);
+                params->CommandLine.MaximumLength = params->CommandLine.Length + sizeof(WCHAR);
+                dprintf( 2, "[steam-cef-flags] env.MADEIRA_STEAM_CEF_FLAGS: appended \"%s\" to steamwebhelper's command line\n", extra );
             }
         }
     }

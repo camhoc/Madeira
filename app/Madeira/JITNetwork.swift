@@ -45,7 +45,8 @@ enum LoopbackProbe {
         let address: String
         /// utun (packet tunnels such as LocalDevVPN), ipsec or ppp.
         var isVPN: Bool { ["utun", "ipsec", "ppp"].contains { interface.hasPrefix($0) } }
-        /// LocalDevVPN's own tunnel: a VPN interface whose address is in its 10.7.0.0/16.
+        /// LocalDevVPN's own tunnel, or Madeira VPN's (10.7.0.2, app/MadeiraVPN): a VPN
+        /// interface whose address is in 10.7.0.0/16.
         var isLocalDevVPN: Bool { isVPN && address.hasPrefix("10.7.") }
     }
 

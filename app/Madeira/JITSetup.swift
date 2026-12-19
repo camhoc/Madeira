@@ -168,6 +168,9 @@ final class JITCoordinator: ObservableObject {
         var message: String {
             switch self {
             case .vpn:
+                if BuiltInVPN.isAvailable {
+                    return "Madeira couldn't reach this device through \(BuiltInVPN.name). Connect it, then try again. Over cellular data with no Wi-Fi it can't work."
+                }
                 return L("Madeira couldn't reach this device. Connect LocalDevVPN, then try again.")
             case .pairing:
                 return "This device closed the connection, which usually means it no longer accepts Madeira's pairing. Pair again, and check that LocalDevVPN is connected."
@@ -246,19 +249,16 @@ final class JITCoordinator: ObservableObject {
         })
     }
 
-    /// LocalDevVPN's loopback first (milliseconds when it already works). When it does
-    /// not answer and the Madeira JIT shortcut is on, the shortcut turns Cellular Data
-    /// off without Wi-Fi and connects LocalDevVPN, and the loopback is checked again
-    /// while the VPN settles. Either way JIT is then attempted, so a failure still gets
-    /// the usual explanation. `proceed`'s argument: the shortcut ran.
+    /// The loopback first (milliseconds when it already works). When it does not
+    /// answer and Madeira VPN is available (BuiltInVPN), Madeira connects its own
+    /// tunnel and checks again. When that is unavailable or still does not answer and
+    /// the Madeira JIT shortcut is on, the shortcut turns Cellular Data off without
+    /// Wi-Fi and connects LocalDevVPN, and the loopback is checked again while the VPN
+    /// settles. Either way JIT is then attempted, so a failure still gets the usual
+    /// explanation. `proceed`'s argument: the shortcut ran.
     private func ensureLoopback(then proceed: @escaping (Bool) -> Void, stopped: @escaping (String) -> Void) {
-        let vpnWasUp = LoopbackProbe.vpnInterfaceUp
-        LoopbackProbe.check { [weak self] probe in
-            LogStore.shared.log(String(format: "[jit-loopback] %@ in %.0f ms (vpn-interface=%d, %@)",
-                                       probe.reachable ? "reachable" : "unreachable", probe.milliseconds,
-                                       vpnWasUp ? 1 : 0, probe.detail))
-            self?.loopbackAnswered = probe.reachable
-            guard let self, !probe.reachable, JITNetworkShortcut.shared.enabled else { proceed(false); return }
+        func runShortcut() {
+            guard JITNetworkShortcut.shared.enabled else { proceed(false); return }
             status = "Running the \(JITNetworkShortcut.name) shortcut…"
             JITNetworkShortcut.shared.start { [weak self] outcome in
                 if case .failed(let why) = outcome {
@@ -276,6 +276,57 @@ final class JITCoordinator: ObservableObject {
                                                LoopbackProbe.vpnInterfaceUp ? 1 : 0, probe.detail))
                     self?.loopbackAnswered = probe.reachable
                     proceed(true)
+                }
+            }
+        }
+
+        let vpnWasUp = LoopbackProbe.vpnInterfaceUp
+        LoopbackProbe.check { [weak self] probe in
+            LogStore.shared.log(String(format: "[jit-loopback] %@ in %.0f ms (vpn-interface=%d, %@)",
+                                       probe.reachable ? "reachable" : "unreachable", probe.milliseconds,
+                                       vpnWasUp ? 1 : 0, probe.detail))
+            self?.loopbackAnswered = probe.reachable
+            guard let self, !probe.reachable else { proceed(false); return }
+            // Madeira VPN first, when this signature allows it: no second app and no
+            // trip to Shortcuts. The shortcut stays the fallback (cellular data).
+            guard BuiltInVPN.isAvailable else { runShortcut(); return }
+            status = "Connecting \(BuiltInVPN.name)…"
+            BuiltInVPN.connect { [weak self] error in
+                guard error == nil else { runShortcut(); return }
+                let waitStart = CFAbsoluteTimeGetCurrent()
+                LoopbackProbe.waitUntilReachable(within: 10) { [weak self] probe in
+                    LogStore.shared.log(String(format: "[jit-loopback] after %@: %@ after %.1f s (%@)",
+                                               BuiltInVPN.name,
+                                               probe.reachable ? "reachable" : "unreachable",
+                                               CFAbsoluteTimeGetCurrent() - waitStart, probe.detail))
+                    self?.loopbackAnswered = probe.reachable
+                    if probe.reachable { proceed(false) } else { runShortcut() }
+                }
+            }
+        }
+    }
+
+    /// JIT setup's connect action with Madeira VPN available: connects it, then checks
+    /// the loopback.
+    func connectBuiltInVPN() {
+        busy = true
+        error = nil
+        status = "Connecting \(BuiltInVPN.name)…"
+        BuiltInVPN.connect { [weak self] failure in
+            if let failure {
+                self?.busy = false
+                self?.status = nil
+                self?.error = "\(BuiltInVPN.name) did not connect: \(failure.localizedDescription)"
+                return
+            }
+            LoopbackProbe.waitUntilReachable(within: 10) { [weak self] probe in
+                self?.busy = false
+                if probe.reachable {
+                    self?.connectionProblem = nil
+                    self?.status = "\(BuiltInVPN.name) reaches this device."
+                } else {
+                    self?.status = nil
+                    self?.error = ConnectionProblem.vpn.message
                 }
             }
         }
@@ -522,7 +573,12 @@ enum LocalDevVPN {
                 JITCoordinator.shared.showSetup = true
             }
         }
-        if JITNetworkShortcut.shared.enabled {
+        if BuiltInVPN.isAvailable {
+            Button("Connect \(BuiltInVPN.name)") {
+                dismiss()
+                if let retry { retry() } else { JITCoordinator.shared.connectBuiltInVPN() }
+            }
+        } else if JITNetworkShortcut.shared.enabled {
             Button("Connect with \(JITNetworkShortcut.name)") {
                 dismiss()
                 if let retry { retry() } else { JITCoordinator.shared.connectWithShortcut() }
@@ -612,6 +668,18 @@ struct JITSetupView: View {
                                    value: StikJITHelper.isAvailable ? L("Installed") : L("Not detected"))
                     LabeledContent("Built-in helper",
                                    value: MadeiraBuiltInJIT.isAvailable ? "Available" : "Unavailable")
+                    LabeledContent(BuiltInVPN.name,
+                                   value: BuiltInVPN.isAvailable ? "Available" : "Unavailable")
+                    if let why = BuiltInVPN.unavailableReason {
+                        Text(why).font(.caption).foregroundStyle(.secondary)
+                    }
+                    DisclosureGroup("\(BuiltInVPN.name) signing") {
+                        ForEach(BuiltInVPN.signingSummary, id: \.0) { row in
+                            LabeledContent(row.0, value: row.1)
+                                .font(.caption)
+                                .textSelection(.enabled)
+                        }
+                    }
                 } header: {
                     Text("JIT method")
                 } footer: {
@@ -631,7 +699,11 @@ struct JITSetupView: View {
                         Button("Import pairing file") { importing = true }
                         Link("How to create a pairing file",
                              destination: URL(string: "https://github.com/StikDebug/StikDebug-Guide/blob/main/pairing_file.md")!)
-                        Button(LocalDevVPN.actionTitle) { LocalDevVPN.open() }
+                        if BuiltInVPN.isAvailable {
+                            Button("Connect \(BuiltInVPN.name)") { coordinator.connectBuiltInVPN() }
+                        } else {
+                            Button(LocalDevVPN.actionTitle) { LocalDevVPN.open() }
+                        }
                     } header: {
                         Text("Built-in StikJIT")
                     } footer: {

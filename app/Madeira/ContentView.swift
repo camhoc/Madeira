@@ -3586,6 +3586,8 @@ struct ContentView: View {
             // a Reset takes out what they installed; the other games share those installs.
             DockInstallers.prepare(game, drive: MadeiraDock.drive, prefix: MadeiraDock.prefix,
                                    others: MadeiraDock.games(drive: MadeiraDock.drive))
+            // The game's own registry seeds (env.MADEIRA_REG_SEED), still with no session running.
+            RegistrySeed.apply(configText: profile?.gameConfigText, prefix: MadeiraDock.prefix, app: game.id)
             if DockInstallers.installsOnly {
                 // No host runs in this session: nothing will take the sign-in transfer.
                 MadeiraDock.cleanup()

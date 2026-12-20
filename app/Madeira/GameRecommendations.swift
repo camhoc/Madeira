@@ -1804,14 +1804,18 @@ extension GameRecommendations {
     /// #game-compatibility, 2026-12-20): plays at 40-60 FPS on the lowest settings with DirectX 12 turned off and
     /// a graphics card set in Game details. "Report an NVIDIA GPU" names a card in DXGI, NVAPI and Windows' own
     /// adapter, as "Graphics card the game sees" does. DirectX 12 is the game's own setting (its launcher's
-    /// checkbox, or Options > Display > DirectX 12), kept in the game's registry key, so no line here can turn it
-    /// off; the player turns it off once. Not device-tested here.
+    /// checkbox, or Options > Display > DirectX 12), kept as EnableDX12 under
+    /// HKCU\Software\Eidos Montreal\Shadow of the Tomb Raider\Graphics (LTTLabsOSS markbench-tests and
+    /// LionAG/FoundationGameCamera read it there): env.MADEIRA_REG_SEED writes 0 before a Dock start when the
+    /// prefix has no value yet (RegistrySeed, DockInstallers.swift), so the game starts on DirectX 11; a choice
+    /// made in the game later stays. Not device-tested here.
     static let shadowOfTheTombRaider = GameRecommendation(
         id: "shadow-of-the-tomb-raider", title: "Shadow of the Tomb Raider", version: 1,
         config: """
         # Madeira's recommended settings for Shadow of the Tomb Raider.
         # Reset to Recommended, at the bottom of the game's settings, brings them back.
         env.MADEIRA_EC_HOOK_TRACE = 0
+        env.MADEIRA_REG_SEED = HKCU\\Software\\Eidos Montreal\\Shadow of the Tomb Raider\\Graphics\\EnableDX12=dword:0
         """,
         nvidia: true)
 

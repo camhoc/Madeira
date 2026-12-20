@@ -1499,6 +1499,8 @@ extension GameRecommendations {
         SteamTitle(appIDs: [3483510], folders: ["the adventures of elliot the millennium tales"],
                    programs: ["elliot-win64-shipping.exe"], steamPrograms: [], list: theAdventuresOfElliot),
 
+        SteamTitle(appIDs: [750920], folders: ["shadow of the tomb raider"],
+                   programs: ["sottr.exe"], steamPrograms: [], list: shadowOfTheTombRaider),
     ]
 
     /// Microsoft Flight Simulator 2024 (Steam App ID 2537590). Ported on 2026-10-26 from thebcd69's (BCD) tested list
@@ -1797,6 +1799,21 @@ extension GameRecommendations {
         env.MADEIRA_JIT_DUMP = 0
         """,
         avx: false, nvidia: false, wineVCRT: false, display: "fit")
+
+    /// Shadow of the Tomb Raider (Steam App ID 750920). From a player's report on 0.2.216 (iPad16,3, Discord
+    /// #game-compatibility, 2026-12-20): plays at 40-60 FPS on the lowest settings with DirectX 12 turned off and
+    /// a graphics card set in Game details. "Report an NVIDIA GPU" names a card in DXGI, NVAPI and Windows' own
+    /// adapter, as "Graphics card the game sees" does. DirectX 12 is the game's own setting (its launcher's
+    /// checkbox, or Options > Display > DirectX 12), kept in the game's registry key, so no line here can turn it
+    /// off; the player turns it off once. Not device-tested here.
+    static let shadowOfTheTombRaider = GameRecommendation(
+        id: "shadow-of-the-tomb-raider", title: "Shadow of the Tomb Raider", version: 1,
+        config: """
+        # Madeira's recommended settings for Shadow of the Tomb Raider.
+        # Reset to Recommended, at the bottom of the game's settings, brings them back.
+        env.MADEIRA_EC_HOOK_TRACE = 0
+        """,
+        nvidia: true)
 
     /// Quaver (Steam App ID 980610). Ported on 2026-10-26 from the tested list for it in thebcd69's BCD (its version 1); not
     /// device-tested here.

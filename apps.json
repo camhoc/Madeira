@@ -18,7 +18,7 @@
       "version": "0.2.225",
       "buildVersion": "225",
       "versionDate": "2026-12-21",
-      "versionDescription": "Madeira Nightly 0.2.225\n\nOff:\n- Wine 12.0-rc2 video and web fixes (16 upstream Wine fixes), turned on in Digimon Story Time Stranger's recommended settings (MADEIRA_WINE12_FIXES, selection by emrah1818)\n",
+      "versionDescription": "Madeira Nightly 0.2.225\n\nOn by default:\n- The FPS overlay shows the real memory limit.\n- Digimon Story Time Stranger gets recommended settings.\n- Rocket League (Steam and Epic) gets recommended settings with more memory room (swap).\n\nOff:\n- Wine 12.0-rc2 video and web fixes (16 upstream Wine fixes), turned on in Digimon Story Time Stranger's recommended settings (MADEIRA_WINE12_FIXES, selection by emrah1818)\n",
       "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.225-og/Madeira.Nightly.225.og.ipa",
       "size": 365300883,
       "minOSVersion": "18.0",
@@ -27,7 +27,7 @@
           "version": "0.2.225",
           "buildVersion": "225",
           "date": "2026-12-21",
-          "localizedDescription": "Madeira Nightly 0.2.225\n\nOff:\n- Wine 12.0-rc2 video and web fixes (16 upstream Wine fixes), turned on in Digimon Story Time Stranger's recommended settings (MADEIRA_WINE12_FIXES, selection by emrah1818)\n",
+          "localizedDescription": "Madeira Nightly 0.2.225\n\nOn by default:\n- The FPS overlay shows the real memory limit.\n- Digimon Story Time Stranger gets recommended settings.\n- Rocket League (Steam and Epic) gets recommended settings with more memory room (swap).\n\nOff:\n- Wine 12.0-rc2 video and web fixes (16 upstream Wine fixes), turned on in Digimon Story Time Stranger's recommended settings (MADEIRA_WINE12_FIXES, selection by emrah1818)\n",
           "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.225-og/Madeira.Nightly.225.og.ipa",
           "size": 365300883,
           "minOSVersion": "18.0"

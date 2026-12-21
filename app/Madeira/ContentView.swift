@@ -1436,6 +1436,36 @@ struct JoystickKeyView: View {
     }
 }
 
+/// touch-dpad8: face of the one-piece 8-way D-pad. Eight arrows around the centre
+/// (the diagonals a little smaller, as on Anji Mito's picture); the direction the
+/// thumb is in is lit. `sector` is TouchPadAction.dpad8Sector, -1 = none.
+struct Dpad8Face: View {
+    let sector: Int
+    let diameter: CGFloat
+
+    /// env.MADEIRA_TOUCH_DPAD8 = 0 takes "8-way" out of the Controller list. App feature: on by default.
+    static var offered: Bool { MadeiraConfig.flag("MADEIRA_TOUCH_DPAD8", fallback: true) }
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<8, id: \.self) { k in
+                let diagonal = k % 2 == 1
+                Image(systemName: "arrowtriangle.up.fill")
+                    .font(.system(size: diameter * (diagonal ? 0.15 : 0.19), weight: .semibold))
+                    .foregroundStyle(.white.opacity(k == sector ? 1.0 : 0.6))
+                    .scaleEffect(k == sector ? 1.18 : 1.0)
+                    .offset(y: -diameter * (diagonal ? 0.33 : 0.34))
+                    .rotationEffect(.degrees(Double(k) * 45))
+            }
+            Circle().fill(.white.opacity(sector >= 0 ? 0.30 : 0.16))
+                .frame(width: diameter * 0.16, height: diameter * 0.16)
+        }
+        .frame(width: diameter, height: diameter)
+        .accessibilityElement()
+        .accessibilityLabel("8-way D-pad")
+    }
+}
+
 // SwiftUI wrapper around the placeholder view.
 // iOS software-keyboard → Wine key events. Each character is mapped to a
 // US-layout virtual-key (+ shift where needed) and posted as a down/up pair;
@@ -4838,6 +4868,8 @@ enum ControlAction: Codable, Equatable, Hashable {
     }
     var padName: String? { if case .pad(let name) = self { return name }; return nil }
     var isPadStick: Bool { padName == "LS" || padName == "RS" }
+    /// touch-dpad8: the one-piece 8-way D-pad (TouchPadAction.dpad8).
+    var isPadDpad8: Bool { padName == TouchPadAction.dpad8 }
 
     // ------------------------------------------------------------------
     // HOW A VIRTUAL CONTROLLER BUTTON IS DRAWN. The shape is part of the
@@ -4898,7 +4930,7 @@ enum ControlAction: Codable, Equatable, Hashable {
         case .keyboardToggle:  return "⌨"
         case .joystickWASD:    return "WASD"
         case .joystickArrows:  return "↕"
-        case .pad(let n):      return n
+        case .pad(let n):      return n == TouchPadAction.dpad8 ? "D-pad" : n
         case .key(let vk):     return ControlAction.keyLabel(vk)
         }
     }
@@ -5558,6 +5590,9 @@ struct TouchControlButton: View {
         guard Self.latchEnabled, let e = control.extra else { return nil }
         switch e { case .key, .mouseLeft, .mouseRight, .mouseMiddle: return e; default: return nil }
     }
+    /// pad-latch: Latch on controller buttons (A, LB, RT, D↑, Start...). App feature, on by default;
+    /// env.MADEIRA_PAD_LATCH = 0 hides it and saved ones act as plain buttons.
+    static var padLatchEnabled: Bool { latchEnabled && MadeiraConfig.flag("MADEIRA_PAD_LATCH", fallback: true) }
     private var canLatch: Bool {
         switch control.action { case .key, .mouseLeft, .mouseRight, .mouseMiddle: return Self.latchEnabled; default: return false }
     }
@@ -5602,7 +5637,7 @@ struct TouchControlButton: View {
     }
     private var diameter: CGFloat { TouchControlsModel.diameter(control) }
     private var size: CGSize { TouchControlsModel.size(control) }
-    private var isStick: Bool { control.action.stickKeys != nil || control.action.isPadStick }
+    private var isStick: Bool { control.action.stickKeys != nil || control.action.isPadStick || control.action.isPadDpad8 }
     private var isSelected: Bool { m.editing && m.selected == control.id }
 
     /// The resting outline and the edit-mode selection ring, in the shape the
@@ -5670,6 +5705,12 @@ struct TouchControlButton: View {
                 }
                 .frame(width: diameter, height: diameter)
                 .glassFace(GlassShape(circle: true, solid: solid))
+            } else if control.action.isPadDpad8 {
+                Dpad8Face(sector: isDown ? TouchPadAction.dpad8Sector(x: Double(padVector.width),
+                                                                      y: Double(-padVector.height)) : -1,
+                          diameter: diameter)
+                    .frame(width: diameter, height: diameter)
+                    .glassFace(GlassShape(circle: true, tint: customTint, solid: solid))
             } else if control.action.stickKeys != nil {
                 // Reuse the portrait pad's face so both look and animate the
                 // same; scale it to whatever size this control was pinched to.
@@ -5728,7 +5769,8 @@ struct TouchControlButton: View {
         }
         .overlay {
             if let action = control.action.padName, !m.editing {
-                TouchPadSurface(control: control.id, action: action) { vector, down in
+                TouchPadSurface(control: control.id, action: action,
+                                latch: Self.padLatchEnabled && control.latch == true) { vector, down in
                     padVector = vector; isDown = down
                 }
             }
@@ -6331,6 +6373,11 @@ struct MappingPanel: View {
                     }
                     .frame(minHeight: hig ? 44 : 0)
                 }
+                if TouchControlButton.padLatchEnabled, let n = control.action.padName, TouchPadAction.latchable(n) {
+                    optionToggle("Latch (tap on, tap off)", control.latch ?? false) { on in
+                        if let i = m.index(of: control.id) { m.controls[i].latch = on ? true : nil }
+                    }
+                }
                 if TouchControlButton.latchEnabled {
                     switch control.action {
                     case .key, .mouseLeft, .mouseRight, .mouseMiddle:
@@ -6398,6 +6445,7 @@ struct MappingPanel: View {
         let style = ButtonStyleOptions.enabled && a.stickKeys == nil && !a.isPadStick
         var latch = false
         switch a { case .key, .mouseLeft, .mouseRight, .mouseMiddle: latch = TouchControlButton.latchEnabled; default: break }
+        if let n = a.padName, TouchPadAction.latchable(n) { latch = TouchControlButton.padLatchEnabled }
         let gyro = MadeiraConfig.flag("MADEIRA_GYRO_BUTTONS") && !a.isPad && !a.isPadStick && a.stickKeys == nil
         var drag = false
         switch a { case .key, .mouseLeft, .mouseRight, .mouseMiddle: drag = TouchControlButton.dragEnabled; default: break }
@@ -6507,7 +6555,8 @@ struct MappingPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
             section("Face", [("A", .pad("A")), ("B", .pad("B")), ("X", .pad("X")), ("Y", .pad("Y"))])
             section("D-pad", [("D↑", .pad("D↑")), ("D↓", .pad("D↓")),
-                              ("D←", .pad("D←")), ("D→", .pad("D→"))])
+                              ("D←", .pad("D←")), ("D→", .pad("D→"))]
+                             + (Dpad8Face.offered ? [("8-way", .pad(TouchPadAction.dpad8))] : []))
             section("Bumpers & triggers", [("LB", .pad("LB")), ("RB", .pad("RB")),
                                            ("LT", .pad("LT")), ("RT", .pad("RT"))])
             section("Sticks", [("LS", .pad("LS")), ("RS", .pad("RS")),

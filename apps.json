@@ -15,14 +15,23 @@
       "localizedDescription": "Windows games on iPhone and iPad. Nightly test build; source code for each build: github.com/camhoc/Madeira/releases",
       "iconURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8772E",
-      "version": "0.2.224",
-      "buildVersion": "224",
+      "version": "0.2.225",
+      "buildVersion": "225",
       "versionDate": "2026-12-21",
-      "versionDescription": "Madeira Nightly 0.2.224\n\nOn by default:\n- Touch controls: 8-way D-pad, and Latch on controller buttons (MADEIRA_TOUCH_DPAD8, MADEIRA_PAD_LATCH)\n- Touch controls: drag while a button is held, typed button size, left and right click sides on a look zone, swipes that step through number keys, and managing layouts outside a game are now on (MADEIRA_BUTTON_DRAG, MADEIRA_BUTTON_SIZE_TOOLS, MADEIRA_LOOK_CLICK_SIDES, MADEIRA_SWIPE_COUNT, MADEIRA_LAYOUT_MANAGER)\n- A game's own fixes turn on by themselves for that game (MADEIRA_GAME_FIXES_AUTO)\n- Get Help reports include the Wine Linux game log (MADEIRA_HELP_LINUX_LOG)\n- Swap turns on by itself on devices with a small memory map (MADEIRA_SWAP_SMALL_MAP, VertXcorporation)\n- New and updated recommended settings (Reset to Recommended on the game's page): Resident Evil Requiem, State of Decay 2, Pacific Drive (MADEIRA_BRING_BACK_LISTS)\n\nOff:\n- Vulkan games: try MetalVulkan instead of MoltenVK with vulkan = metalvulkan in the game's config (MADEIRA_METALVULKAN, MetalVulkan by BOR1NG)\n- Forza Horizon 5: extra fix (MADEIRA_SELF_VM_WRITE)\n- Euro Truck Simulator 2 and American Truck Simulator: extra fix (MADEIRA_TINY_WINDOW_FIX)\n- Direct3D 12 games: extra fix (MADEIRA_D3D12_DXBC_SLOTS)\n- SpaceEngine: more memory details in the log, not a fix (MADEIRA_MEM_BREAKDOWN)\n- Yakuza Kiwami R: extra fix (MADEIRA_EXE_WINDOW_END_PARENT_IN_WAIT)\n- Drunken Goddess Reflux: video fixes (MADEIRA_NV12, MADEIRA_WG_AVC_APERTURE; NV12 by VertXcorporation)\n- Hotline Miami, The Binding of Isaac and FEZ: extra fix (MADEIRA_SHORT_MAP_HOLD_WALK)\n- TrackMania Nations Forever: extra fix (DXMT_D3D9_DEC3N_FETCH)\n\n",
-      "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.224-og/Madeira.Nightly.224.og.ipa",
-      "size": 365288724,
+      "versionDescription": "Madeira Nightly 0.2.225\n\nOff:\n- Wine 12.0-rc2 video and web fixes (16 upstream Wine fixes), turned on in Digimon Story Time Stranger's recommended settings (MADEIRA_WINE12_FIXES, selection by emrah1818)\n",
+      "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.225-og/Madeira.Nightly.225.og.ipa",
+      "size": 365300883,
       "minOSVersion": "18.0",
       "versions": [
+        {
+          "version": "0.2.225",
+          "buildVersion": "225",
+          "date": "2026-12-21",
+          "localizedDescription": "Madeira Nightly 0.2.225\n\nOff:\n- Wine 12.0-rc2 video and web fixes (16 upstream Wine fixes), turned on in Digimon Story Time Stranger's recommended settings (MADEIRA_WINE12_FIXES, selection by emrah1818)\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.225-og/Madeira.Nightly.225.og.ipa",
+          "size": 365300883,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.2.224",
           "buildVersion": "224",
@@ -140,6 +149,17 @@
     }
   ],
   "news": [
+    {
+      "title": "Madeira Nightly 0.2.225",
+      "identifier": "nightly-0.2.225",
+      "caption": "Wine 12 fixes (off), memory limit in the FPS overlay, and Digimon Story Time Stranger settings.",
+      "date": "2026-12-21",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.225-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
     {
       "title": "Madeira Nightly 0.2.224",
       "identifier": "nightly-0.2.224",

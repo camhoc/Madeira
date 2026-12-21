@@ -41,46 +41,6 @@
         }
       }
     },
-    "%@ shortcut": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kurzbefehl „%1$@“"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Atajo %1$@"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 단축어"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Atalho %1$@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Быстрая команда «%1$@»"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 快捷指令"
-          }
-        }
-      }
-    },
     "%lld of %lld": {
       "localizations": {
         "de": {
@@ -1481,86 +1441,6 @@
         }
       }
     },
-    "Add the %@ shortcut": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kurzbefehl „%1$@“ hinzufügen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Añadir el atajo %1$@"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 단축어 추가"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adicionar o atalho %1$@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавить быструю команду «%1$@»"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "添加%1$@快捷指令"
-          }
-        }
-      }
-    },
-    "Add the shortcut": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kurzbefehl hinzufügen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Añadir el atajo"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "단축어 추가"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adicionar o atalho"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавить быструю команду"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "添加快捷指令"
-          }
-        }
-      }
-    },
     "Add to madeira.cfg": {
       "localizations": {
         "de": {
@@ -2477,46 +2357,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "备份存档"
-          }
-        }
-      }
-    },
-    "Before you play, connect [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044). Madeira enables JIT through it.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verbinde vor dem Spielen [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044). Madeira aktiviert JIT darüber."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Antes de jugar, conecta [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044). Madeira activa JIT a través de él."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "플레이하기 전에 [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044)에 연결하세요. Madeira는 이를 통해 JIT를 켭니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Antes de jogar, conecte o [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044). O Madeira ativa o JIT por meio dele."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Перед игрой подключите [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044). Madeira включает JIT через него."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开始游戏前请先连接 [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044)。Madeira 通过它启用 JIT。"
           }
         }
       }
@@ -3441,46 +3281,6 @@
         }
       }
     },
-    "Checking LocalDevVPN and the Developer Disk Image…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN und Developer Disk Image werden geprüft …"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Comprobando LocalDevVPN y la Developer Disk Image…"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN과 Developer Disk Image 확인 중…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verificando o LocalDevVPN e a Developer Disk Image…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверка LocalDevVPN и Developer Disk Image…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在检查 LocalDevVPN 与开发者磁盘映像…"
-          }
-        }
-      }
-    },
     "Checking Steam Cloud…": {
       "localizations": {
         "de": {
@@ -4357,86 +4157,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "兼容性与性能"
-          }
-        }
-      }
-    },
-    "Connect LocalDevVPN": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN verbinden"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conectar LocalDevVPN"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN 연결"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conectar o LocalDevVPN"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подключить LocalDevVPN"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接 LocalDevVPN"
-          }
-        }
-      }
-    },
-    "Connect with %@": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mit „%1$@“ verbinden"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conectar con %1$@"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@(으)로 연결"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conectar com %1$@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подключить через «%1$@»"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用%1$@连接"
           }
         }
       }
@@ -9921,46 +9641,6 @@
         }
       }
     },
-    "Get LocalDevVPN": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN laden"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Obtener LocalDevVPN"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN 받기"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Obter o LocalDevVPN"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Скачать LocalDevVPN"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "获取 LocalDevVPN"
-          }
-        }
-      }
-    },
     "Getting ready…": {
       "localizations": {
         "de": {
@@ -12921,86 +12601,6 @@
         }
       }
     },
-    "LocalDevVPN is installed": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN ist installiert"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN está instalado"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN이 설치되어 있습니다"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O LocalDevVPN está instalado"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN установлен"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已安装 LocalDevVPN"
-          }
-        }
-      }
-    },
-    "LocalDevVPN reaches this device.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN erreicht dieses Gerät."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN llega a este dispositivo."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN이 이 기기에 연결됩니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O LocalDevVPN alcança este dispositivo."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN достигает этого устройства."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN 已能访问本机。"
-          }
-        }
-      }
-    },
     "Looking for .ini files": {
       "localizations": {
         "de": {
@@ -13281,46 +12881,6 @@
         }
       }
     },
-    "Madeira couldn't reach this device. Connect LocalDevVPN, then try again.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira hat dieses Gerät nicht erreicht. Verbinde LocalDevVPN und versuche es erneut."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira no pudo llegar a este dispositivo. Conecta LocalDevVPN y vuelve a intentarlo."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira가 이 기기에 연결하지 못했습니다. LocalDevVPN을 연결한 뒤 다시 시도하세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O Madeira não conseguiu alcançar este dispositivo. Conecte o LocalDevVPN e tente de novo."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira не удалось связаться с устройством. Подключите LocalDevVPN и попробуйте снова."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira 无法访问本机。请连接 LocalDevVPN 后重试。"
-          }
-        }
-      }
-    },
     "Madeira downloads it from WineHQ: about 42 MB, about 130 MB once installed. Most games do not need it; you can also add it later in Settings.": {
       "localizations": {
         "de": {
@@ -13357,46 +12917,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Madeira 从 WineHQ 下载：约 42 MB，装好后约 130 MB。多数游戏不需要它；也可以稍后在设置里添加。"
-          }
-        }
-      }
-    },
-    "Madeira enables JIT through LocalDevVPN, a free app that gives Madeira a network path to this %@. Install it from the App Store, then come back.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira aktiviert JIT über LocalDevVPN, eine kostenlose App, die Madeira einen Netzwerkweg zu diesem %1$@ gibt. Installiere sie aus dem App Store und komm dann zurück."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira activa el JIT mediante LocalDevVPN, una app gratuita que da a Madeira una ruta de red hacia este %1$@. Instálala desde el App Store y vuelve."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira는 이 %1$@까지의 네트워크 경로를 제공하는 무료 앱 LocalDevVPN을 통해 JIT를 켭니다. App Store에서 설치한 뒤 돌아오세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O Madeira ativa o JIT pelo LocalDevVPN, um app gratuito que dá ao Madeira um caminho de rede até este %1$@. Instale pela App Store e depois volte."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira включает JIT через LocalDevVPN — бесплатное приложение, которое даёт Madeira сетевой путь к этому устройству (%1$@). Установите его из App Store и вернитесь."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Madeira 通过 LocalDevVPN 启用 JIT，这个免费 App 为 Madeira 提供到本%1$@的网络通路。请先从 App Store 安装，然后回来。"
           }
         }
       }
@@ -14877,86 +14397,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 drive_c 的 Steam 库中没有找到已安装的 Steam 游戏。"
-          }
-        }
-      }
-    },
-    "No internet connection? Add local copy": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keine Internetverbindung? Lokale Kopie hinzufügen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "¿Sin conexión a internet? Añade una copia local"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "인터넷에 연결되어 있지 않나요? 로컬 사본 추가"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sem internet? Adicione uma cópia local"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Нет интернета? Добавьте локальную копию"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有网络？添加本地副本"
-          }
-        }
-      }
-    },
-    "No internet connection? Add local copy, then choose the Shortcuts app in the share sheet that pops up.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keine Internetverbindung? Füge eine lokale Kopie hinzu und wähle dann im erscheinenden Teilen-Menü die Kurzbefehle-App."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "¿Sin conexión a internet? Añade una copia local y elige la app Atajos en la hoja para compartir que aparece."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "인터넷에 연결되어 있지 않나요? 로컬 사본 추가를 누른 다음 나타나는 공유 시트에서 단축어 앱을 선택하세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sem internet? Adicione uma cópia local e escolha o app Atalhos na janela de compartilhamento que aparecer."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Нет интернета? Добавьте локальную копию, затем выберите приложение «Команды» в появившемся меню «Поделиться»."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有网络？添加本地副本，然后在弹出的分享面板里选择「快捷指令」App。"
           }
         }
       }
@@ -24161,46 +23601,6 @@
         }
       }
     },
-    "StikDebug needs a pairing file and an active LocalDevVPN connection. Madeira sends its own script automatically.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "StikDebug braucht eine Kopplungsdatei und eine aktive LocalDevVPN-Verbindung. Madeira sendet sein eigenes Skript automatisch."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "StikDebug necesita un archivo de emparejamiento y una conexión LocalDevVPN activa. Madeira envía su propio script automáticamente."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "StikDebug에는 페어링 파일과 활성 LocalDevVPN 연결이 필요합니다. Madeira가 자체 스크립트를 자동으로 보냅니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O StikDebug precisa de um arquivo de pareamento e de uma conexão LocalDevVPN ativa. O Madeira envia seu próprio script automaticamente."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "StikDebug нужен файл сопряжения и активное подключение LocalDevVPN. Madeira отправляет свой скрипт автоматически."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "StikDebug 需要配对文件和可用的 LocalDevVPN 连接。Madeira 会自动发送自己的脚本。"
-          }
-        }
-      }
-    },
     "StikDebug was not detected, so Madeira will use its built-in helper.": {
       "localizations": {
         "de": {
@@ -27681,46 +27081,6 @@
         }
       }
     },
-    "Use it for JIT": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Für JIT nutzen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usarlo para JIT"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JIT에 사용"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usar para o JIT"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Использовать для JIT"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用它来做 JIT"
-          }
-        }
-      }
-    },
     "Use the Steam Cloud saves": {
       "localizations": {
         "de": {
@@ -28281,46 +27641,6 @@
         }
       }
     },
-    "Waiting for LocalDevVPN…": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Warte auf LocalDevVPN …"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esperando a LocalDevVPN…"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN 기다리는 중…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aguardando o LocalDevVPN…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ожидание LocalDevVPN…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在等待 LocalDevVPN…"
-          }
-        }
-      }
-    },
     "Waiting for Madeira's JIT helper to attach…": {
       "localizations": {
         "de": {
@@ -28557,46 +27877,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "欢迎使用 Madeira"
-          }
-        }
-      }
-    },
-    "When LocalDevVPN can't reach this device, Enable JIT runs your %@ shortcut: it turns Cellular Data off when there's no Wi-Fi and connects LocalDevVPN, then puts both back once the game has started. Each run opens Shortcuts for a moment.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wenn LocalDevVPN dieses Gerät nicht erreicht, führt „JIT aktivieren“ deinen Kurzbefehl „%1$@“ aus: Er schaltet Mobile Daten aus, wenn kein WLAN da ist, verbindet LocalDevVPN und stellt beides wieder her, sobald das Spiel läuft. Jeder Lauf öffnet kurz Kurzbefehle."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cuando LocalDevVPN no llega a este dispositivo, Activar JIT ejecuta tu atajo %1$@: desactiva los datos móviles si no hay Wi-Fi y conecta LocalDevVPN, y luego restaura ambos cuando el juego ha empezado. Cada vez abre Atajos un momento."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN이 이 기기에 연결되지 않으면 JIT 켜기가 %1$@ 단축어를 실행합니다. Wi-Fi가 없을 때 셀룰러 데이터를 끄고 LocalDevVPN을 연결한 뒤, 게임이 시작되면 둘 다 되돌립니다. 실행할 때마다 단축어 앱이 잠시 열립니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quando o LocalDevVPN não alcança este dispositivo, Ativar JIT executa seu atalho %1$@: ele desliga os Dados Celulares quando não há Wi-Fi e conecta o LocalDevVPN, depois restaura os dois quando o jogo começa. Cada execução abre o Atalhos por um instante."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Если LocalDevVPN не достигает устройства, «Включить JIT» запускает вашу быструю команду «%1$@»: она выключает сотовые данные, когда нет Wi-Fi, подключает LocalDevVPN и возвращает всё обратно после запуска игры. Каждый запуск ненадолго открывает «Команды»."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LocalDevVPN 连不上这台设备时，「启用 JIT」会运行你的 %1$@ 快捷指令：没有 Wi-Fi 时关掉蜂窝数据并连接 LocalDevVPN，游戏启动后把两者恢复。每次运行都会短暂打开「快捷指令」。"
           }
         }
       }
@@ -29157,46 +28437,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "上面选了 DXVK 时，Direct3D 12 游戏走 Vulkan 上的 vkd3d-proton：DXVK 的 DXGI 只显示 Vulkan 设备。"
-          }
-        }
-      }
-    },
-    "With the %@ shortcut, Enable JIT connects LocalDevVPN for you, turns Cellular Data off while there's no Wi-Fi, and puts both back, along with any VPN you were using, once the game starts.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mit dem Kurzbefehl „%1$@“ verbindet „JIT aktivieren“ LocalDevVPN für dich, schaltet Mobile Daten aus, solange kein WLAN da ist, und stellt beides samt einem genutzten VPN wieder her, sobald das Spiel startet."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Con el atajo %1$@, Activar JIT conecta LocalDevVPN por ti, desactiva los datos móviles mientras no haya Wi-Fi y restaura ambos, junto con cualquier VPN que usaras, cuando empieza el juego."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 단축어가 있으면 JIT 켜기가 LocalDevVPN을 대신 연결하고, Wi-Fi가 없는 동안 셀룰러 데이터를 끄며, 게임이 시작되면 사용 중이던 VPN과 함께 둘 다 되돌립니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Com o atalho %1$@, Ativar JIT conecta o LocalDevVPN para você, desliga os Dados Celulares enquanto não houver Wi-Fi e restaura os dois, junto com qualquer VPN que você usava, quando o jogo começa."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "С быстрой командой «%1$@» «Включить JIT» сам подключает LocalDevVPN, выключает сотовые данные, пока нет Wi-Fi, и после запуска игры возвращает всё обратно, включая VPN, который вы использовали."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用 %1$@ 快捷指令时，「启用 JIT」会替你连接 LocalDevVPN、在没有 Wi-Fi 时关掉蜂窝数据，并在游戏启动后把它们连同你原先用的 VPN 一起恢复。"
           }
         }
       }

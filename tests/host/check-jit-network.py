@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""LocalDevVPN loopback check and the Madeira JIT shortcut (app/Madeira/JITNetwork.swift);
-no device runs.
+"""The WireGuard loopback check (app/Madeira/JITNetwork.swift) and the responder it
+reaches (build/rppairing-ios/src/wireguard.rs); no device runs.
 
 1. Swift: compiles the production LoopbackProbe on the host, pointed at local test
-   listeners, and checks the route step (it names the interface traffic leaves by, and
-   a listener reached other than through a VPN does not count and is never connected
-   to, which is how a network that accepts any connection is ruled out) and the
-   connection step (a listening port connects in milliseconds, a closed port fails at
-   once).
-2. Source checks: Enable JIT checks the loopback before any JIT method and runs the
-   shortcut only when it does not answer and the shortcut is turned on; "start" asks for
-   the cellular step only when Madeira sees cellular data without Wi-Fi, and "done" undoes
-   only what "start" changed; the restore runs after the debugger detached and before
-   Wine starts; the app hands madeira://jit-network/... to the shortcut; Settings has the
-   switch.
+   listeners, and checks the route step (it names the interface traffic leaves by,
+   and a listener reached other than through the loopback's VPN does not count and
+   is never connected to, which is how a network that accepts any connection is
+   ruled out) and the connection step (a listening port connects in milliseconds,
+   a closed port fails at once).
+2. Source checks: Enable JIT starts the responder and checks the loopback before any
+   JIT method; the WireGuard setup hands the profile to the share sheet and asks iOS
+   about wireguard://; the app starts the responder at launch; the responder answers
+   at 127.0.0.1:51820 for the device's own address; nothing references LocalDevVPN
+   or the old JIT shortcut.
 """
 from pathlib import Path
 import json, os, shutil, socket, subprocess, sys, tempfile, threading
@@ -33,96 +32,90 @@ def require(condition, label):
 
 net = (app / 'JITNetwork.swift').read_text()
 setup = (app / 'JITSetup.swift').read_text()
-content = (app / 'ContentView.swift').read_text()
 main_app = (app / 'MadeiraApp.swift').read_text()
+plist = (app / 'Info.plist').read_text()
 project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
+header = (app / 'MadeiraRPPairing.h').read_text()
+responder = (root / 'build/rppairing-ios/src/wireguard.rs').read_text()
 
 # ------------------------------------------------------------------ static
 require('/* JITNetwork.swift in Sources */,' in project, 'JITNetwork.swift is built by the Xcode project')
 require('static let address = "10.7.0.1"' in net and 'static let port: UInt16 = 62078' in net,
-        "the check targets lockdownd through LocalDevVPN's loopback (10.7.0.1:62078, StikDebug's address)")
+        "the check targets lockdownd through the WireGuard loopback (10.7.0.1:62078, StikDebug's address)")
+require('var isLoopbackVPN: Bool { isVPN && address.hasPrefix("10.7.") }' in net,
+        'the loopback VPN is told from another one by its 10.7.* tunnel address (the profile gives 10.7.0.10/24)')
 enable = setup[setup.index('    func enable(completion:'):setup.index('    private func enableResolved(')]
-require(enable.index('ensureLoopback') < enable.index('self?.enableResolved'),
+require('ensureLoopback' in enable and enable.index('ensureLoopback') < enable.index('self?.enableResolved'),
         'Enable JIT checks the loopback before any JIT method')
 ensure = enable[enable.index('private func ensureLoopback('):]
-require('guard let self, !probe.reachable, JITNetworkShortcut.shared.enabled else { proceed(false); return }' in ensure,
-        'the shortcut runs only when the loopback does not answer and the shortcut is turned on')
-require('JITNetworkShortcut.shared.restoreIfNeeded' in enable,
-        'a JIT attempt that fails after the shortcut ran puts back what it changed')
-start = net[net.index('    func start(completion:'):net.index('    /// From the launch thread')]
-require('let cellular = cellularOnly' in start
-        and start.index('pending = base') < start.index('run(cellular ? "start cellular" : "start")')
-        and 'guard let input = pending else { completion(); return }' in start and 'run(input)' in start,
-        '"start" asks for the cellular step only without Wi-Fi, and records the "done" it owes before it runs')
-require('self?.pending = base + (vpnWasOn ? " vpn-restore" : " vpn-off")' in start
-        and 'if case .done(let output) = outcome, !localDevVPNWasUp' in start,
-        '"done" disconnects LocalDevVPN when no VPN was on, restores the one the shortcut kept, '
-        'and leaves VPNs alone when LocalDevVPN was already on or "start" did not report')
-require('Save File' not in net and 'Get File' not in net,
-        'the shortcut needs no file (no iCloud Drive or folder to set up)')
-require('returned output=\\(result.isEmpty ? "none" : "a VPN name")' in net and 'vpn-restore\\n' not in net,
-        "Madeira neither logs nor keeps the VPN's name (the shortcut keeps the VPN itself)")
-
-# The bundled shortcut: a signed export (iOS imports only signed files), in the app's
-# resources, named after the shortcut Madeira runs, offered on iOS 27 or later.
-onboarding = (app / 'Onboarding.swift').read_text()
-bundled = app / 'Madeira JIT.shortcut'
-blob = bundled.read_bytes() if bundled.exists() else b''
-require(blob[:4] == b'AEA1' and b'SigningCertificateChain' in blob[:64],
-        'Madeira JIT.shortcut is a signed export (AEA1 with a signing certificate chain)')
-require('/* Madeira JIT.shortcut in Resources */,' in project,
-        'Madeira JIT.shortcut is copied into the app')
-require('Bundle.main.url(forResource: "Madeira JIT", withExtension: "shortcut")' in net
-        and 'static let name = "Madeira JIT"' in net,
-        "the file's name is the shortcut's name Madeira runs (Shortcuts names an import after its file)")
-require('OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)' in net
-        and 'if JITShortcutFile.supported, let url = JITShortcutFile.url {' in setup,
-        'the shortcut is offered on iOS 27 or later only (it uses Store Content)')
-shortcut_page = onboarding[onboarding.index('private var shortcutPage'):onboarding.index('private var signInPage')]
-require('case .shortcut: shortcutPage' in onboarding and 'JITShortcutOffer' not in onboarding
-        and onboarding.count('finishJIT()') == 3 and 'jitPath = .shortcut' in onboarding,
-        "setup offers it on its own page after any of the three JIT guides, so the guides fit on one screen")
-require('UIApplication.shared.open(JITShortcutFile.iCloudLink)' in shortcut_page and 'ShareLink(item: url)' in shortcut_page
-        and 'UIApplication.shared.open(JITShortcutFile.iCloudLink)' in setup and 'ShareLink(item: url)' in setup,
-        "setup's page and Settings › JIT add it from its iCloud link (straight to Add Shortcut), "
-        "and Madeira's copy through the share sheet with no connection")
-require('static let iCloudLink = URL(string: "https://www.icloud.com/shortcuts/' in net
-        and 'THE TWO MUST BE THE SAME SHORTCUT' in net,
-        'the iCloud link and the bundled file are kept as one shortcut')
-require("Keychain" in onboarding and "stays in Madeira's Documents folder" not in onboarding,
-        "setup no longer says the pairing file is in Documents")
+require('WireGuardLoopback.startResponder()' in ensure and 'LoopbackProbe.check' in ensure,
+        'ensureLoopback starts the responder, then checks the loopback (JIT still runs when nothing answers)')
+require("LogStore.shared.log(String(format: \"[jit-loopback]" in ensure,
+        'the loopback outcome lands in the log')
+wg = setup[setup.index('enum WireGuardLoopback {'):]
+require('https://apps.apple.com/us/app/wireguard/id1441195209' in wg,
+        'the setup points at the WireGuard app on the App Store')
+require('UIApplication.shared.canOpenURL(URL(string: "wireguard://")!)' in wg,
+        'installation is asked of iOS through wireguard:// (nothing opens)')
+require('static var actionTitle: String { L("Set up WireGuard") }' in wg
+        and 'Button(WireGuardLoopback.actionTitle) { dismiss(); WireGuardLoopback.presentConfig() }' in setup,
+        'the connection-problem fix is the WireGuard setup')
+require('madeira_loopback_config()' in wg and 'MadeiraLoopback.conf' in wg
+        and 'UIActivityViewController(activityItems: [url]' in wg,
+        'presentConfig writes the responder profile and hands it to the share sheet, so WireGuard can import it')
+require('WireGuardLoopback.startResponder()' in main_app,
+        'the app starts the responder at launch, so the tunnel has something to answer')
+require('WireGuardLoopback' not in setup or 'JITNetworkShortcut' not in setup,
+        'no shortcut code remains in JITSetup.swift')
+require('<string>wireguard</string>' in plist and 'localdevvpn' not in plist.lower(),
+        'Info.plist queries wireguard:// and no longer localdevvpn://')
+for name in ('madeira_loopback_start', 'madeira_loopback_stop', 'madeira_loopback_status', 'madeira_loopback_config'):
+    require('void %s(void);' % name in header or 'int32_t %s(' % name in header or 'char *%s(void);' % name in header,
+            'MadeiraRPPairing.h declares %s' % name)
+    require('fn %s(' % name in responder,
+            'wireguard.rs exports %s' % name)
+require('SocketAddrV4::new(Ipv4Addr::LOCALHOST, 51820)' in responder,
+        'the responder answers at 127.0.0.1:51820, a plain UDP socket on the loopback (no entitlement)')
+require('Address = 10.7.0.10/24' in responder and 'AllowedIPs = 10.7.0.1/32' in responder
+        and 'Endpoint = 127.0.0.1:51820' in responder,
+        'the imported profile gives the tunnel 10.7.0.10/24 and routes only the device address through it')
+swift_sources = [p for p in app.rglob('*.swift')]
+stale = [p.name for p in swift_sources
+         if 'LocalDevVPN' in p.read_text() or 'localdevvpn' in p.read_text()
+         or 'JITNetworkShortcut' in p.read_text() or 'JITShortcutFile' in p.read_text()]
+require(not stale, 'no Swift source mentions LocalDevVPN or the removed JIT shortcut (%s)' % ', '.join(stale))
+require('Madeira JIT.shortcut' not in project, 'the Xcode project no longer bundles the JIT shortcut')
 
 # ------------------------------------------------------------------ Swift
-probe = net[net.index('enum LoopbackProbe {'):net.index('/// The user\'s "Madeira JIT" shortcut')]
-probe = probe.replace('static let address = "10.7.0.1"', 'static var address = "10.7.0.1"') \
-             .replace('static let port: UInt16 = 62078', 'static var port: UInt16 = 62078')
-main = r'''
+def swift_probe_checks(compiler):
+    probe = net[net.index('enum LoopbackProbe {'):]
+    probe = probe.replace('static let address = "10.7.0.1"', 'static var address = "10.7.0.1"') \
+                 .replace('static let port: UInt16 = 62078', 'static var port: UInt16 = 62078')
+    main = r'''
 let args = CommandLine.arguments
 LoopbackProbe.address = args[1]
 LoopbackProbe.port = UInt16(args[2])!
 let r = LoopbackProbe.check(timeout: 0.4, requireVPN: args[3] == "1")
 let route = LoopbackProbe.route()
-print("{\"reachable\": \(r.reachable), \"ms\": \(r.milliseconds), \"detail\": \"\(r.detail)\", \"interface\": \"\(route?.interface ?? "-")\", \"vpn\": \(route?.isVPN ?? false), \"ldv\": [\(LoopbackProbe.Route(interface: "utun5", address: "10.7.1.1").isLocalDevVPN), \(LoopbackProbe.Route(interface: "utun5", address: "172.19.0.1").isLocalDevVPN), \(LoopbackProbe.Route(interface: "en0", address: "10.7.1.1").isLocalDevVPN)]}")
+print("{\"reachable\": \(r.reachable), \"ms\": \(r.milliseconds), \"detail\": \"\(r.detail)\", \"interface\": \"\(route?.interface ?? "-")\", \"vpn\": \(route?.isVPN ?? false), \"lbp\": [\(LoopbackProbe.Route(interface: "utun5", address: "10.7.1.1").isLoopbackVPN), \(LoopbackProbe.Route(interface: "utun5", address: "172.19.0.1").isLoopbackVPN), \(LoopbackProbe.Route(interface: "en0", address: "10.7.1.1").isLoopbackVPN)]}")
 '''
 
+    def free_port():
+        s = socket.socket()
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+        s.close()
+        return port
 
-def free_port():
-    s = socket.socket()
-    s.bind(('127.0.0.1', 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
-
-
-with tempfile.TemporaryDirectory() as tmp:
-    src = Path(tmp) / 'main.swift'
-    src.write_text('import Darwin\nimport Foundation\n' + probe + '\n' + main)
-    exe = Path(tmp) / 'probe'
-    build = subprocess.run([SWIFTC, '-O', str(src), '-o', str(exe)], capture_output=True, text=True)
-    if build.returncode != 0:
-        print(build.stderr[-3000:])
-        require(False, 'the production LoopbackProbe compiles on the host')
-    else:
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / 'main.swift'
+        src.write_text('import Darwin\nimport Foundation\n' + probe + '\n' + main)
+        exe = Path(tmp) / 'probe'
+        build = subprocess.run([compiler, '-O', str(src), '-o', str(exe)], capture_output=True, text=True)
+        if build.returncode != 0:
+            print(build.stderr[-3000:])
+            require(False, 'the production LoopbackProbe compiles on the host')
+            return
         def run(addr, port, require_vpn):
             out = subprocess.run([str(exe), addr, str(port), '1' if require_vpn else '0'],
                                  capture_output=True, text=True, timeout=10).stdout
@@ -144,10 +137,17 @@ with tempfile.TemporaryDirectory() as tmp:
         refused = run('127.0.0.1', free_port(), False)
         require(not refused['reachable'] and refused['ms'] < 100,
                 'a closed port fails at once (%.1f ms, %s)' % (refused['ms'], refused['detail']))
-        require(up['ldv'] == [True, False, False],
-                "LocalDevVPN is told from another VPN by its tunnel address: utun5 10.7.1.1 is LocalDevVPN; "
+        require(up['lbp'] == [True, False, False],
+                "the loopback VPN is told from another VPN by its tunnel address: utun5 10.7.1.1 is the loopback's; "
                 "utun5 172.19.0.1 (a VPN carrying all traffic) and en0 are not")
         srv.close()
+
+
+swiftc = SWIFTC if Path(SWIFTC).exists() else shutil.which('swiftc')
+if swiftc:
+    swift_probe_checks(swiftc)
+else:
+    print('note: swiftc unavailable; the LoopbackProbe compile-and-run check will run in macOS CI')
 
 print('\n%s' % ('ALL PASS' if failures == 0 else '%d FAILURE(S)' % failures))
 sys.exit(0 if failures == 0 else 1)

@@ -4,6 +4,7 @@
 import Foundation
 import Security
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 enum JITMethod: String, CaseIterable, Identifiable {
@@ -146,7 +147,7 @@ final class JITCoordinator: ObservableObject {
 
     /// Why the built-in helper could not reach this device, read from its error.
     enum ConnectionProblem: Equatable {
-        /// Nothing answered at LocalDevVPN's address: the VPN is off or not routing.
+        /// Nothing answered at the loopback's address: the WireGuard tunnel is off or not routing.
         case vpn
         /// The device closed the connection, usually because it no longer accepts this
         /// pairing (every new pairing replaces the last).
@@ -168,9 +169,9 @@ final class JITCoordinator: ObservableObject {
         var message: String {
             switch self {
             case .vpn:
-                return L("Madeira couldn't reach this device. Connect LocalDevVPN, then try again.")
+                return L("Madeira couldn't reach this device. Set up the WireGuard loopback, then try again.")
             case .pairing:
-                return "This device closed the connection, which usually means it no longer accepts Madeira's pairing. Pair again, and check that LocalDevVPN is connected."
+                return "This device closed the connection, which usually means it no longer accepts Madeira's pairing. Pair again, and check that the WireGuard loopback is on."
             }
         }
     }
@@ -180,7 +181,7 @@ final class JITCoordinator: ObservableObject {
     }
     @Published private(set) var connectionProblem: ConnectionProblem?
     /// What the last loopback check found (nil: none ran). A JIT failure after it found no
-    /// lockdownd is a LocalDevVPN problem whatever the helper's message says: a network
+    /// lockdownd is a loopback problem whatever the helper's message says: a network
     /// that accepts any connection makes the helper's read end early ("early eof").
     private var loopbackAnswered: Bool?
     @Published var showSetup = false
@@ -226,84 +227,24 @@ final class JITCoordinator: ObservableObject {
         error = nil
         status = nil
         connectionProblem = nil
-        ensureLoopback(then: { [weak self] restoreOnFailure in
-            self?.enableResolved { result in
-                // Nothing will hold the network open now: put back what the shortcut changed.
-                if restoreOnFailure, case .failure = result {
-                    JITNetworkShortcut.shared.restoreIfNeeded {}
-                }
-                completion(result)
-            }
-        }, stopped: { [weak self] message in
-            // The shortcut itself failed: say so (no connect action, which would only run
-            // it again), skip a JIT attempt that cannot reach the device, and put back
-            // whatever it changed before it stopped.
-            self?.status = nil
-            self?.error = message
-            JITNetworkShortcut.shared.restoreIfNeeded {}
-            completion(.failure(NSError(domain: "MadeiraJIT", code: 14,
-                                        userInfo: [NSLocalizedDescriptionKey: message])))
-        })
+        ensureLoopback { [weak self] in
+            self?.enableResolved(completion)
+        }
     }
 
-    /// LocalDevVPN's loopback first (milliseconds when it already works). When it does
-    /// not answer and the Madeira JIT shortcut is on, the shortcut turns Cellular Data
-    /// off without Wi-Fi and connects LocalDevVPN, and the loopback is checked again
-    /// while the VPN settles. Either way JIT is then attempted, so a failure still gets
-    /// the usual explanation. `proceed`'s argument: the shortcut ran.
-    private func ensureLoopback(then proceed: @escaping (Bool) -> Void, stopped: @escaping (String) -> Void) {
+    /// The WireGuard loopback first (milliseconds when it already works), starting the
+    /// responder in case it is not running yet. When nothing answers, JIT is attempted
+    /// anyway, so a failure still gets the usual explanation.
+    private func ensureLoopback(then proceed: @escaping () -> Void) {
         let vpnWasUp = LoopbackProbe.vpnInterfaceUp
+        WireGuardLoopback.startResponder()
         LoopbackProbe.check { [weak self] probe in
             LogStore.shared.log(String(format: "[jit-loopback] %@ in %.0f ms (vpn-interface=%d, %@)",
                                        probe.reachable ? "reachable" : "unreachable", probe.milliseconds,
                                        vpnWasUp ? 1 : 0, probe.detail))
+            LogStore.shared.log("[jit-loopback] responder: \(WireGuardLoopback.responderStatus)")
             self?.loopbackAnswered = probe.reachable
-            guard let self, !probe.reachable, JITNetworkShortcut.shared.enabled else { proceed(false); return }
-            status = "Running the \(JITNetworkShortcut.name) shortcut…"
-            JITNetworkShortcut.shared.start { [weak self] outcome in
-                if case .failed(let why) = outcome {
-                    stopped("Your \(JITNetworkShortcut.name) shortcut stopped: \(why) Check its steps in Shortcuts, then try again.")
-                    return
-                }
-                // LocalDevVPN's Connect returns before its tunnel routes (about 5 s
-                // on the 18 Pro): go on the moment lockdownd answers.
-                self?.status = L("Waiting for LocalDevVPN…")
-                let waitStart = CFAbsoluteTimeGetCurrent()
-                LoopbackProbe.waitUntilReachable(within: 15) { [weak self] probe in
-                    LogStore.shared.log(String(format: "[jit-loopback] after the shortcut: %@ after %.1f s (vpn-interface=%d, %@)",
-                                               probe.reachable ? "reachable" : "unreachable",
-                                               CFAbsoluteTimeGetCurrent() - waitStart,
-                                               LoopbackProbe.vpnInterfaceUp ? 1 : 0, probe.detail))
-                    self?.loopbackAnswered = probe.reachable
-                    proceed(true)
-                }
-            }
-        }
-    }
-
-    /// JIT setup's connect action with the Madeira JIT shortcut on: the shortcut connects
-    /// LocalDevVPN (turning Cellular Data off without Wi-Fi); then the loopback is checked.
-    func connectWithShortcut() {
-        busy = true
-        error = nil
-        status = "Running the \(JITNetworkShortcut.name) shortcut…"
-        JITNetworkShortcut.shared.start { [weak self] outcome in
-            if case .failed(let why) = outcome {
-                self?.busy = false
-                self?.status = nil
-                self?.error = "The \(JITNetworkShortcut.name) shortcut did not run: \(why)."
-                return
-            }
-            LoopbackProbe.waitUntilReachable(within: 15) { [weak self] probe in
-                self?.busy = false
-                if probe.reachable {
-                    self?.connectionProblem = nil
-                    self?.status = L("LocalDevVPN reaches this device.")
-                } else {
-                    self?.status = nil
-                    self?.error = ConnectionProblem.vpn.message
-                }
-            }
+            proceed()
         }
     }
 
@@ -378,7 +319,13 @@ final class JITCoordinator: ObservableObject {
         busy = true
         error = nil
         connectionProblem = nil
-        status = L("Checking LocalDevVPN and the Developer Disk Image…")
+        status = L("Checking the WireGuard loopback and the Developer Disk Image…")
+        LogStore.shared.log("[jit-built-in] prepare: responder \(WireGuardLoopback.responderStatus)")
+        LoopbackProbe.check { probe in
+            LogStore.shared.log(String(format: "[jit-loopback] %@ in %.0f ms (%@)",
+                                       probe.reachable ? "reachable" : "unreachable",
+                                       probe.milliseconds, probe.detail))
+        }
         MadeiraBuiltInJIT.send(.prepare(pairingData: pairing)) { [weak self] result in
             guard let self else { return }
             busy = false
@@ -417,6 +364,18 @@ final class JITCoordinator: ObservableObject {
         busy = true
         error = nil
         status = L("Starting Madeira's JIT helper…")
+        LogStore.shared.log("[jit-built-in] enable: responder \(WireGuardLoopback.responderStatus)")
+        LoopbackProbe.check { probe in
+            LogStore.shared.log(String(format: "[jit-loopback] %@ in %.0f ms (%@)",
+                                       probe.reachable ? "reachable" : "unreachable",
+                                       probe.milliseconds, probe.detail))
+        }
+        // Enabling JIT attaches a debugger to Madeira, which suspends every thread
+        // of the target — including this side's loopback reflector, carrying the
+        // very tunnel the attach rides on. Hand the port to the JIT helper, which
+        // runs the reflector for the session instead; the completion restarts this
+        // side's responder.
+        WireGuardLoopback.stopResponder()
         var readinessTimer: Timer?
         var readinessFinished = false
         MadeiraBuiltInJIT.send(
@@ -424,7 +383,7 @@ final class JITCoordinator: ObservableObject {
                     scriptBase64: script.base64EncodedString()),
             started: { [weak self] in
                 self?.status = L("Waiting for Madeira's JIT helper to attach…")
-                readinessTimer = StikJITHelper.waitForDebugger { [weak self] result in
+                readinessTimer = StikJITHelper.waitForDebugger(subject: "Madeira's JIT helper") { [weak self] result in
                     guard !readinessFinished else { return }
                     readinessFinished = true
                     self?.busy = false
@@ -439,6 +398,9 @@ final class JITCoordinator: ObservableObject {
                 }
             },
             completion: { [weak self] result in
+                // The helper is done with the loopback — its reflector stopped and
+                // the port released — so take this side's responder back.
+                WireGuardLoopback.startResponder()
                 switch result {
                 case .success(let response):
                     self?.txmPresent = response.txmPresent
@@ -490,29 +452,105 @@ final class JITCoordinator: ObservableObject {
     }
 }
 
-/// LocalDevVPN, which built-in JIT and StikDebug reach the device through: open it to
-/// connect when it is installed, otherwise its App Store page.
-enum LocalDevVPN {
-    static let appStore = URL(string: "https://apps.apple.com/us/app/localdevvpn/id6755608044")!
-    /// `enable` connects the VPN; `scheme` has LocalDevVPN return to Madeira a second later.
-    static let connect = URL(string: "localdevvpn://enable?scheme=madeira")!
+/// The WireGuard app as the loopback VPN: this side
+/// answers the tunnel's packets at 127.0.0.1:51820 and hands every packet for the
+/// device's own address (10.7.0.1) back to it (build/rppairing-ios,
+/// src/wireguard.rs); WireGuard only carries them. The profile WireGuard imports
+/// is SideStore's em_proxy's, public on purpose: the tunnel only ever carries this
+/// iPhone's own packets, from and to 127.0.0.1. Answering needs no entitlement —
+/// a plain UDP socket on the loopback.
+enum WireGuardLoopback {
+    /// The WireGuard app's App Store page.
+    static let appStore = URL(string: "https://apps.apple.com/us/app/wireguard/id1441195209")!
 
-    static var isInstalled: Bool { UIApplication.shared.canOpenURL(URL(string: "localdevvpn://")!) }
-    static var actionTitle: String { isInstalled ? L("Connect LocalDevVPN") : L("Get LocalDevVPN") }
+    /// Whether WireGuard is installed: asks iOS whether an app handles wireguard://
+    /// (canOpenURL; the scheme is declared in Info.plist), so nothing opens.
+    static var isInstalled: Bool { UIApplication.shared.canOpenURL(URL(string: "wireguard://")!) }
 
-    static func open() {
-        let installed = isInstalled
-        LogStore.shared.log("[jit] LocalDevVPN \(installed ? "connect" : "app-store")")
-        UIApplication.shared.open(installed ? connect : appStore)
+    /// The profile WireGuard imports, from the responder.
+    static var configText: String {
+        guard let config = madeira_loopback_config() else { return "" }
+        defer { madeira_rppairing_string_free(config) }
+        return String(cString: config)
+    }
+
+    /// Starts the responder if it isn't running, so the tunnel has something to
+    /// answer. Safe to call repeatedly.
+    static func startResponder() {
+        madeira_loopback_start()
+        LogStore.shared.log("[jit-loopback] responder started")
+    }
+
+    /// Stops the responder and lets the port go, so another process can run the
+    /// reflector — the JIT helper does, for a built-in session, because the
+    /// debugger attaching to Madeira would suspend this side's reflector. Returns
+    /// once the port is free (a read's wait at most). Pairs with startResponder().
+    static func stopResponder() {
+        madeira_loopback_stop()
+        LogStore.shared.log("[jit-loopback] responder stopped, port released")
+    }
+
+    static var actionTitle: String { L("Set up WireGuard") }
+
+    /// The responder's state and when it last decrypted a WireGuard packet —
+    /// "responding, last packet 12 ms ago", "port taken by another app, …" or
+    /// "stopped, last packet never". "never" with the tunnel on means no packet
+    /// for the loopback has reached this app at all.
+    static var responderStatus: String {
+        var seenMs: Int64 = -1
+        let code = madeira_loopback_status(&seenMs)
+        let state: String
+        switch code {
+        case 1: state = "responding"
+        case 2: state = "port taken by another app"
+        default: state = "stopped"
+        }
+        return "\(state), last packet \(seenMs < 0 ? "never" : "\(seenMs) ms ago")"
+    }
+
+    /// Starts the responder and hands the profile to the share sheet, so WireGuard
+    /// can import it (or it goes to Files); WireGuard turns the tunnel on from there.
+    static func presentConfig() {
+        startResponder()
+        let config = configText
+        guard !config.isEmpty else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("MadeiraLoopback.conf")
+        do {
+            try config.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            LogStore.shared.log("[jit-loopback] could not write the profile: \(error.localizedDescription)", level: .error)
+            return
+        }
+        LogStore.shared.log("[jit] WireGuard profile shared")
+        guard let presenter = Self.presentingController() else { return }
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(controller, animated: true)
+    }
+
+    /// The deepest view controller able to present something. The share sheet has to go
+    /// on top of whatever is open — the JIT setup sheet, the onboarding cover, a signing
+    /// alert — and presenting on the root while one of those is up is refused silently.
+    static func presentingController() -> UIViewController? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+        let window = windows.first(where: \.isKeyWindow) ?? windows.first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
     }
 }
 
-/// The fix a JIT connection problem offers: pair again (rejected pairing) and LocalDevVPN.
-/// With the Madeira JIT shortcut on, LocalDevVPN is connected by the shortcut, never by
-/// its link: `retry` enables JIT again (which runs the shortcut when the loopback does not
-/// answer); without it the shortcut runs on its own.
+/// The fix a JIT connection problem offers: pair again (rejected pairing) and the
+/// WireGuard loopback setup (unreachable device).
 @MainActor func jitConnectionActions(_ problem: JITCoordinator.ConnectionProblem,
-                                     retry: (() -> Void)? = nil,
                                      then dismiss: @escaping () -> Void = {}) -> some View {
     Group {
         if problem == .pairing {
@@ -522,21 +560,13 @@ enum LocalDevVPN {
                 JITCoordinator.shared.showSetup = true
             }
         }
-        if JITNetworkShortcut.shared.enabled {
-            Button("Connect with \(JITNetworkShortcut.name)") {
-                dismiss()
-                if let retry { retry() } else { JITCoordinator.shared.connectWithShortcut() }
-            }
-        } else {
-            Button(LocalDevVPN.actionTitle) { dismiss(); LocalDevVPN.open() }
-        }
+        Button(WireGuardLoopback.actionTitle) { dismiss(); WireGuardLoopback.presentConfig() }
     }
 }
 
 struct JITSettingsSection: View {
     @ObservedObject private var coordinator = JITCoordinator.shared
     @ObservedObject private var onboarding = OnboardingModel.shared
-    @ObservedObject private var shortcut = JITNetworkShortcut.shared
 
     var body: some View {
         Section {
@@ -561,22 +591,10 @@ struct JITSettingsSection: View {
                 Text(coordinator.automaticDescription)
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if JITShortcutFile.supported, let url = JITShortcutFile.url {
-                Button {
-                    LogStore.shared.log("[jit-shortcut] add: iCloud link")
-                    UIApplication.shared.open(JITShortcutFile.iCloudLink)
-                } label: {
-                    Label("Add the \(JITNetworkShortcut.name) shortcut", systemImage: "plus.square.on.square")
-                }
-                ShareLink(item: url) {
-                    Label("No internet connection? Add local copy", systemImage: "square.and.arrow.up")
-                }
-            }
-            Toggle("\(JITNetworkShortcut.name) shortcut", isOn: $shortcut.enabled)
         } header: {
             Text("JIT")
         } footer: {
-            Text("When LocalDevVPN can't reach this device, Enable JIT runs your \(JITNetworkShortcut.name) shortcut: it turns Cellular Data off when there's no Wi-Fi and connects LocalDevVPN, then puts both back once the game has started. Each run opens Shortcuts for a moment.")
+            Text("JIT reaches this device through the WireGuard loopback: WireGuard carries the tunnel's packets, and Madeira answers them at 127.0.0.1:51820. Enable JIT checks the loopback first; when nothing answers, check that the WireGuard tunnel is on.")
         }
     }
 }
@@ -631,13 +649,13 @@ struct JITSetupView: View {
                         Button("Import pairing file") { importing = true }
                         Link("How to create a pairing file",
                              destination: URL(string: "https://github.com/StikDebug/StikDebug-Guide/blob/main/pairing_file.md")!)
-                        Button(LocalDevVPN.actionTitle) { LocalDevVPN.open() }
+                        Button(WireGuardLoopback.actionTitle) { WireGuardLoopback.presentConfig() }
                     } header: {
                         Text("Built-in StikJIT")
                     } footer: {
                         Text(OnDevicePairing.isSupported
-                             ? "Pair in Madeira or import a pairing file made on a computer, connect LocalDevVPN, then check setup. The pairing file is kept in this device's Keychain."
-                             : "Import this device's pairing file, connect LocalDevVPN, then check setup. The pairing file is kept in this device's Keychain. Pairing in Madeira needs iOS 27 or later.")
+                             ? "Pair in Madeira or import a pairing file made on a computer, turn on the WireGuard tunnel, then check setup. The pairing file is kept in this device's Keychain."
+                             : "Import this device's pairing file, turn on the WireGuard tunnel, then check setup. The pairing file is kept in this device's Keychain. Pairing in Madeira needs iOS 27 or later.")
                     }
 
                     Section {
@@ -658,7 +676,7 @@ struct JITSetupView: View {
                                  destination: URL(string: "https://github.com/StikDebug/StikDebug/releases/latest")!)
                         }
                     } footer: {
-                        Text("StikDebug needs a pairing file and an active LocalDevVPN connection. Madeira sends its own script automatically.")
+                        Text("StikDebug needs a pairing file and the WireGuard loopback up. Madeira sends its own script automatically.")
                     }
                 }
 

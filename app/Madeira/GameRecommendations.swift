@@ -324,8 +324,13 @@ enum GameRecommendations {
     /// Version 10 (log 107, an iPhone 17): the FPS limit is 30, not 40. The menus held 40
     /// at 2-2.9 W, and after ~330 J of the process's CPU energy iOS clamped the cores to
     /// 1.31 / 1.70 GHz for the rest of the session, before gameplay started (13-25 FPS).
+    /// Version 11 (gta5e-cef-reap-big, Dec 21 2026; 221 logs on an iPhone 17 Pro Max): one SocialClubHelper.exe
+    /// reserves ~3.3 GB in 256-512 MB pieces ("[bigres] ... total=3328 MB") that a dead pseudo-process never
+    /// unmaps. After the first helper died (0xE0000008) every restart left its share behind until
+    /// "[window] 0x7100000000..0x73ffff0000 ... occupied=8574 MB" and "libcef.dll could not be loaded: out of
+    /// memory". env.MADEIRA_CEF_REAP_BIG = 1 (State of Decay 2's fix) frees them when the next helper starts.
     static let gta5EnhancedSteam = GameRecommendation(
-        id: "gta5e-steam", title: "GTA V Enhanced (Steam)", version: 10,
+        id: "gta5e-steam", title: "GTA V Enhanced (Steam)", version: 11,
         config: """
         # Madeira's recommended settings for GTA V Enhanced (Steam).
         # Reset to Recommended, at the bottom of the game's settings, brings them back.
@@ -364,6 +369,7 @@ enum GameRecommendations {
         env.MADEIRA_DEVICE_STATS = 1
         env.MADEIRA_PAD_MODE = hid
         env.MADEIRA_METAL_HUD_MAIN = 1
+        env.MADEIRA_CEF_REAP_BIG = 1
         # The defaults this list was tested with (upstream's differ).
         env.MADEIRA_FREE_DELAY_MS = 2000
         env.MADEIRA_CTX_CPU_AREA = 2
@@ -578,7 +584,7 @@ enum GameRecommendations {
     /// installer's 32-bit VC++ setup (Redistributables\VCRed\vc_redist.x86.exe) crashed the session, so it is not
     /// started, and the Social Club and launcher processes get small argument rings, as in the launcher's own list.
     static let gta5EnhancedOther = GameRecommendation(
-        id: "gta5e-other", title: "GTA V Enhanced (outside Steam)", version: 12,
+        id: "gta5e-other", title: "GTA V Enhanced (outside Steam)", version: 13,
         config: """
         # Madeira's recommended settings for GTA V Enhanced outside Steam (Rockstar Games Launcher or another store).
         # Reset to Recommended, at the bottom of the game's settings, brings them back.
@@ -616,6 +622,7 @@ enum GameRecommendations {
         env.MADEIRA_DEVICE_STATS = 1
         env.MADEIRA_PAD_MODE = hid
         env.MADEIRA_METAL_HUD_MAIN = 1
+        env.MADEIRA_CEF_REAP_BIG = 1
         env.DXMT_SMALL_RINGS = Launcher.exe;SocialClubHelper.exe
         env.SteamDeck = 1
         env.MADEIRA_EC_HOOK_TRACE = 0
@@ -1579,7 +1586,7 @@ enum GameRecommendations {
                       ghostOfTsushima, godOfWar, horizonZeroDawn, horizonForbiddenWest, ratchetClankRiftApart, crysisRemastered,
                       crysis2Remastered, crysis3Remastered, rockstarLauncher, rockstarLauncherSetup, battleNet, battleNetSetup,
                       steamBigPicture, rocketLeague,
-                      darkSoulsRemastered, darkSoulsIII, falloutNewVegas, fallout3, blackOps1, blackOps2, blackOps3, borderlands2, standard, melonLoader]
+                      darkSoulsRemastered, darkSoulsIII, falloutNewVegas, fallout3, blackOps1, blackOps2, blackOps3, borderlands2, residentEvilRequiemV4, stateOfDecay2, nierAutomata, standard, melonLoader]
         + steamTitles.map(\.list)
 
     // MARK: Recognising a game
@@ -1597,6 +1604,8 @@ enum GameRecommendations {
     static let blackOps1AppID = 42700
     /// Black Ops III (its multiplayer and Zombies run from the same blackops3.exe).
     static let blackOps3AppID = 311210
+    /// (bring-back-lists) Resident Evil Requiem and State of Decay 2.
+    static let residentEvilRequiemAppID = 3764200, stateOfDecay2AppID = 495420, nierAutomataAppID = 524220
     /// GTA V Legacy, the edition every Steam copy of GTA V also carries.
     static let gta5LegacyAppID = 271590
     /// Grand Theft Auto IV: The Complete Edition.
@@ -1612,6 +1621,17 @@ enum GameRecommendations {
         let parts = path.lowercased().split(separator: "\\").map(String.init)
         guard let last = parts.last else { return nil }
         let steamFolder = steamCommonFolder(parts)
+        // (bring-back-lists, Dec 21 2026) Lists brought back from the owner's last runs that drew frames.
+        // Off: env.MADEIRA_BRING_BACK_LISTS = 0 in madeira.cfg (the games get their older lists again).
+        if MadeiraConfig.flag("MADEIRA_BRING_BACK_LISTS") {
+            let isFolder = !last.hasSuffix(".exe") && last == steamFolder
+            if steamAppID == residentEvilRequiemAppID || steamFolder == "resident evil requiem biohazard requiem",
+               isFolder || last == "re9.exe" { return residentEvilRequiemV4 }
+            if steamAppID == stateOfDecay2AppID || steamFolder == "stateofdecay2",
+               isFolder || last == "stateofdecay2-win64-shipping.exe" || last == "stateofdecay2.exe" { return stateOfDecay2 }
+            if steamAppID == nierAutomataAppID || steamFolder == "nierautomata",
+               isFolder || last == "nierautomata.exe" { return nierAutomata }
+        }
         if last == "big-picture.bat" { return steamBigPicture }   // ml2021: the library's Big Picture entry
         guard last.hasSuffix(".exe") else {
             // A library Steam game: its App ID, or its install folder right under
@@ -3237,6 +3257,79 @@ extension GameRecommendations {
         env.MADEIRA_CTX_CPU_AREA = 2
         env.MADEIRA_WAIT_CHILDREN = 1
         env.MADEIRA_JIT_DUMP = 0
+        """)
+
+    /// (bring-back-lists, Dec 21 2026) Resident Evil Requiem version 4: the owner's last run that drew frames, brought back.
+    /// 0.2.205 iPhone18,2 (log de681e6f, Dec 13): 85 s with frames, fps median 27, d3d12-int-rt-noblend turned the Metal
+    /// blend assert off ("[d3d12-int-rt-noblend] render target 5 format 3 is an integer format: blending turned off") and
+    /// swap-mb 4096 / swap-mode 2 moved 2632 MB of guest memory to the file. A player's 0.2.215 iPhone18,1 run with only
+    /// version 3 stopped before its window ("[guest-data] c0000005 ... WRITE of 0x1619b83ff: READ-ONLY FOR WINDOWS TOO").
+    /// Left out: FEX_DISKCACHE (not in the catalog), GUEST_REGMEM (not for players), traces. The ~8 GB memory ceiling
+    /// later in play is still open. Off: env.MADEIRA_BRING_BACK_LISTS = 0 (version 3 again).
+    static let residentEvilRequiemV4 = GameRecommendation(
+        id: "resident-evil-requiem", title: "Resident Evil Requiem", version: 4,
+        config: """
+        # Madeira's recommended settings for Resident Evil Requiem.
+        # Reset to Recommended, at the bottom of the game's settings, brings them back.
+        env.MADEIRA_EC_HOOK_TRACE = 0
+        exe-window-mb = 576
+        pool = 896
+        pool-split = 1
+        pool-low = 1
+        pool-mid = 1
+        pool-pair-below = 1
+        env.MADEIRA_X64_IMAGE_NOCOPY = 1
+        env.MADEIRA_WG_64BIT = 1
+        env.MADEIRA_X64_API_BODIES = 0
+        swap-mb = 4096
+        swap-mode = 2
+        async-submit = 1
+        d3d12-pso-cached-blob = 1
+        d3d12-int-rt-noblend = 1
+        d3d12-binding-tier = 3
+        d3d12-fl-12-1 = 1
+        d3d12-tile-based = 0
+        d3d12-tiled-resources = 1
+        d3d12-typed-uav-load = 1
+        # The defaults this list was tested with (upstream's differ).
+        env.MADEIRA_FREE_DELAY_MS = 2000
+        env.MADEIRA_CTX_CPU_AREA = 2
+        env.MADEIRA_WAIT_CHILDREN = 1
+        env.MADEIRA_JIT_DUMP = 0
+        """)
+
+    /// (bring-back-lists, Dec 21 2026) State of Decay 2 (Steam App ID 495420, StateOfDecay2-Win64-Shipping.exe; the Xbox
+    /// sign-in runs in UnrealCEFSubProcess.exe, an old Chromium). The owner's known-good iPhone config (0.2.183, Dec 2:
+    /// sign-in page drew; 0.2.188 iPhone18,2 log 77559216: 341 s with frames, quit normally). Without it, 0.2.216 runs
+    /// stopped before the window ("exit code 53"). The CEF helper gets Social Club's address-space layout
+    /// (MADEIRA_CEF_PA_EXES + MADEIRA_SC_PA_POOLS = 2) and --js-flags=--jitless (2 of 3 renderers died without it, Dec 2).
+    /// Off: env.MADEIRA_BRING_BACK_LISTS = 0. Not device-tested as a built-in list.
+    static let stateOfDecay2 = GameRecommendation(
+        id: "state-of-decay-2", title: "State of Decay 2", version: 1,
+        config: """
+        # Madeira's recommended settings for State of Decay 2.
+        # Reset to Recommended, at the bottom of the game's settings, brings them back.
+        env.MADEIRA_EC_HOOK_TRACE = 0
+        env.MADEIRA_X64_IMAGE_NOCOPY = 1
+        pool-split = 1
+        env.MADEIRA_CEF_PA_EXES = UnrealCEFSubProcess.exe
+        env.MADEIRA_SC_PA_POOLS = 2
+        env.MADEIRA_CHILD_ARGS = UnrealCEFSubProcess.exe --js-flags=--jitless
+        """)
+
+    /// NieR:Automata (Steam App ID 524220). Brought back Dec 21 2026 (bring-back-lists): on 0.2.216 an iPhone18,2 played
+    /// 1249 s at ~56 fps, then the log stopped at "[footprint] phys=6063 MB (peak 6099)" against the 6144 MB jetsam limit
+    /// ("clamping reported physical memory 11694 MB -> 6144 MB"), with "swap file 0 MB" in every iOS memory warning.
+    /// The 64-bit title's memory goes to the swap file once it is set (MADEIRA_SWAP_X64_TITLE=1 in that log).
+    /// Off: env.MADEIRA_BRING_BACK_LISTS = 0. Not device-tested as a built-in list.
+    static let nierAutomata = GameRecommendation(
+        id: "nier-automata", title: "NieR:Automata", version: 1,
+        config: """
+        # Madeira's recommended settings for NieR:Automata.
+        # Reset to Recommended, at the bottom of the game's settings, brings them back.
+        env.MADEIRA_EC_HOOK_TRACE = 0
+        swap-mb = 4096
+        swap-mode = 2
         """)
 
     /// Resident Evil Requiem Demo (Steam App ID 4459100). Ported on 2026-10-26 from the tested list for it in thebcd69's BCD

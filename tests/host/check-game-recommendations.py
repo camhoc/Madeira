@@ -55,7 +55,7 @@ def block(source, start, end):
 
 # The lists, as Swift sees them: the multi-line literal loses its closing
 # delimiter's indentation.
-presets = {}
+presets, newer = {}, {}
 for m in re.finditer(r'static let (\w+) = GameRecommendation\(\n\s*id: "([^"]+)", title: "([^"]+)", version: (\d+),\n'
                      r'\s*config: """\n(.*?)\n( *)"""(?:,\n(.*?))?\)\n', lists_src, re.S):
     name, ident, title, version, body, indent, switches = m.groups()
@@ -63,7 +63,13 @@ for m in re.finditer(r'static let (\w+) = GameRecommendation\(\n\s*id: "([^"]+)"
     assert '\\' not in body.replace('\\\\', ''), (ident, 'a Swift escape other than \\\\')
     body = body.replace('\\\\', '\\')
     lines = [line[len(indent):] if line.startswith(indent) else line for line in body.split('\n')]
-    presets[ident] = dict(name=name, title=title, version=int(version), lines=lines, switches=' '.join((switches or '').split()))
+    entry = dict(name=name, title=title, version=int(version), lines=lines, switches=' '.join((switches or '').split()))
+    if ident in presets:
+        # (bring-back-lists, Dec 21 2026) a newer version of a list behind its own switch keeps the list's id, so the
+        # record of what was applied carries over; it is checked on its own below.
+        newer[ident] = entry
+        continue
+    presets[ident] = entry
 # The Steam titles merged on 2026-10-26 from community tested lists (GameRecommendations.steamTitles); Dark Souls III
 # has its own tested list (darkSoulsIII), which replaced the community one.
 MERGED = {'msfs-2024', 'counter-strike-2', 'breakneck', 'spelunky-2', 'albion-online', 'hogwarts-legacy',
@@ -80,13 +86,13 @@ assert set(presets) == {'rdr2-steam', 'rdr2-other', 'gta5e-steam', 'gta5e-other'
                         'crysis-remastered', 'crysis-2-remastered', 'crysis-3-remastered', 'rockstar-launcher', 'rockstar-launcher-setup',
                         'battle-net', 'battle-net-setup', 'steam-big-picture', 'rocket-league', 'dark-souls-remastered', 'dark-souls-iii', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2',
                         'standard', 'melonloader', 'avicii-invector', 'planet-crafter', 'final-fantasy-resonance', 'sonic-generations', 'detroit-become-human', 'halo-mcc', 'deep-rock-galactic',
-                        'black-ops-3', 'aau-black-site', 'hollow-knight', 'library-of-ruina', 'white-knuckle', 'lunar-eclipse'} | MERGED, \
+                        'black-ops-3', 'state-of-decay-2', 'nier-automata', 'aau-black-site', 'hollow-knight', 'library-of-ruina', 'white-knuckle', 'lunar-eclipse'} | MERGED, \
     sorted(presets)
 assert ('static let all = [rdr2Steam, rdr2Other, gta5EnhancedSteam, gta5EnhancedOther, gta5LegacySteam, gta5LegacyOther, gta4Steam,\n'
         '                      ghostOfTsushima, godOfWar, horizonZeroDawn, horizonForbiddenWest, ratchetClankRiftApart, crysisRemastered,\n'
         '                      crysis2Remastered, crysis3Remastered, rockstarLauncher, rockstarLauncherSetup, battleNet, battleNetSetup,\n'
         '                      steamBigPicture, rocketLeague,\n'
-        '                      darkSoulsRemastered, darkSoulsIII, falloutNewVegas, fallout3, blackOps1, blackOps2, blackOps3, borderlands2, standard, melonLoader]\n'
+        '                      darkSoulsRemastered, darkSoulsIII, falloutNewVegas, fallout3, blackOps1, blackOps2, blackOps3, borderlands2, residentEvilRequiemV4, stateOfDecay2, nierAutomata, standard, melonLoader]\n'
         '        + steamTitles.map(\\.list)') in lists_src
 # The Rockstar Games Launcher outside Steam (logs 91-93, 2026-10-28): Launcher.exe in its own folder gets the
 # launcher chain's lines, its installer the standard line; both start in the Wine desktop with Windows services.
@@ -199,7 +205,7 @@ for ident, p in presets.items():
     # These lists were tested without madeira-bcd's defaults.
     if ident in ('standard', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2', 'persona-3-reload', 'avicii-invector', 'planet-crafter', 'halo-mcc', 'rocket-league',
                   'satisfactory-steam', 'melonloader', 'final-fantasy-resonance', 'metaphor-refantazio', 'dying-light-2', 'baldurs-gate-3', 'blue-prince', 'the-forest', 'steep', 'resident-evil-5', 'euro-truck-simulator-2', 'welcome-to-elderfield', 'just-cause-2', 'sonic-generations', 'detroit-become-human', 'minecraft-dungeons', 'sbox', 'cyberpunk-2077', 'football-manager-27', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld', 'supermarket-simulator', 'mewgenics', 'tekken-8', 'dawn-of-defiance',
-                  'black-ops-3', 'aau-black-site', 'hollow-knight', 'library-of-ruina', 'white-knuckle', 'lunar-eclipse'):
+                  'black-ops-3', 'state-of-decay-2', 'nier-automata', 'aau-black-site', 'hollow-knight', 'library-of-ruina', 'white-knuckle', 'lunar-eclipse'):
         # steep-epic-launcher-wait: Steep's own fix IS the wait-for-children rule, not the community defaults
         own_fix = {'env.MADEIRA_WAIT_CHILDREN = 1'} if ident == 'steep' else set()
         assert not (set(FORK_DEFAULTS) - own_fix) & set(p['lines']), (ident, "the standard list has none of madeira-bcd's defaults")
@@ -375,9 +381,11 @@ assert not any(line == 'env.MADEIRA_LOCK_ORPHAN = stamped' for p in presets.valu
 # chunks, and under 12 GB of RAM the video budget's trim starts 3584 MB below the limit.
 # Versions 9 / 8 (logs 103-106): the small-device memory guard; version 8 / 7's semaphore cells and lean
 # diagnostics are gone again (the game's loading stalled with them).
-assert presets['gta5e-steam']['version'] == 10 and presets['gta5e-other']['version'] == 12, \
+# Versions 11 / 13 (gta5e-cef-reap-big, Dec 21 2026): a dead SocialClubHelper.exe's 256-512 MB reserves are freed.
+assert presets['gta5e-steam']['version'] == 11 and presets['gta5e-other']['version'] == 13, \
     (presets['gta5e-steam']['version'], presets['gta5e-other']['version'])
 for ident in ('gta5e-steam', 'gta5e-other'):
+    assert 'env.MADEIRA_CEF_REAP_BIG = 1' in presets[ident]['lines'], ident
     assert 'pso-async = 1' in presets[ident]['lines'], ident
     assert 'pso-archive = 1' in presets[ident]['lines'], ident
     assert 'ring-share = 1' in presets[ident]['lines'], ident
@@ -1291,3 +1299,21 @@ with tempfile.TemporaryDirectory(prefix='madeira-recommended-') as directory:
         raise SystemExit('Swift compiler required for the recommended-settings fixture')
     else:
         print('SKIP: Swift compiler unavailable locally; macOS CI must run this check with --require-swift')
+
+# (bring-back-lists, Dec 21 2026) Lists brought back from the owner's last runs that drew frames, behind one switch.
+assert set(newer) == {'resident-evil-requiem'}, sorted(newer)
+v4 = newer['resident-evil-requiem']
+assert v4['name'] == 'residentEvilRequiemV4' and v4['version'] > presets['resident-evil-requiem']['version'], v4
+for rec in (v4, presets['state-of-decay-2']):
+    tail = [l for l in rec['lines'] if l and not l.startswith('#')]
+    assert 'env.MADEIRA_EC_HOOK_TRACE = 0' in tail, rec['name']
+    assert not any('TRACE = 1' in l or 'GUEST_REGMEM' in l or 'DISKCACHE' in l for l in tail), rec['name']
+assert tail[-1] == 'env.MADEIRA_CHILD_ARGS = UnrealCEFSubProcess.exe --js-flags=--jitless', tail
+nier = [l for l in presets['nier-automata']['lines'] if l and not l.startswith('#')]
+assert nier == ['env.MADEIRA_EC_HOOK_TRACE = 0', 'swap-mb = 4096', 'swap-mode = 2'], nier
+assert 'isFolder || last == "nierautomata.exe" { return nierAutomata }' in lists_src
+assert 'if MadeiraConfig.flag("MADEIRA_BRING_BACK_LISTS") {' in lists_src
+assert 'isFolder || last == "re9.exe" { return residentEvilRequiemV4 }' in lists_src
+assert 'last == "stateofdecay2-win64-shipping.exe"' in lists_src
+print('PASS: bring-back lists: RE Requiem v4, State of Decay 2 and NieR:Automata behind MADEIRA_BRING_BACK_LISTS')
+

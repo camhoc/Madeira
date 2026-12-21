@@ -92,7 +92,7 @@ enum StikJITHelper {
                 timer.invalidate()
                 LogStore.shared.log("JIT enabled and debugger attached.", level: .success)
                 completion(.success(()))
-            } else if Date() >= deadline {
+            } else if !(Date() < deadline) {
                 timer.invalidate()
                 let failure = RequestError.timedOut(subject)
                 LogStore.shared.log(failure.localizedDescription, level: .error)

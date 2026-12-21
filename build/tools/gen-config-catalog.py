@@ -598,7 +598,7 @@ OVERLAY = {
              "note": "Unset or \"emulated\": DXMT's D3D9 frontend, translated by FEX in 32-bit programs (x64 programs "
                      "always get DXMT's native ARM64EC build). \"native\": 32-bit programs run DXMT's frontend as native "
                      "ARM64 code. \"wined3d\": 32- and 64-bit programs get Wine's own d3d9 on wined3d's OpenGL renderer "
-                     "(opengl32 on Zink/MoltenVK; needs gl-backend = zink, the default when the bundle has gl/)."},
+                     "(opengl32 on Zink/MoltenVK; needs gl-backend = zink, the default when the bundle has gl/, or wmgl)."},
     "fence-chain": {"title": "D3D12 fence chain mode"},
     "async-submit": {"title": "D3D12 asynchronous submission"},
     "upload-swap": {"title": "D3D12 upload buffers on file-backed memory"},

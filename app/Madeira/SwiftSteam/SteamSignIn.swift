@@ -59,7 +59,7 @@ enum SteamSignIn {
     static func usable(accountName: String, refreshToken: String, now: Date) -> (accountName: String, refreshToken: String)? {
         let name = accountName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !refreshToken.isEmpty else { return nil }
-        if let expiry = expiry(of: refreshToken), expiry <= now { return nil }
+        if let expiry = expiry(of: refreshToken), !(expiry > now) { return nil }
         return (name, refreshToken)
     }
 

@@ -2102,7 +2102,16 @@ final class LibraryModel: ObservableObject {
         savedLayout = controls.layoutID
         let zones = GestureZonesModel.shared
         savedZones = zones.zones
-        if let profile = entry.controls {
+        if ControlPresetsModel.managerEnabled, let id = entry.controlLayout, !ControlPresetStore.isBuiltIn(id),
+           let layout = ControlPresetsModel.shared.store.preset(id) {
+            // (layout-manager) A game on a custom layout starts with the layout as it is now, so an
+            // edit made in another game or on the Touch Layouts page reaches this one too.
+            controls.controls = ControlPresetStore.layout(of: layout, screen: ControlPresetsModel.currentScreen())
+            zones.selected = nil
+            zones.zones = ControlPresetStore.zones(of: layout)
+            controls.layoutID = layout.id
+            fputs("[controls-layout] game follows custom layout controls=\(controls.controls.count)\n", stderr)
+        } else if let profile = entry.controls {
             controls.controls = profile
             // A game saved before zones existed takes its layout's zones, if any.
             zones.selected = nil
@@ -8046,6 +8055,10 @@ extension LibraryDetail {
                 }
             }
             .padItem("gp-touch", cornerRadius: 12, inset: -6, adjust: StockApple.on ? { by in if entry.touchControls != (by > 0) { entry.touchControls = by > 0 } } : nil) { entry.touchControls.toggle() }
+            // (layout-manager) env.MADEIRA_LAYOUT_MANAGER = 1: pick and manage touch layouts here, outside the game.
+            if ControlPresetsModel.managerEnabled {
+                GameTouchLayoutRow(entry: $entry) { model.save(entry) }
+            }
         } header: { Text(L("While playing")) }
         ForEach(Array(pageGroups.enumerated()), id: \.offset) { _, group in
             Section {

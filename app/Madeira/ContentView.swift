@@ -4957,6 +4957,12 @@ struct TouchControl: Codable, Identifiable, Equatable {
     var opacity: Double?
     /// Button colour as "RRGGBB" (nil = the usual look). Same switch.
     var tint: String?
+    /// (button-drag) Key or mouse buttons: while the finger is down, moving it moves the
+    /// mouse too, so one finger can press L and drag. nil = off; old layouts decode.
+    /// env.MADEIRA_BUTTON_DRAG = 1 offers and honours it (off by default).
+    var dragMouse: Bool?
+    /// (button-drag) Mouse speed for that drag, 0.25...3 (nil = 1).
+    var dragSpeed: Double?
 }
 
 enum ButtonStyleOptions {
@@ -4985,6 +4991,7 @@ final class TouchControlsModel: ObservableObject {
             if !oldValue && editing { editBaseline = controls; editZoneBaseline = GestureZonesModel.shared.zones }
             if oldValue && !editing {
                 ControlPresetsModel.shared.editingEnded(baseline: editBaseline, zoneBaseline: editZoneBaseline)
+                if offlineEdit { OfflineLayoutEdit.finish() }   // (layout-manager)
             }
         }
     }
@@ -4996,6 +5003,9 @@ final class TouchControlsModel: ObservableObject {
     /// layout may be applied once (ControlPresetsModel.applyDefaultIfNeeded).
     var needsDefaultLayout = false
     private var editBaseline: [TouchControl] = []
+    /// (layout-manager) A layout is being edited outside a game (OfflineLayoutEdit): the
+    /// overlay draws over a dark screen as if a game were running. Transient.
+    @Published var offlineEdit = false
     private var editZoneBaseline: [GestureZone] = []
 
     /// One size for the whole layout (0.5...2), multiplying each control's own
@@ -5195,9 +5205,22 @@ struct TouchControlsOverlay: View {
             // A library session is full screen in either orientation, and its
             // HUD (menu button, starting screen, in-game menu) replaces the top
             // bar; the controls hide while its menu or starting screen is up.
-            let session = library.current != nil || library.preparing != nil
+            let session = library.current != nil || library.preparing != nil || m.offlineEdit
             let landscape = geo.size.width > geo.size.height || session
             ZStack(alignment: .top) {
+                if m.offlineEdit {
+                    // (layout-manager) No game behind the editor: a dark screen, and a note in portrait.
+                    Color.black.opacity(0.92).ignoresSafeArea()
+                    if geo.size.width < geo.size.height {
+                        Text("Turn your device sideways to see the layout as it is in a game.")
+                            .font(.footnote).foregroundStyle(.white.opacity(0.7))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, 40)
+                            .allowsHitTesting(false)
+                    }
+                }
                 // The library between sessions (the window came up for a start that did not
                 // happen) draws nothing over the library's own screens.
                 if landscape && !(library.enabled && !session && !m.editing) {
@@ -5543,6 +5566,29 @@ struct TouchControlButton: View {
         if let e = extraAction { send(e, down: down) }
     }
     @State private var holdToken = 0
+    /// (button-drag) Where the finger was at the last drag step, and the fraction of a mouse count not sent yet.
+    @State private var dragLast: CGSize?
+    @State private var dragCarryX = 0.0
+    @State private var dragCarryY = 0.0
+    /// (button-drag) env.MADEIRA_BUTTON_DRAG = 1: "Drag moves the mouse" is offered and honoured. Off by default.
+    static var dragEnabled: Bool { MadeiraConfig.flag("MADEIRA_BUTTON_DRAG", fallback: true) }
+    private var dragMoves: Bool {
+        guard Self.dragEnabled, control.dragMouse == true else { return false }
+        switch control.action { case .key, .mouseLeft, .mouseRight, .mouseMiddle: return true; default: return false }
+    }
+    /// (button-drag) The finger's movement since the last step becomes relative mouse motion,
+    /// the same way a Look zone moves the mouse, while the button stays down.
+    private func dragMouse(_ t: CGSize) {
+        let last = dragLast ?? t
+        dragLast = t
+        let tuning = MouseTuning.current
+        let k = 2 * min(3, max(0.25, control.dragSpeed ?? 1)) * tuning.speed
+        dragCarryX += Double(t.width - last.width) * k
+        dragCarryY += Double(t.height - last.height) * k * tuning.yFactor
+        let dx = dragCarryX.rounded(.towardZero), dy = dragCarryY.rounded(.towardZero)
+        dragCarryX -= dx; dragCarryY -= dy
+        if dx != 0 || dy != 0 { HardwareInput.shared.postRelative(Int32(dx), Int32(dy)) }
+    }
     /// A held scroll button repeats while this token is current (a release or a removed control bumps it).
     @State private var scrollToken = 0
 
@@ -5724,6 +5770,12 @@ struct TouchControlButton: View {
                     } else if !isDown {
                         isDown = true
                         press(true)
+                        if dragMoves {
+                            dragLast = v.translation; dragCarryX = 0; dragCarryY = 0
+                            LogStore.shared.log("[ctl-button-drag] down action=\(control.action.label)")
+                        }
+                    } else if dragMoves {
+                        dragMouse(v.translation)
                     }
                 }
                 .onEnded { _ in
@@ -5742,6 +5794,7 @@ struct TouchControlButton: View {
                         isDown = false
                     } else if isDown {
                         isDown = false
+                        dragLast = nil
                         press(false)
                     }
                 },
@@ -5910,6 +5963,9 @@ struct MappingPanel: View {
     @State private var resizeDiameter: CGFloat?
     @State private var speedDraft: Double = 1
     @State private var stickSpeedDraft: Double = 1
+    /// (button-size-tools) The typed size dialog.
+    @State private var askSize = false
+    @State private var sizeText = ""
 
     init(control: TouchControl, screen: CGSize) {
         self.control = control
@@ -5972,6 +6028,7 @@ struct MappingPanel: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
+                if Self.sizeToolsEnabled { sizeTools.padding(.horizontal, 12).frame(minHeight: 44) }
                 Divider()
                 LayerButtons { mv in if let i = m.index(of: control.id) { mv.apply(&m.controls, i) } }
                     .padding(.horizontal, 10)
@@ -6051,6 +6108,9 @@ struct MappingPanel: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
             .foregroundStyle(.white)
+            if Self.sizeToolsEnabled {
+                sizeTools.padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(.white)
+            }
             Rectangle().fill(.white.opacity(0.15)).frame(height: 1)
             LayerButtons { mv in if let i = m.index(of: control.id) { mv.apply(&m.controls, i) } }
                 .padding(.horizontal, 10)
@@ -6072,6 +6132,78 @@ struct MappingPanel: View {
         // of its own here; on iOS 26 one took taps from the panel's buttons.
         .contentShape(Rectangle())
         .position(layout.center)
+    }
+
+    // MARK: (button-size-tools) exact size, same size as another button, duplicate
+
+    /// env.MADEIRA_BUTTON_SIZE_TOOLS = 1: a typed size, "Same size as" and Duplicate under the Size
+    /// slider. Off by default; nothing about a layout changes until one is used.
+    static var sizeToolsEnabled: Bool { MadeiraConfig.flag("MADEIRA_BUTTON_SIZE_TOOLS", fallback: true) }
+
+    private var sizeTools: some View {
+        HStack(spacing: 8) {
+            Button {
+                sizeText = String(Int((control.scale * 100).rounded()))
+                askSize = true
+            } label: {
+                Label("Type size", systemImage: "number")
+                    .font(hig ? .subheadline : .system(size: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(control.locked == true)
+            Spacer()
+            Menu {
+                let others = m.controls.filter { $0.id != control.id }
+                ForEach(others) { o in
+                    Button("\(o.action.label)  \(Int((o.scale * 100).rounded()))%") { setScale(o.scale, log: "same-as") }
+                }
+                if !others.isEmpty {
+                    Divider()
+                    Button("Give every button this size") {
+                        let v = control.scale
+                        for i in m.controls.indices where m.controls[i].locked != true { m.controls[i].scale = v }
+                        LogStore.shared.log("[ctl-size-tools] all=\(Int(v * 100))%")
+                    }
+                }
+            } label: {
+                Label("Same size as", systemImage: "equal.square")
+                    .font(hig ? .subheadline : .system(size: 12))
+            }
+            .disabled(control.locked == true || m.controls.count < 2)
+            Button {
+                guard let i = m.index(of: control.id) else { return }
+                var copy = m.controls[i]
+                copy.id = UUID()
+                copy.locked = nil
+                copy.nx = min(max(copy.nx + 0.06, 0.03), 0.97)
+                copy.ny = min(max(copy.ny + (copy.nx >= 0.97 ? 0.08 : 0), 0.03), 0.97)
+                m.controls.append(copy)
+                m.selected = copy.id
+                LogStore.shared.log("[ctl-size-tools] duplicate action=\(copy.action.label)")
+            } label: {
+                Image(systemName: "plus.square.on.square")
+                    .font(hig ? .body : .system(size: 14))
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Duplicate button")
+        }
+        .alert("Button size", isPresented: $askSize) {
+            TextField("Percent", text: $sizeText).keyboardType(.numberPad)
+            Button("Set") {
+                let digits = sizeText.filter(\.isNumber)
+                if let n = Int(digits) { setScale(Double(min(max(n, 50), 300)) / 100, log: "typed") }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("50 to 300 percent.")
+        }
+    }
+
+    private func setScale(_ v: Double, log how: String) {
+        guard let i = m.index(of: control.id), m.controls[i].locked != true else { return }
+        m.controls[i].scale = min(max(v, 0.5), 3.0)
+        LogStore.shared.log("[ctl-size-tools] \(how)=\(Int((v * 100).rounded()))%")
     }
 
     /// Captions: the system's secondary label colour (the panel is dark), not white at 45%.
@@ -6224,6 +6356,31 @@ struct MappingPanel: View {
                     default: EmptyView()
                     }
                 }
+                if TouchControlButton.dragEnabled {
+                    switch control.action {
+                    case .key, .mouseLeft, .mouseRight, .mouseMiddle:
+                        optionToggle("Drag moves the mouse", control.dragMouse ?? false) { on in
+                            if let i = m.index(of: control.id) { m.controls[i].dragMouse = on ? true : nil }
+                        }
+                        if control.dragMouse == true {
+                            HStack {
+                                Text("Drag speed").font(hig ? .subheadline : .system(size: 12))
+                                Slider(value: Binding(get: { control.dragSpeed ?? 1 },
+                                                      set: { v in if let i = m.index(of: control.id) { m.controls[i].dragSpeed = abs(v - 1) < 0.02 ? nil : v } }),
+                                       in: 0.25...3)
+                                Text("\(Int(((control.dragSpeed ?? 1) * 100).rounded()))%")
+                                    .font(hig ? .subheadline.monospacedDigit() : .system(size: 12).monospacedDigit())
+                                    .frame(width: 44, alignment: .trailing)
+                            }
+                            .frame(minHeight: hig ? 44 : 0)
+                            Text("Hold the button and slide your finger: the button stays pressed while the mouse moves.")
+                                .font(hig ? .caption : .system(size: 10))
+                                .foregroundStyle(captionStyle)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    default: EmptyView()
+                    }
+                }
                 if MadeiraConfig.flag("MADEIRA_GYRO_BUTTONS"), !control.action.isPad, !control.action.isPadStick,
                    control.action.stickKeys == nil {
                     optionToggle("Gyro button (hold to aim)", control.gyroHold ?? false) { on in
@@ -6242,7 +6399,9 @@ struct MappingPanel: View {
         var latch = false
         switch a { case .key, .mouseLeft, .mouseRight, .mouseMiddle: latch = TouchControlButton.latchEnabled; default: break }
         let gyro = MadeiraConfig.flag("MADEIRA_GYRO_BUTTONS") && !a.isPad && !a.isPadStick && a.stickKeys == nil
-        return style || latch || gyro
+        var drag = false
+        switch a { case .key, .mouseLeft, .mouseRight, .mouseMiddle: drag = TouchControlButton.dragEnabled; default: break }
+        return style || latch || gyro || drag
     }
 
     private func optionToggle(_ title: String, _ on: Bool, _ set: @escaping (Bool) -> Void) -> some View {

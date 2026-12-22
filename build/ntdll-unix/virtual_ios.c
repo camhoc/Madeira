@@ -219,6 +219,32 @@ struct ios_jit_mapping {
 static struct ios_jit_mapping ios_jit_mappings[IOS_JIT_MAX_MAPPINGS];
 static int ios_jit_mapping_count = 0;   /* high-water slot index + 1: every scan stops here */
 
+/* child-ntdll-own: one thread at a time picks a free slot of the table above and publishes its entry.
+ * ios_jit_add_mapping (an image load in any process, virtual_mutex held) and ios_jit_copy_module_for_child
+ * (a starting process, no lock held) both take the first free slot; two of them at once can take the SAME
+ * slot, and one entry is lost. A lost entry of the second kind leaves a new process on the first
+ * process's ntdll. Leaf lock: nothing that can fault or take another lock runs inside.
+ * env.MADEIRA_CHILD_NTDLL_OWN = 1 turns it on, together with the check in loader_ios.c (off by default). */
+static pthread_mutex_t ios_jit_map_slot_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int ios_child_ntdll_own_on(void)
+{
+    const char *e = getenv( "MADEIRA_CHILD_NTDLL_OWN" );   /* read per call: each game has its own lines */
+    return e && e[0] == '1' && !e[1];
+}
+
+static int ios_jit_map_slot_enter(void)
+{
+    if (!ios_child_ntdll_own_on()) return 0;
+    pthread_mutex_lock( &ios_jit_map_slot_lock );
+    return 1;
+}
+
+static void ios_jit_map_slot_leave( int locked )
+{
+    if (locked) pthread_mutex_unlock( &ios_jit_map_slot_lock );
+}
+
 /* JIT pool head bump allocator. Owned by mprotect_exec's PE-image copy path
  * (was a function-local static there); file-scope so the S1 per-child
  * ntdll copy allocates from the same cursor instead of guessing pool usage.
@@ -1392,13 +1418,36 @@ static void *ios_pool_warmer_thread( void *arg )
                             if (kr[i] == KERN_SUCCESS) vm_deallocate( mach_task_self(), a[i], 0x19000 );
                         }
                     }
-                    dprintf(2, "[footprint] rev=ml358 phys=%llu MB (peak %llu) internal=%llu MB "
-                            "compressed=%llu MB external=%llu MB reusable=%llu MB (cycle=%u)\n",
-                            fp_mb, peak_mb,
-                            (unsigned long long)vmi.internal >> 20,
-                            (unsigned long long)vmi.compressed >> 20,
-                            (unsigned long long)vmi.external >> 20,
-                            (unsigned long long)vmi.reusable >> 20, cycle);
+                    /* footprint-graphics: phys - internal - compressed was 1.7 to 3.7 GB
+                     * that no field of this line named. The kernel keeps a ledger for it:
+                     * memory tagged as graphics (Metal textures, buffers, heaps), and how
+                     * much of it the compressor took. left = bytes to the kill limit.
+                     * unnamed = what is still in none of them. Log only. */
+                    {
+                        long long gfx = -1, gfxc = -1, purg = -1, left = -1;
+#ifdef TASK_VM_INFO_REV3_COUNT
+                        if (vmi_cnt >= TASK_VM_INFO_REV3_COUNT)
+                        {
+                            gfx = (long long)vmi.ledger_tag_graphics_footprint >> 20;
+                            purg = (long long)vmi.ledger_purgeable_nonvolatile >> 20;
+                            gfxc = (long long)vmi.ledger_tag_graphics_footprint_compressed >> 20;
+                        }
+#endif
+#ifdef TASK_VM_INFO_REV4_COUNT
+                        if (vmi_cnt >= TASK_VM_INFO_REV4_COUNT)
+                            left = (long long)vmi.limit_bytes_remaining >> 20;
+#endif
+                        dprintf(2, "[footprint] rev=ml358 phys=%llu MB (peak %llu) internal=%llu MB "
+                                "compressed=%llu MB external=%llu MB reusable=%llu MB (cycle=%u) "
+                                "graphics=%lld MB graphics-compressed=%lld MB purgeable=%lld MB left=%lld MB unnamed=%lld MB\n",
+                                fp_mb, peak_mb,
+                                (unsigned long long)vmi.internal >> 20,
+                                (unsigned long long)vmi.compressed >> 20,
+                                (unsigned long long)vmi.external >> 20,
+                                (unsigned long long)vmi.reusable >> 20, cycle, gfx, gfxc, purg, left,
+                                (long long)fp_mb - ((long long)vmi.internal >> 20) -
+                                    ((long long)vmi.compressed >> 20) - (gfx > 0 ? gfx : 0) - (purg > 0 ? purg : 0));
+                    }
                 }
             }
             /* ml566: WHEN does the host malloc zone become corrupt?
@@ -5159,12 +5208,15 @@ void ios_jit_add_mapping(void *pe_base, void *jit_base, size_t size)
      * written before pe_base (the readers' match key), with a barrier. */
     {
         int slot = -1;
+        unsigned char is_fex = ios_image_is_fex( pe_base, size );   /* reads the image: before the leaf lock */
+        int locked = ios_jit_map_slot_enter();   /* child-ntdll-own */
         for (i = 0; i < ios_jit_mapping_count; i++)
             if (!ios_jit_mappings[i].pe_base) { slot = i; break; }
         if (slot < 0)
         {
             if (ios_jit_mapping_count >= IOS_JIT_MAX_MAPPINGS)
             {
+                ios_jit_map_slot_leave( locked );
                 /* dprintf, NOT ERR: this file's ERRs are on the `virtual` channel,
                  * which the app's perf-default WINEDEBUG mutes (err-virtual) — the
                  * 64-slot overflow of 2026-07-06 was invisible for exactly that
@@ -5193,12 +5245,13 @@ void ios_jit_add_mapping(void *pe_base, void *jit_base, size_t size)
         ios_jit_mappings[slot].unmapped = 0;
         ios_jit_mappings[slot].hybrid_cached = 0;    /* ml1245: same for the EC memo */
         ios_jit_mappings[slot].hybrid_valid = 0;
-        ios_jit_mappings[slot].is_fex = ios_image_is_fex( pe_base, size );
-        if (ios_jit_mappings[slot].is_fex)
-            dprintf( 2, "[jit-pool] FEX module copy pe=%p jit=%p+0x%lx\n", pe_base, jit_base, (unsigned long)size );
+        ios_jit_mappings[slot].is_fex = is_fex;
         __sync_synchronize();
         ios_jit_mappings[slot].pe_base = pe_base;
         if (slot == ios_jit_mapping_count) ios_jit_mapping_count++;
+        ios_jit_map_slot_leave( locked );
+        if (is_fex)
+            dprintf( 2, "[jit-pool] FEX module copy pe=%p jit=%p+0x%lx\n", pe_base, jit_base, (unsigned long)size );
         {
             /* [jit-map] high-water: once per new 128-entry step of LIVE entries */
             static int hw_step;
@@ -7558,6 +7611,112 @@ static void ios_copy_keep_owned( char *dst, const char *src, size_t n )
     }
 }
 
+/* [x64-hook-mirror] rev x64-hook-mirror-1. env.MADEIRA_X64_HOOK_MIRROR = 1 turns it on (per game); off by default.
+ *
+ * A program can serve files that are not on disk by patching ntdll's x64 syscall stubs (NtOpenFile,
+ * NtCreateSection ...) with a jump into itself. On Windows on Arm ntdll's own ARM64EC callers, the DLL loader
+ * included, see that patch: the call checker reads the stub's first bytes and only goes straight to the native
+ * function when they are untouched. Here those callers run from the pool copy, so the stub address they compute
+ * and the bytes the checker reads are the pool copy's, while the program patched the image. The protect sync
+ * never copies .text, so the loader went past every hook: Ace Attorney Investigations (GK12.exe) patches 28
+ * stubs, then `[dll-missing] #1 L"GameAssembly.dll" status=c0000135`, a DLL that only its hooks can open.
+ *
+ * Copy a patched stub into the pool copy. Those bytes are never run there: the checker reads them, takes the
+ * exit thunk, and the emulator maps the pool address back to the image ([pool-rip-fix]) and runs the program's
+ * jump at its real address. Only the calls the loader makes to open and map a DLL are mirrored. The others
+ * (NtQueryVirtualMemory, NtQuerySection ...) are also made while an exception or a memory notification is
+ * being handled, where running guest code is not safe. */
+static int ios_x64_hook_mirror_enabled( void )
+{
+    static int cached = -1;
+    if (cached < 0)
+    {
+        const char *s = getenv( "MADEIRA_X64_HOOK_MIRROR" );   /* 1: ntdll's own calls see a program's patches of its x64 syscall stubs (DLLs packed inside a game's exe) */
+        cached = (s && s[0] == '1' && !s[1]) ? 1 : 0;
+    }
+    return cached;
+}
+
+/* Name of the mirrored stub that holds [off, off + len) of this ntdll image, and its rva; NULL for anything else. */
+static const char *ios_x64_hook_mirror_stub( const unsigned char *image, size_t image_size,
+                                             size_t off, size_t len, size_t *stub )
+{
+    static const char * const names[] = { "NtOpenFile", "NtQueryAttributesFile", "NtCreateSection",
+                                          "NtMapViewOfSection", "NtUnmapViewOfSection", "NtClose" };
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)image;
+    const IMAGE_NT_HEADERS64 *nt;
+    const IMAGE_EXPORT_DIRECTORY *exp;
+    const DWORD *name_rva, *func_rva;
+    const WORD *ords;
+    size_t dir;
+    unsigned int i, n;
+
+    if (image_size < 0x1000 || dos->e_magic != IMAGE_DOS_SIGNATURE ||
+        (size_t)dos->e_lfanew > 0x1000 - sizeof(*nt)) return NULL;
+    nt = (const IMAGE_NT_HEADERS64 *)(image + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return NULL;
+    dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
+    if (!dir || dir > image_size - sizeof(*exp)) return NULL;
+    exp = (const IMAGE_EXPORT_DIRECTORY *)(image + dir);
+    if (exp->NumberOfNames > 0x10000 || exp->NumberOfFunctions > 0x10000 ||
+        exp->AddressOfNames > image_size - exp->NumberOfNames * sizeof(DWORD) ||
+        exp->AddressOfNameOrdinals > image_size - exp->NumberOfNames * sizeof(WORD) ||
+        exp->AddressOfFunctions > image_size - exp->NumberOfFunctions * sizeof(DWORD)) return NULL;
+    name_rva = (const DWORD *)(image + exp->AddressOfNames);
+    ords = (const WORD *)(image + exp->AddressOfNameOrdinals);
+    func_rva = (const DWORD *)(image + exp->AddressOfFunctions);
+    for (i = 0; i < exp->NumberOfNames; i++)
+    {
+        size_t rva;
+        if (ords[i] >= exp->NumberOfFunctions || name_rva[i] > image_size - 32) continue;
+        rva = func_rva[ords[i]];
+        if (off < rva || off + len > rva + 24 || rva > image_size - 24 || (rva & 15)) continue;
+        for (n = 0; n < sizeof(names) / sizeof(names[0]); n++)
+            if (!strncmp( (const char *)image + name_rva[i], names[n], 32 )) { *stub = rva; return names[n]; }
+    }
+    return NULL;
+}
+
+/* image: the ntdll the program patched; pool_rw: its pool copy's RW alias; [off, off + len): the bytes the
+ * program asked to protect. Returns 1 when a stub was copied. */
+static int ios_x64_hook_mirror( const unsigned char *image, size_t image_size, unsigned char *pool_rw,
+                                size_t off, size_t len )
+{
+    static const unsigned char syscall_stub[4] = { 0x4c, 0x8b, 0xd1, 0xb8 };   /* mov %rcx,%r10; mov $id,%eax */
+    static unsigned said;
+    const unsigned char *src;
+    unsigned char *dst;
+    const char *name;
+    uint64_t first;
+    size_t stub;
+    int jump;
+
+    if (!len || len > 24 || off > image_size || len > image_size - off) return 0;
+    if (!(name = ios_x64_hook_mirror_stub( image, image_size, off, len, &stub ))) return 0;
+    src = image + stub;
+    dst = pool_rw + stub;
+    if (!memcmp( src, dst, 24 )) return 0;
+    /* a jump the checker takes for "not a sequence of ours"; it follows ff 25 itself, through a slot next to
+     * the stub it read, so that form is good only when the slot is inside the bytes copied here */
+    jump = src[0] == 0xe9 || (src[0] == 0x48 && src[1] == 0xb8) || src[0] == 0x68 ||
+           (src[0] == 0xff && src[1] == 0x25 && !src[2] && !src[3] && !src[4] && !src[5]);
+    if (!jump && memcmp( src, syscall_stub, sizeof(syscall_stub) ))
+    {
+        if (__atomic_fetch_add( &said, 1, __ATOMIC_RELAXED ) < 32)
+            dprintf( 2, "[x64-hook-mirror] %s: patched with %02x %02x %02x %02x %02x %02x, not a jump this knows -- left alone\n",
+                     name, src[0], src[1], src[2], src[3], src[4], src[5] );
+        return 0;
+    }
+    /* the first 8 bytes decide what the checker does: store them last and at once */
+    memcpy( &first, src, sizeof(first) );
+    memcpy( dst + 8, src + 8, 16 );
+    __atomic_store_n( (uint64_t *)dst, first, __ATOMIC_RELEASE );
+    if (__atomic_fetch_add( &said, 1, __ATOMIC_RELAXED ) < 32)
+        dprintf( 2, "[x64-hook-mirror] %s: the program's %s at rva %#lx now also reaches ntdll's own calls rev=x64-hook-mirror-1\n",
+                 name, jump ? "hook" : "restored stub", (unsigned long)stub );
+    return 1;
+}
+
 void ios_jit_sync_write(void *addr, size_t size)
 {
     int i, fallback = -1;
@@ -9686,7 +9845,7 @@ static unsigned char ios_tid_dead[8192];   /* bitmap, indexed by wine tid */
 void ios_thread_died( unsigned tid )
 {
     if (tid < sizeof(ios_tid_dead) * 8)
-        __atomic_fetch_or( &ios_tid_dead[tid >> 3], (unsigned char)(1u << (tid & 7)), __ATOMIC_RELAXED );   /* ml-erE179 */
+        __atomic_fetch_or( &ios_tid_dead[tid >> 3], (unsigned char)(1u << (tid & 7)), __ATOMIC_RELEASE );   /* ml-erE179; release: ios_thread_has_ended */
 }
 
 /* ml181 BUG FIX (mine). Wine thread ids are SMALL AND RECYCLED (0x74, 0x98, 0xbc ...).
@@ -9706,6 +9865,14 @@ static int ios_tid_is_dead( unsigned tid )
 {
     if (tid >= sizeof(ios_tid_dead) * 8) return 0;
     return (__atomic_load_n( &ios_tid_dead[tid >> 3], __ATOMIC_RELAXED ) >> (tid & 7)) & 1;   /* ml-erE179 */
+}
+
+/* [dead-thread-codebuf] For NtQueryInformationThread( MADEIRA_THREAD_HAS_ENDED ): the thread went through
+ * pthread_exit_wrapper, so it runs no guest or FEX code any more. Thread ids are never reused (ml400). */
+int ios_thread_has_ended( unsigned tid )
+{
+    if (tid >= sizeof(ios_tid_dead) * 8) return 0;
+    return (__atomic_load_n( &ios_tid_dead[tid >> 3], __ATOMIC_ACQUIRE ) >> (tid & 7)) & 1;
 }
 
 /* Release every steered range whose owning thread has exited. Returns bytes freed.
@@ -11302,6 +11469,35 @@ static int ios_fixed_base_guard(void)
     return on;
 }
 
+/* Madeira: a program asking for executable memory at an address of its own.
+ *
+ * A program that patches or unpacks itself allocates its stubs within 2 GB of its
+ * image, because they jump back with a 32-bit displacement. Age of Empires III:
+ * Definitive Edition walks up from the end of its exe (0x13bb10000+0x3b89000) in
+ * 16 MB steps with VirtualAlloc(RESERVE|COMMIT, PAGE_EXECUTE_READWRITE). Below
+ * 0x180000000 the only room was this window, held for a fixed-base image that never
+ * came, so 505 requests failed and the block landed at 0x70585a0000. The stub's
+ * displacement to 0x13dc58e73 was cut to 32 bits and it jumped to 0x703dc58e73.
+ *
+ * With env.MADEIRA_EXE_WINDOW_NEAR_ALLOC = 1 such a request (1 MB or more, wholly
+ * inside the window) gets the window released. Off by default: a later fixed-base
+ * program of the same session would no longer find 0x140000000 kept free.
+ * Set and cleared by allocate_virtual_memory around its map_view, under
+ * virtual_mutex; thread-local for the reason above. */
+static __thread int ios_exe_win_near_request;
+
+static int ios_exe_win_near_alloc(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+    {
+        const char *e = getenv( "MADEIRA_EXE_WINDOW_NEAR_ALLOC" );
+        on = e && e[0] == '1' && !e[1];
+    }
+    return on;
+}
+
 /* Returns 1 if the reservation was released for this request. */
 static int ios_exe_win_claim( const void *addr, size_t size )
 {
@@ -11312,6 +11508,19 @@ static int ios_exe_win_claim( const void *addr, size_t size )
      * a released window still has to answer a matching request. */
     if (!ios_exe_win_base) return 0;
     if (a < ios_exe_win_base || a + size > ios_exe_win_base + ios_exe_win_size) return 0;
+    if (ios_exe_win_near_request && ios_exe_win_state == 1 && size >= 1024u * 1024u && ios_exe_win_near_alloc())
+    {
+        /* no pending claim: this is not an image, nothing commits or retires it */
+        kern_return_t kr = vm_deallocate( mach_task_self(), (vm_address_t)ios_exe_win_base,
+                                          (vm_size_t)ios_exe_win_size );
+        dprintf( 2, "[exe-window] near-alloc: the program asked for executable memory at %p+%#lx, inside the "
+                 "held window: %s (kr=%d, MADEIRA_EXE_WINDOW_NEAR_ALLOC)\n", addr, (unsigned long)size,
+                 kr == KERN_SUCCESS ? "window released to it" : "release FAILED, still held", (int)kr );
+        if (kr != KERN_SUCCESS) return 0;
+        ios_va_release_note();
+        ios_exe_win_state = 0;
+        return 1;
+    }
     if (size < 64u * 1024u * 1024u && ios_exe_win_stripped_request && ios_exe_win_small_fixed())
     {
         static int fixed_n;
@@ -20378,6 +20587,99 @@ static int ios_sc_pa_hold_arena( mach_vm_address_t *addr, SIZE_T *size )
     return 1;
 }
 
+/* [sc2-meta-lend] env.MADEIRA_SC2_META_LEND = 1 (layout 2 only, default off): when the address
+ * space is full, lend the unused upper halves of the two PartitionAlloc metadata regions.
+ *
+ * BeamNG.drive fills its map a few minutes into West Coast USA: on an iPhone (0.2.190, log
+ * BeamNG.drive.x64.exe-2026-12-06_01-47-22) "[mmap-place] ml1027 NO GAP FITS size=0x810000
+ * after 189171 regions ... largest gap 5 MB" and the process ends with 0x80000101; on an iPad
+ * (0.2.216) "NO GAP FITS size=0x2020000 ... largest gap 20 MB". Layout 2 meanwhile keeps
+ * 2 x 8 GB for metadata. The page of the super page at pool offset X lies at region + X, and
+ * chrome_elf.dll's and libcef.dll's regular pools have 4 GB real, so a region's upper 4 GB are
+ * only reached by a pool that has already left its own reservation; no BeamNG log has the
+ * "PAST its real 4 GB" line of ios_sc2_note_commit.
+ *
+ * Nothing is taken on that reasoning alone: a half is given up only if no page in it is
+ * committed right now, and only at the moment a request of 1 GB or less would otherwise fail.
+ * libcef.dll's region goes first, chrome_elf.dll's at the next exhaustion. The half is really
+ * unmapped, so the kernel's own mappings (Metal's buffers) can use it too, not just Wine's.
+ * Both halves lie in libcef.dll's BackupRefPtr half, where raw_ptr would take a foreign
+ * pointer for its own; BeamNG runs with that feature off (MADEIRA_CHILD_ARGS). A pool that
+ * grows past 4 GB later fails that commit. virtual_mutex held. Returns 1 if room was made. */
+#define IOS_SC2_LEND_MAX 0x40000000ULL   /* larger requests are start-up probes that expect to fail */
+
+static NTSTATUS free_pages( struct file_view *view, char *base, size_t size );
+static void ios_va_occupant_trace( void *win_lo, void *win_hi, void *fail_addr, size_t want );
+static int ios_va_occupant_force;   /* one [va-occupant] report without its switch */
+
+static int ios_sc2_meta_lend( size_t want )
+{
+    static const int order[2] = { IOS_SC2_J2L, IOS_SC2_J2 };
+    static int on = -1;
+    static unsigned said;
+    unsigned i;
+
+    if (on < 0)
+    {
+        const char *e = getenv( "MADEIRA_SC2_META_LEND" );   /* 1: with env.MADEIRA_SC_PA_POOLS = 2, a full memory map gets the unused upper 4 GB of each Chromium metadata region (default 0) */
+        on = e && e[0] == '1' && !e[1];
+    }
+    if (!on || ios_sc_layout_mode != 2 || ios_sc2_rdr2 || want > IOS_SC2_LEND_MAX) return 0;
+
+    for (i = 0; i < 2; i++)
+    {
+        const int k = order[i];
+        const uint64_t base = ios_sc2_slots[k].base, lo = base + IOS_SC2_POOL_REAL;
+        const size_t n = IOS_SC2_MD_REAL - IOS_SC2_POOL_REAL;
+        int g;
+
+        if (ios_sc2_slots[k].size != IOS_SC2_MD_REAL) continue;   /* lent already */
+        if (!said)
+        {
+            /* once: who holds the furniture window at the moment it is full */
+            said = 1;
+            ios_va_occupant_force = 1;
+            ios_va_occupant_trace( (void *)(uintptr_t)IOS_SC2_FLOOR, (void *)(uintptr_t)IOS_SC2_J2_BASE,
+                                   (void *)(uintptr_t)IOS_SC2_FLOOR, want );
+            ios_va_occupant_force = 0;
+        }
+        if (ios_sc2_held & (1u << k))   /* no Chromium asked for it yet: our own native hold */
+        {
+            if (mach_vm_deallocate( mach_task_self(), lo, n ) != KERN_SUCCESS) continue;
+        }
+        else
+        {
+            struct file_view *view = find_view( (void *)(uintptr_t)lo, n );
+            BYTE vprot = 0;
+
+            if (!view || (uint64_t)(uintptr_t)view->base != base || view->size != IOS_SC2_MD_REAL ||
+                !is_view_valloc( view )) continue;
+            if (get_vprot_range_size( (char *)(uintptr_t)lo, n, VPROT_COMMITTED, &vprot ) != n ||
+                (vprot & VPROT_COMMITTED))
+            {
+                if (!(said & (2u << i)))
+                    dprintf( 2, "[sc2-meta-lend] %s: its upper 4 GB [0x%llx,0x%llx) are in use, not lent\n",
+                             ios_sc2_slots[k].what, (unsigned long long)lo, (unsigned long long)(lo + n) );
+                said |= 2u << i;
+                continue;
+            }
+            if (free_pages( view, (char *)(uintptr_t)lo, n )) continue;
+            pthread_mutex_lock( &ios_sc_grant_lock );
+            for (g = 0; g < ios_sc_grant_n; g++)
+                if (ios_sc_grants[g].view == base && ios_sc_grants[g].real == IOS_SC2_MD_REAL)
+                    ios_sc_grants[g].real = IOS_SC2_POOL_REAL;
+            pthread_mutex_unlock( &ios_sc_grant_lock );
+        }
+        ios_sc2_slots[k].size = IOS_SC2_POOL_REAL;   /* what a later hold or grant of this slot takes */
+        ios_va_release_note();
+        dprintf( 2, "[sc2-meta-lend] the memory map is full (request 0x%lx): [0x%llx,0x%llx) (4096 MB) of %s was never "
+                    "used and now belongs to the game (env.MADEIRA_SC2_META_LEND = 0 turns this off)\n",
+                 (unsigned long)want, (unsigned long long)lo, (unsigned long long)(lo + n), ios_sc2_slots[k].what );
+        return 1;
+    }
+    return 0;
+}
+
 /* Undo of ios_sc_pa_hold_arena when the arena could not be registered. */
 static void ios_sc_pa_drop_hold(void)
 {
@@ -20755,8 +21057,8 @@ static void ios_va_occupant_trace( void *win_lo, void *win_hi, void *fail_addr, 
     char first[200];
 
     if (on < 0) { const char *e = getenv( "MADEIRA_VA_OCCUPANT_TRACE" ); on = (e && e[0] == '1'); }
-    if (!on) return;
-    if (++n > 48 && (n % 256)) return;
+    if (!on && !ios_va_occupant_force) return;
+    if (++n > 48 && (n % 256) && !ios_va_occupant_force) return;
     if (!win_lo || win_hi <= win_lo) return;
 
     first[0] = 0;
@@ -23548,6 +23850,21 @@ static void ios_jit_mark_ec_ranges_for_copy(char *rw_image, char *jit_base, size
     }
 }
 
+/* child-ntdll-own: 1 when the table holds a copy of the module containing `module_addr` owned by `child_peb`. */
+int ios_jit_child_copy_present( void *module_addr, void *child_peb )
+{
+    uintptr_t a = (uintptr_t)module_addr;
+    int i;
+
+    for (i = 0; i < ios_jit_mapping_count; i++)
+    {
+        uintptr_t base = (uintptr_t)ios_jit_mappings[i].pe_base;
+        if (base && a >= base && a < base + ios_jit_mappings[i].size &&
+            ios_jit_mappings[i].owner_peb == child_peb) return 1;
+    }
+    return 0;
+}
+
 /* Copy the module containing `module_addr` into a fresh pool slot owned by
  * `child_peb`. Returns 0 on success. Idempotent per (module, child). */
 int ios_jit_copy_module_for_child(void *module_addr, void *child_peb)
@@ -23792,6 +24109,8 @@ int ios_jit_copy_module_for_child(void *module_addr, void *child_peb)
      * last (readers' match key) behind a barrier. */
     {
         int slot = -1, si;
+        unsigned char is_fex = ios_image_is_fex( m->pe_base, m->size );   /* reads the image: before the leaf lock */
+        int locked = ios_jit_map_slot_enter();   /* child-ntdll-own */
         for (si = 0; si < ios_jit_mapping_count; si++)
             if (!ios_jit_mappings[si].pe_base) { slot = si; break; }
         if (slot < 0) slot = ios_jit_mapping_count;
@@ -23799,7 +24118,7 @@ int ios_jit_copy_module_for_child(void *module_addr, void *child_peb)
         ios_jit_mappings[slot].machine_valid = 0;
         ios_jit_mappings[slot].hybrid_cached = 0;
         ios_jit_mappings[slot].hybrid_valid = 0;
-        ios_jit_mappings[slot].is_fex = ios_image_is_fex( m->pe_base, m->size );
+        ios_jit_mappings[slot].is_fex = is_fex;
         ios_jit_mappings[slot].jit_base = rx_dest;
         ios_jit_mappings[slot].unmapped = 0;
         ios_jit_mappings[slot].size = m->size;
@@ -23816,6 +24135,7 @@ int ios_jit_copy_module_for_child(void *module_addr, void *child_peb)
         __sync_synchronize();
         ios_jit_mappings[slot].pe_base = m->pe_base;
         if (slot == ios_jit_mapping_count) ios_jit_mapping_count++;
+        ios_jit_map_slot_leave( locked );
     }
 
     dprintf(2, "[child-ntdll] copied %p+0x%lx -> %p (pool+0x%lx) owner_peb=%p\n",
@@ -25595,6 +25915,7 @@ static NTSTATUS map_view_ex( struct file_view **view_ret, void *base, size_t siz
             }
             if (ptr == MAP_FAILED)
             {
+                if (errno == ENOMEM && ios_sc2_meta_lend( view_size )) continue;   /* [sc2-meta-lend]: 4 GB more, ask again */
                 ios_af_set( 3, errno, NULL, view_size );
                 status = (errno == ENOMEM) ? STATUS_NO_MEMORY : STATUS_INVALID_PARAMETER;
                 ERR( "anon mmap error %s, size %p, unix_prot %#x\n",
@@ -26347,6 +26668,22 @@ static inline uintptr_t ios_swap_band_hi( void )
 {
     return ios_swap_small_map() ? (uintptr_t)host_addr_space_limit : (uintptr_t)0x7c00000000ULL;
 }
+/* [sc2-arena-top-swap] env.MADEIRA_SC2_ARENA_TOP_SWAP = 1 (default off): the 4 GB that
+ * MADEIRA_SC2_ARENA_TOP_MB hands the game lie at 0x7d00000000, above the band the swap tier
+ * looks in, so whatever the game put there stayed in RAM on a phone that ends Madeira at
+ * 8 GB. With the switch a range wholly inside that part counts as the guest band. The FEX
+ * arena above it stays out (ios_swap_is_fexjit), and so does Oilpan's cage below it. */
+static int ios_swap_arena_top( uintptr_t b, size_t size )
+{
+    static int on = -1;
+    if (!ios_sc2_arena_top_live || b < ios_sc2_arena_lo) return 0;
+    if (on < 0)
+    {
+        const char *e = getenv( "MADEIRA_SC2_ARENA_TOP_SWAP" );   /* 1: game memory in the part env.MADEIRA_SC2_ARENA_TOP_MB hands over can go to the swap file (default 0) */
+        on = e && e[0] == '1' && !e[1];
+    }
+    return on && size <= ios_fex_arena_base_unix - b && b < ios_fex_arena_base_unix;
+}
 static int ios_swap_donor_only;   /* ml2200: the tier maps the donor pool only, no file */
 static void ios_swap_init( void )
 {
@@ -26954,7 +27291,7 @@ static int ios_swap_eligible( const void *base, size_t size, unsigned int vprot,
     if (ios_swap_fd < 0) return 0;
     if (!(vprot & VPROT_WRITE) || (vprot & (VPROT_EXEC | VPROT_WRITECOPY | VPROT_GUARD | VPROT_WRITEWATCH))) return 0;
     if (!view || !is_view_valloc( view ) || (view->protect & (SEC_FILE | SEC_IMAGE | SEC_RESERVE | VPROT_SYSTEM))) return 0;
-    if (b < ios_swap_band_lo() || b >= ios_swap_band_hi()) return 0;   /* the guest band only (swap-small-map: its own on a small map) */
+    if ((b < ios_swap_band_lo() || b >= ios_swap_band_hi()) && !ios_swap_arena_top( b, size )) return 0;   /* the guest band only (swap-small-map: its own on a small map) */
     if (ios_swap_small_map() && ios_swap_is_fexjit( b, size )) return 0;   /* the FEX arena and the JIT pool share a small map's band */
     if (size < ios_swap_min) return 0;   /* 8 MB unless madeira.cfg swap-min-mb (ml1257) */
     return 1;
@@ -27123,7 +27460,8 @@ static int ios_swap_why( const void *base, size_t size, unsigned int vprot, stru
         (view->protect & (SEC_FILE | SEC_IMAGE | SEC_RESERVE | VPROT_SYSTEM | VPROT_PLACEHOLDER |
                           VPROT_FREE_PLACEHOLDER | VPROT_ARM64EC | VPROT_WRITEWATCH))) return IOS_SW_VIEW;
     if (ios_swap_is_fexjit( b, size )) return IOS_SW_FEXJIT;
-    if (ios_swap_broad) { if (b + size > ios_swap_band_hi()) return IOS_SW_BAND; }   /* ml1257: FEX's band and above (swap-small-map: the map's end) */
+    if (ios_swap_arena_top( b, size )) ;   /* [sc2-arena-top-swap]: game memory */
+    else if (ios_swap_broad) { if (b + size > ios_swap_band_hi()) return IOS_SW_BAND; }   /* ml1257: FEX's band and above (swap-small-map: the map's end) */
     else if (!ios_swap_wide && (b < ios_swap_band_lo() || b >= ios_swap_band_hi())) return IOS_SW_BAND;
     if (size < ios_swap_min) return IOS_SW_SMALL;
     if (ios_swap_churny( size ) && !ios_swap_churn_exempt( b, size )) { ios_swap_churn_skips++; return IOS_SW_CHURN; }   /* ml1258 */
@@ -27610,7 +27948,7 @@ static int ios_swap_whole_resv( struct file_view *view, unsigned int vprot )
     { ios_swap_skip_bytes[IOS_SWK_VIEW] += view->size; return 0; }
     if (view->size < ios_swap_min) { ios_swap_skip_bytes[IOS_SWK_SMALL] += view->size; return 0; }
     if (view->size > ios_swap_resv_max) { ios_swap_skip_bytes[IOS_SWK_BIG] += view->size; return 0; }
-    if (ios_swap_is_fexjit( b, view->size ) || b + view->size > ios_swap_band_hi())
+    if (ios_swap_is_fexjit( b, view->size ) || (b + view->size > ios_swap_band_hi() && !ios_swap_arena_top( b, view->size )))
     { ios_swap_skip_bytes[IOS_SWK_FEXJIT] += view->size; return 0; }
     if (ios_swap_n && ios_swap_overlaps( view->base, view->size )) { ios_swap_skip_bytes[IOS_SWK_OVERLAP] += view->size; return 0; }
     if (ios_swap_churny( view->size ) && !ios_swap_churn_exempt( b, view->size ))   /* ml1258; ml2021: not beside/inside a 32-bit program */
@@ -35653,8 +35991,17 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
 #endif
             if (vprot & VPROT_WRITECOPY) status = STATUS_INVALID_PAGE_PROTECTION;
             else if (is_dos_memory) status = allocate_dos_memory( &view, vprot );
-            else status = map_view( &view, base, size, type, vprot, limit_low, limit_high,
-                                    align ? align - 1 : granularity_mask );
+            else
+            {
+#ifdef WINE_IOS
+                ios_exe_win_near_request = base && (type & MEM_RESERVE) && (vprot & VPROT_EXEC);
+#endif
+                status = map_view( &view, base, size, type, vprot, limit_low, limit_high,
+                                   align ? align - 1 : granularity_mask );
+#ifdef WINE_IOS
+                ios_exe_win_near_request = 0;
+#endif
+            }
 #ifdef WINE_IOS
             /* ml1310: no room for a whole big placeholder: its first step, the rest lazily */
             if (status == STATUS_NO_MEMORY && !base && !is_dos_memory && (vprot & VPROT_FREE_PLACEHOLDER) &&
@@ -36745,13 +37092,40 @@ static int ios_sc2_classify16( uint64_t size, uint64_t hint, unsigned held )
     return IOS_SC2_NONE;
 }
 
+/* sc2-pa32-align16 (Minecraft Dungeons II, 0.2.221 log): an older Chromium asks for its two PartitionAlloc pools as one
+ * 32 GB block on a SIXTEEN GB boundary ("[jumbo#3] size=0x800000000 hint=0x647c00000000", then "size=0xbffff0000" =
+ * 32 GB + 16 GB - 64 KB, PartitionAlloc's over-reserve for a 16 GB alignment). ios_sc2_classify takes a
+ * 32 GB ask as PartitionAlloc's only on a 32 GB boundary, so about half of these random hints would miss their slot, and
+ * after three misses chrome_elf.dll stops on its int3. env.MADEIRA_SC2_PA32_ALIGN16 = 1 (default off): such a hint is
+ * judged as if it were on the 32 GB boundary below it. The slots start on 32 GB boundaries, so the block given suits
+ * both. Once this process has both blocks the hint is left alone: a third such ask is Oilpan's (ios_sc2_classify). */
+static int ios_sc2_pa32_align16_on(void)
+{
+    static int cached = -1;
+    if (cached < 0)
+    {
+        const char *e = getenv( "MADEIRA_SC2_PA32_ALIGN16" );
+        cached = e && e[0] == '1' && !e[1];
+    }
+    return cached;
+}
+
+static uint64_t ios_sc2_pa32_hint( uint64_t size, uint64_t hint, int on, int both_mine )
+{
+    if (!on || both_mine || size != 0x800000000ULL || (hint & (0x800000000ULL - 1)) != 0x400000000ULL) return hint;
+    hint &= ~(0x800000000ULL - 1);
+    return hint ? hint : 0x800000000ULL;   /* 0 would read as "no hint" */
+}
+
 /* Layout 2: serve a CEF host's (SocialClubHelper.exe or env.MADEIRA_CEF_PA_EXES) jumbo request from its slot. Returns 0
  * when the request is not one of the layout's (the generic path takes it), 1
  * with *st (and *pick / *sz on success) when it was decided here. */
 static int ios_sc2_route( void *hint, SIZE_T size, ULONG type, ULONG protect, void **pick, SIZE_T *sz, NTSTATUS *st )
 {
     void *peb = ios_jit_current_peb();
-    int k = ios_sc2_classify( size, (uint64_t)(ULONG_PTR)hint, ios_sc2_held, ios_sc_grant_has( peb, IOS_SC2_E ),
+    uint64_t pa_hint = ios_sc2_pa32_hint( size, (uint64_t)(ULONG_PTR)hint, ios_sc2_pa32_align16_on(),
+                                          ios_sc_grant_has( peb, IOS_SC2_E ) && ios_sc_grant_has( peb, IOS_SC2_L ) );
+    int k = ios_sc2_classify( size, pa_hint, ios_sc2_held, ios_sc_grant_has( peb, IOS_SC2_E ),
                               ios_sc_grant_has( peb, IOS_SC2_L ), ios_sc_grant_has( peb, IOS_SC_K_CAGE ) );
     uint64_t base, report;
     void *p;
@@ -41566,6 +41940,19 @@ NTSTATUS WINAPI NtProtectVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T 
                                 ios_ec_hook_report( idx, (const unsigned char *)pe_start + lo,
                                     (const unsigned char *)ios_jit_rw_base_global + pool_offset + lo, hi - lo );
                         }
+                    }
+
+                    /* [x64-hook-mirror]: ntdll only, and only the bytes the caller asked for */
+                    if (ios_x64_hook_mirror_enabled())
+                    {
+                        const struct ios_ntdll_funcs *funcs = ios_cur_ntdll_funcs();
+                        uintptr_t entry = (uintptr_t)ios_jit_reverse_translate_addr( funcs ? funcs->KiUserExceptionDispatcher
+                                                                                           : pKiUserExceptionDispatcher );
+                        uintptr_t asked = (uintptr_t)ios_jit_reverse_translate_addr( ios_patch_requested );
+                        if (entry >= pe_start && entry < pe_end && asked >= rgn_start && asked < rgn_end)
+                            ios_x64_hook_mirror( (const unsigned char *)pe_start, pe_end - pe_start,
+                                                 (unsigned char *)ios_jit_rw_base_global + pool_offset,
+                                                 asked - pe_start, ios_patch_length );
                     }
 
                     /* Determine .text section bounds within THIS region */

@@ -435,13 +435,15 @@ enum StikJITHelper {
     /// Known limit: one file-system call that never returns still holds the walk (the
     /// UI stays live; the log's last line is then "exe-window walk starting").
     /// Touches no shared state, so it may run off the main thread.
-    static func fixedBaseWindowWalk(in folder: URL, limited: Bool) -> (need: (mb: Int, exe: String)?, summary: String) {
+    /// `main`: the largest 64-bit exe, when it is a fixed-base one ([fixed-base-check]).
+    static func fixedBaseWindowWalk(in folder: URL, limited: Bool) -> (need: (mb: Int, exe: String)?, summary: String, main: FixedBaseProgram?) {
         let winBase: UInt64 = 0x140000000, ceiling: UInt64 = 0x180000000
         guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil,
                                                           options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
-            return (need: nil, summary: "folder could not be opened")
+            return (need: nil, summary: "folder could not be opened", main: nil)
         }
         var best: (end: UInt64, exe: String)? = nil
+        var largest: (bytes: Int, program: FixedBaseProgram?)? = nil
         var seen = 0
         var entries = 0
         var stopped = "end of folder"
@@ -460,30 +462,103 @@ enum StikJITHelper {
             let head = (try? fh.read(upToCount: 4096)) ?? Data()
             try? fh.close()
             let b = [UInt8](head)
-            func u16(_ o: Int) -> UInt64 { o >= 0 && o + 2 <= b.count ? UInt64(b[o]) | UInt64(b[o + 1]) << 8 : 0 }
-            func u32(_ o: Int) -> UInt64 { u16(o) | u16(o + 2) << 16 }
-            func u64(_ o: Int) -> UInt64 { u32(o) | u32(o + 4) << 32 }
-            guard b.count >= 0x40, b[0] == 0x4d, b[1] == 0x5a else { continue }
-            let pe = Int(u32(0x3c))
-            guard pe > 0, pe + 24 + 160 <= b.count, u32(pe) == 0x4550 else { continue }
-            let characteristics = u16(pe + 22)
-            let opt = pe + 24
-            guard u16(opt) == 0x20b else { continue }              // PE32+ only
-            let imageBase = u64(opt + 24)
-            let sizeOfImage = u32(opt + 56)
-            let relocSize = u32(opt + 112 + 5 * 8 + 4)
-            guard characteristics & 0x1 != 0 || relocSize == 0 else { continue }
-            guard imageBase >= winBase, imageBase < ceiling else { continue }
-            let end = imageBase + sizeOfImage
+            guard let image = peImage64(b) else { continue }
+            let span = image.fixed && image.base >= winBase && image.base < ceiling
+                ? FixedBaseProgram(exe: url.lastPathComponent, base: UInt(image.base), end: UInt(image.end)) : nil
+            let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            if bytes > (largest?.bytes ?? 0) { largest = (bytes: bytes, program: span) }
+            guard span != nil else { continue }
+            let end = image.end
             if end > winBase + (128 << 20) && end > (best?.end ?? 0) {
                 best = (end: end, exe: url.lastPathComponent)
             }
         }
         let summary = "entries=\(entries) exes=\(min(seen, 256)) stopped=\(seen > 256 ? "exe limit 256" : stopped)"
             + (best == nil && stopped != "end of folder" ? " (stopped early: a fixed-base exe after this point is not seen; set exe-window-mb by hand if the game needs it)" : "")
-        guard let found = best else { return (need: nil, summary: summary) }
+        guard let found = best else { return (need: nil, summary: summary, main: largest?.program) }
         let mb = Int((found.end - winBase + (16 << 20) - 1) >> 24) * 16
-        return (need: (mb: mb, exe: found.exe), summary: summary)
+        return (need: (mb: mb, exe: found.exe), summary: summary, main: largest?.program)
+    }
+
+    /// A 64-bit exe that can only load at its own address (relocations stripped, or none).
+    struct FixedBaseProgram: Equatable, Sendable { var exe: String; var base: UInt; var end: UInt }
+
+    /// The load address of a 64-bit exe from the first 4KB of its file, and whether it can load
+    /// only there. nil when it is not a 64-bit PE image.
+    static func peImage64(_ b: [UInt8]) -> (base: UInt64, end: UInt64, fixed: Bool)? {
+        func u16(_ o: Int) -> UInt64 { o >= 0 && o + 2 <= b.count ? UInt64(b[o]) | UInt64(b[o + 1]) << 8 : 0 }
+        func u32(_ o: Int) -> UInt64 { u16(o) | u16(o + 2) << 16 }
+        func u64(_ o: Int) -> UInt64 { u32(o) | u32(o + 4) << 32 }
+        guard b.count >= 0x40, b[0] == 0x4d, b[1] == 0x5a else { return nil }
+        let pe = Int(u32(0x3c))
+        guard pe > 0, pe + 24 + 160 <= b.count, u32(pe) == 0x4550 else { return nil }
+        let opt = pe + 24
+        guard u16(opt) == 0x20b else { return nil }              // PE32+ only
+        let base = u64(opt + 24)
+        let end = base.addingReportingOverflow(u32(opt + 56))
+        guard !end.overflow else { return nil }
+        return (base: base, end: end.partialValue, fixed: u16(pe + 22) & 0x1 != 0 || u32(opt + 112 + 5 * 8 + 4) == 0)
+    }
+
+    // MARK: - [fixed-base-check] is a game's one possible address free in this app run?
+    //
+    // iOS puts the app's own memory heap at a random place each time Madeira opens. In 14 of 393 full
+    // player logs (Dec 2026) it began inside [0x140000000, +128MB), and in others inside the larger range a
+    // big exe needs (FF Resonance, Project DIVA, Black Ops III). It is there before any of our code runs and
+    // cannot be moved, so the game's program ended with "failed to create main module ... c0000018" in that
+    // app run, whatever its settings. The next app run usually has the address free: Sonic X Shadow
+    // Generations (0.2.221) failed at 20:41:34 and had it at 20:42:33 on the same model of iPhone.
+    // Off: env.MADEIRA_FIXED_BASE_CHECK = 0.
+
+    enum FixedBaseVerdict: Equatable { case free, reopen(at: UInt), never(at: UInt) }
+
+    /// `mapped`: what is mapped now, in address order, without Madeira's own holds. `windowHeld`: the
+    /// 128MB at 0x140000000 were held at image load. Without that hold, Steam's helper (dockhost.exe, same
+    /// preferred address) takes the address before the game's program starts, so a Dock start fails even
+    /// when the program's own range is free (Hard Reset Redux). The main thread's stack (VM tag 30) is there
+    /// in every app run, so opening Madeira again does not help a program that reaches it.
+    static func fixedBaseVerdict(_ program: FixedBaseProgram, mapped: [(base: UInt, size: UInt, tag: UInt32)],
+                                 windowHeld: Bool, dock: Bool) -> FixedBaseVerdict {
+        let hits = mapped.filter { $0.base < program.end && $0.base + $0.size > program.base }
+        if let stack = hits.first(where: { $0.tag == 30 }) { return .never(at: stack.base) }
+        if let first = hits.first { return .reopen(at: first.base) }
+        return dock && !windowHeld && program.base < 0x148000000 ? .reopen(at: 0x140000000) : .free
+    }
+
+    /// The verdict for this app run, before a session starts (the holds of image load are still in place).
+    static func fixedBaseVerdict(_ program: FixedBaseProgram, dock: Bool) -> FixedBaseVerdict {
+        let holds: [(UInt, UInt)] = [(UInt(madeira_early_window_base), UInt(madeira_early_window_size)),
+                                     (UInt(madeira_early_pool_base), UInt(madeira_early_pool_size)),
+                                     (UInt(madeira_early_poolb_base), UInt(madeira_early_poolb_size))].filter { $0.1 > 0 }
+        var mapped: [(base: UInt, size: UInt, tag: UInt32)] = []
+        var at = vm_address_t(program.base)
+        while at < vm_address_t(program.end) {
+            var size: vm_size_t = 0
+            var depth: natural_t = 0
+            var info = vm_region_submap_info_data_64_t()
+            var count = mach_msg_type_number_t(MemoryLayout<vm_region_submap_info_data_64_t>.size / MemoryLayout<Int32>.size)
+            let kr = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: Int32.self, capacity: Int(count)) {
+                    vm_region_recurse_64(mach_task_self_, &at, &size, &depth, $0, &count)
+                }
+            }
+            guard kr == KERN_SUCCESS, size > 0, at < vm_address_t(program.end) else { break }
+            let base = UInt(at), end = UInt(at) + UInt(size)
+            if !holds.contains(where: { base >= $0.0 && end <= $0.0 + $0.1 }) {
+                mapped.append((base: base, size: UInt(size), tag: info.user_tag))
+            }
+            at += vm_address_t(size)
+        }
+        return fixedBaseVerdict(program, mapped: mapped, windowHeld: madeira_early_window_base != 0, dock: dock)
+    }
+
+    /// The fixed-base program at `url`, nil when it can load anywhere (or cannot be read).
+    static func fixedBaseProgram(at url: URL) -> FixedBaseProgram? {
+        guard url.pathExtension.lowercased() == "exe", let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+        guard let image = peImage64([UInt8]((try? fh.read(upToCount: 4096)) ?? Data())), image.fixed,
+              image.base >= 0x140000000, image.base < 0x180000000 else { return nil }
+        return FixedBaseProgram(exe: url.lastPathComponent, base: UInt(image.base), end: UInt(image.end))
     }
 
     /// Allocate a JIT memory pool via BRK #0xf00d WITHOUT detaching the debugger.
@@ -1228,12 +1303,15 @@ enum StikJITHelper {
         // region B must be taken now. Otherwise fall back to the single-region pool the
         // census would have made (pairSingle), as if pool-pair were off.
         poolMid = nil   // pool-mid: set only by takeSecondRegion (here for pool-pair, or below)
+        let topup = poolTopupOn && !contiguousOnly
+        strayLow = nil  // pool-stray-keep: set only by the pool-pair call below, used or given back by takeLowRegion
         var pairSecond: (base: vm_address_t, size: vm_address_t)? = nil
         if let pa = pairA, let p = rxPtrOpt {
             let got = vm_address_t(bitPattern: p)
             if got == pa.base {
                 pairSecond = takeSecondRegion(above: got + vm_address_t(poolSize), want: requestedPoolSize - poolSize, pageFit: pageFit,
-                                              exeWindow: (exeWinBase, exeWinSize), gapMayHoldWindow: pairBelow)
+                                              exeWindow: (exeWinBase, exeWinSize), gapMayHoldWindow: pairBelow,
+                                              keepStray: poolStrayKeepOn && poolLowOn && !pairBelow)
             }
             if let second = pairSecond {
                 let midNote = poolMid.map { String(format: ", region M 0x%lx+%luMB (pool-mid)", Int($0.base), Int($0.size >> 20)) } ?? ""
@@ -1249,7 +1327,10 @@ enum StikJITHelper {
                     + "\(pairSingle >> 20)MB pool", level: .error)
                 // pool-pair-below: when A sits at its run and only B was not taken, A alone is as large as the single
                 // run (the same run), and the replacement request would have to fit around A: keep A, B stays refused.
-                if pairSingle > poolSize && !(pairBelow && got == pa.base) {
+                // pool-stray-keep: likewise when B was kept for region C (it sits where the single pool would go).
+                if strayLow != nil {
+                    LogStore.shared.log("[pool-stray-keep] keeping region A alone; no single-region request")
+                } else if pairSingle > poolSize && !(pairBelow && got == pa.base) {
                     // A region that missed A's run may sit in the hole the single pool
                     // needs: give it back first. Region A at its run stays held until the
                     // replacement is good (it cannot be in the way: it is above the window).
@@ -1443,11 +1524,29 @@ enum StikJITHelper {
         // copies. `pool-low-margin` MB (128 by default) of the run stay free for the
         // children's relocatable main exes. Costs C's size in footprint, like region B.
         poolLow = nil
-        let lowValue = (MadeiraConfig.gameValue("pool-low") ?? MadeiraConfig.get("pool-low") ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var lowRegion: (base: vm_address_t, size: vm_address_t)? = nil
-        if ["1", "on", "true", "yes"].contains(lowValue) {
+        var topupNoB = false     // pool-topup: region B was refused twice and region C stands in for it
+        if poolLowOn {
             lowRegion = takeLowRegion(poolRx: rxAddrV, exeWindow: (exeWinBase, exeWinSize), pageFit: pageFit)
+        } else if topup && ["1", "on", "true", "yes"].contains(splitValue) && poolSize < requestedPoolSize
+                    && rxAddrV >= exeWinBase + exeWinSize {
+            // [pool-topup] region B first (as the split below would take it), so that what is still missing is known;
+            // region C then gets that much and no more: the total never passes the size that was asked for.
+            if pairSecond == nil {
+                pairSecond = takeSecondRegion(above: rxAddrV + vm_address_t(poolSize), want: requestedPoolSize - poolSize,
+                                              pageFit: pageFit, exeWindow: (exeWinBase, exeWinSize))
+            }
+            let have = poolSize + Int(pairSecond?.size ?? 0) + Int(poolMid?.size ?? 0)
+            let missing = topupMissing(asked: requestedPoolSize, have: have)
+            LogStore.shared.log("[pool-topup] rev=pool-topup-1 \(have >> 20)MB of the \(requestedPoolSize >> 20)MB asked for is placed"
+                + (poolMid.map { " (\(Int($0.size) >> 20)MB of it between the regions)" } ?? "")
+                + (missing > 0 ? "; asking for up to \(missing >> 20)MB below the window" : "; nothing more to add")
+                + " (env.MADEIRA_POOL_TOPUP = 0 turns this off)")
+            topupNoB = pairSecond == nil
+            if missing > 0 && !poolLowRefused {
+                lowRegion = takeLowRegion(poolRx: rxAddrV, exeWindow: (exeWinBase, exeWinSize), pageFit: pageFit,
+                                          atMost: vm_address_t(missing))
+            }
         }
         // Region C is taken and its alias failed: give it back, the pool works as without it.
         func dropLowRegion(_ why: String) {
@@ -1494,6 +1593,8 @@ enum StikJITHelper {
         if ["1", "on", "true", "yes"].contains(splitValue) {
             if poolSize >= requestedPoolSize {
                 LogStore.shared.log("[pool-split] the pool got its full \(poolSize >> 20)MB in one region — no split needed")
+            } else if topupNoB && lowRegion != nil {
+                LogStore.shared.log("[pool-topup] no region B: the pool above the window stays \(poolSize >> 20)MB, region C holds the code buffers")
             } else if let second = pairSecond ?? takeSecondRegion(above: rxAddrV + vm_address_t(poolSize), want: requestedPoolSize - poolSize, pageFit: pageFit,
                                                                   exeWindow: (exeWinBase, exeWinSize)) {
                 if pageFit {
@@ -1855,6 +1956,62 @@ enum StikJITHelper {
             + "(env.MADEIRA_EXE_WINDOW_SHORT = 0 turns this off)", level: .success)
     }
 
+    /// `pool-low = 1` in the game's own file or in madeira.cfg (region C, see POOL-LOW in allocatePool).
+    private static var poolLowOn: Bool {
+        ["1", "on", "true", "yes"].contains((MadeiraConfig.gameValue("pool-low") ?? MadeiraConfig.get("pool-low") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// [pool-stray-keep] env.MADEIRA_POOL_STRAY_KEEP = 1 (off by default; on for Cyberpunk 2077). When region B lands
+    /// below the executable window instead of in its run, "released (kr=0)" frees nothing: the very next census still
+    /// shows the range as taken. Five of five player launches with pool-low, for example Cyberpunk 2077 on 0.2.229
+    /// (iPhone): B = [0x124c8c000,0x134ce0000) released at 12:51:02.668, and at .678 "[pool-low] free runs below the
+    /// window: 0x134ce0000+179MB ... no region C" -- the free run starts at the exact byte where B ended. XNU leaves a
+    /// permanent map entry in place without access and still returns KERN_SUCCESS (vm_map_delete); that this is why is
+    /// unproven. So 240-331 MB of prepared executable memory was lost, region C with it, and the pool then ran out
+    /// ("[jit-pool] EXHAUSTED"). With the switch on:
+    ///   1. the lower runs are plugged again until none is left that could take B (a run that another thread
+    ///      maps into between the census and the plug is refused, and first-fit then takes it);
+    ///   2. a B that still lands below the window is kept and becomes region C.
+    private static var poolStrayKeepOn: Bool {
+        ProcessInfo.processInfo.environment["MADEIRA_POOL_STRAY_KEEP"] == "1"
+    }
+    /// [pool-topup] env.MADEIRA_POOL_TOPUP = 1 (off by default; on for the games it was written for). 463 player launches
+    /// that asked for 848 MB or more (builds 209 to 229): 351 got 848 MB or more and 2 of them ran out ("[jit-pool]
+    /// EXHAUSTED"); 112 got less and 14 ran out. What cut the short ones: a 16 KB libmalloc block at +0x1d00000 of a
+    /// 32 MB step above the window, there before any of our code runs (45 launches), a program window widened to
+    /// 336 to 528 MB (18), or region B landing below the window. In most a free run of 200 to 500 MB was left over.
+    /// With the switch on and a split pool shorter than asked:
+    ///   1. the free run between regions A and B becomes region M, as with `pool-mid = 1` (`pool-mid = 0` still wins);
+    ///   2. what is then still missing, 96 MB or more, is taken below the window as region C, as with `pool-low = 1`
+    ///      but never more than is missing, so the pool costs no more memory than one that fitted.
+    /// A game with its own `pool-low = 1` keeps that behaviour. `pool-low = 0` in its config turns part 2 off.
+    private static var poolTopupOn: Bool {
+        ProcessInfo.processInfo.environment["MADEIRA_POOL_TOPUP"] == "1"
+    }
+
+    /// [pool-topup] an explicit `pool-low = 0` (the game's own file or madeira.cfg): no region C.
+    private static var poolLowRefused: Bool {
+        ["0", "off", "false", "no"].contains((MadeiraConfig.gameValue("pool-low") ?? MadeiraConfig.get("pool-low") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// [pool-topup] how much region C may add, in whole 16 MB steps: 0 when less than 96 MB is missing.
+    static func topupMissing(asked: Int, have: Int) -> Int {
+        let missing = asked - have
+        return missing >= 96 << 20 ? missing & ~((16 << 20) - 1) : 0
+    }
+    private static var strayLow: (base: vm_address_t, size: vm_address_t)? = nil
+
+    /// The lowest address the pool or region C may use (mode A, see allocatePool).
+    private static let lowRegionFloor: vm_address_t = 0x119000000
+
+    /// [pool-stray-keep] may a region B that landed at [base, base + size) serve as region C? Whole, 64 MB or more,
+    /// above the low floor and below both the executable window and the pool.
+    static func strayFitsLow(base: UInt, size: UInt, floor: UInt, window: UInt, pool: UInt) -> Bool {
+        size >= 64 << 20 && base >= floor && base < window && size <= window - base && window <= pool
+    }
+
     /// madeira-bcd split pool: the second debugger region. It is the largest free
     /// run between the first region and the dyld shared region (0x180000000), at
     /// most `want` (rounded up to 16MB by default, down to 16KB with page-fit)
@@ -1866,7 +2023,7 @@ enum StikJITHelper {
     /// when no run qualifies or the region landed anywhere else.
     private static func takeSecondRegion(above aEnd: vm_address_t, want: Int, pageFit: Bool,
                                          exeWindow: (base: vm_address_t, size: vm_address_t),
-                                         gapMayHoldWindow: Bool = false)
+                                         gapMayHoldWindow: Bool = false, keepStray: Bool = false)
         -> (base: vm_address_t, size: vm_address_t)? {
         guard want > 0 else { return nil }
         let ceiling: vm_address_t = 0x180000000           // SHARED_REGION_BASE_ARM64
@@ -1896,6 +2053,25 @@ enum StikJITHelper {
                 if a == h.base { plugs.append((a, vm_size_t(h.size))) } else { vm_deallocate(mach_task_self_, a, vm_size_t(h.size)) }
             }
         }
+        if poolStrayKeepOn {   // [pool-stray-keep] plug what the round above missed, a few times at most
+            var rounds = 0
+            var left = freeRuns(0x100000000, best.base, minSize: size)
+            let missed = left.map { String(format: "0x%lx+%luMB", Int($0.base), Int($0.size >> 20)) }.joined(separator: " ")
+            while !left.isEmpty && rounds < 8 {
+                rounds += 1
+                for h in left {
+                    var a = h.base
+                    if vm_allocate(mach_task_self_, &a, vm_size_t(h.size), 0 /* VM_FLAGS_FIXED */) == KERN_SUCCESS {
+                        if a == h.base { plugs.append((a, vm_size_t(h.size))) } else { vm_deallocate(mach_task_self_, a, vm_size_t(h.size)) }
+                    }
+                }
+                left = freeRuns(0x100000000, best.base, minSize: size)
+            }
+            if rounds > 0 {
+                LogStore.shared.log("[pool-stray-keep] rev=pool-stray-keep-1 \(missed) could still take the \(size >> 20)MB second region after "
+                    + "the first plugs; \(rounds) more round(s), \(left.count) left (env.MADEIRA_POOL_STRAY_KEEP = 0 turns this off)")
+            }
+        }
         let got = jit26_prepare_region(nil, Int(size))
         for (a, sz) in plugs { vm_deallocate(mach_task_self_, a, sz) }
         guard let p = got, p != UnsafeMutableRawPointer(bitPattern: 0) else {
@@ -1905,6 +2081,14 @@ enum StikJITHelper {
         }
         let b = vm_address_t(bitPattern: p)
         if b < aEnd || b + size > ceiling || (!gapMayHoldWindow && aEnd < exeWindow.base + exeWindow.size && b > exeWindow.base) {
+            if keepStray && strayFitsLow(base: UInt(b), size: UInt(size), floor: UInt(lowRegionFloor),
+                                         window: UInt(exeWindow.base), pool: UInt(aEnd)) {
+                strayLow = (b, size)
+                LogStore.shared.log(String(format: "[pool-stray-keep] rev=pool-stray-keep-1 the second region landed at 0x%lx+%luMB, below "
+                    + "the window, not in the run at 0x%lx -- kept for region C (env.MADEIRA_POOL_STRAY_KEEP = 0 turns this off)",
+                    Int(b), Int(size >> 20), Int(best.base)))
+                return nil
+            }
             let dkr = vm_deallocate(mach_task_self_, b, vm_size_t(size))
             LogStore.shared.log(String(format: "[pool-split] the second region landed at 0x%lx, not in the run at 0x%lx — "
                 + "released (kr=%d); the pool stays one region", Int(b), Int(best.base), dkr), level: .error)
@@ -1917,7 +2101,7 @@ enum StikJITHelper {
         let midText = (MadeiraConfig.gameValue("pool-mid") ?? MadeiraConfig.get("pool-mid") ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let midBudget = want - Int(size)
-        if ["1", "on", "true", "yes"].contains(midText) && midBudget >= 64 << 20,
+        if (["1", "on", "true", "yes"].contains(midText) || (midText.isEmpty && poolTopupOn)) && midBudget >= 64 << 20,
            let run = freeRuns(aEnd, b, minSize: 64 << 20).max(by: { $0.size < $1.size }) {
             let msize = poolRunSize(available: run.size, wanted: vm_address_t(midBudget), pageFit: pageFit)
             if msize >= 64 << 20 {
@@ -1982,13 +2166,26 @@ enum StikJITHelper {
     /// when no run qualifies or the region landed anywhere else.
     private static func takeLowRegion(poolRx: vm_address_t,
                                       exeWindow: (base: vm_address_t, size: vm_address_t),
-                                      pageFit: Bool)
+                                      pageFit: Bool, atMost: vm_address_t = .max)
         -> (base: vm_address_t, size: vm_address_t)? {
-        let lowFloor: vm_address_t = 0x119000000            // the pool's own low bound (mode A, see above)
+        let lowFloor = lowRegionFloor                       // the pool's own low bound (mode A, see above)
         let marginText = (MadeiraConfig.gameValue("pool-low-margin") ?? MadeiraConfig.get("pool-low-margin") ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let marginMB = max(0, min(Int(marginText) ?? 128, 4096))
         let margin = vm_address_t(marginMB) << 20
+        // [pool-stray-keep] a region B that landed below the window is already prepared, and its range does not come
+        // back when it is released: it is region C. No margin is kept (its bottom cannot be given back either).
+        if let stray = strayLow {
+            strayLow = nil
+            if strayFitsLow(base: UInt(stray.base), size: UInt(stray.size), floor: UInt(lowFloor),
+                            window: UInt(exeWindow.base), pool: UInt(poolRx)) {
+                LogStore.shared.log(String(format: "[pool-stray-keep] region C 0x%lx+%luMB = the second region that landed below the window",
+                                           Int(stray.base), Int(stray.size >> 20)), level: .success)
+                return stray
+            }
+            let dkr = vm_deallocate(mach_task_self_, stray.base, vm_size_t(stray.size))
+            LogStore.shared.log("[pool-stray-keep] the kept region does not fit below the pool -- released (kr=\(dkr))", level: .error)
+        }
         guard poolRx >= exeWindow.base + exeWindow.size else {
             LogStore.shared.log(String(format: "[pool-low] the pool starts at 0x%lx, not above the executable window -- "
                 + "no region C (the free run below the window is the pool's own)", Int(poolRx)), level: .error)
@@ -2003,7 +2200,8 @@ enum StikJITHelper {
         let fits = runs.map { r -> (run: (base: vm_address_t, size: vm_address_t), keep: vm_address_t, size: vm_address_t) in
             let keep = ownMargin(r)
             let available = r.size > keep ? r.size - keep : 0
-            return (r, keep, poolRunSize(available: available, wanted: available, pageFit: pageFit))
+            let wanted = min(available, atMost)              // pool-topup: no more than the pool still lacks
+            return (r, keep, poolRunSize(available: available, wanted: wanted, pageFit: pageFit))
         }
         let pick = fits.max(by: { $0.size < $1.size })
         let best = pick?.run

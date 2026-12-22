@@ -1,7 +1,7 @@
-Source for: Madeira 0.2.231 public-id IPA (build 231 = 230 plus 54 queued fixes (internal build); includes AGPL-3.0 (MetalSharp-Wine, MetalVulkan by BOR1NG) and GPL-3.0 (Alloy by Flake, BCD) code)
-Made: 2026-12-22 09:15 MST
+Source for: Madeira 0.2.232 public-id IPA (build 232 = 230 plus 41 queued fix folders (internal build); includes AGPL-3.0 (MetalSharp-Wine, MetalVulkan by BOR1NG) and GPL-3.0 (Alloy by Flake, BCD) code)
+Made: 2026-12-22 12:23 MST
 
-Madeira: branch test/build-231, commit d0be4bfd3028ab88c748b1fbf7ed67adf152611b
+Madeira: branch test/build-232, commit 0422452e4e1264c074d21bf21359165d747816ad
 Submodules (commit, path):
    a43e0b919bf0d44ce4e5e30fee50b436db56da0a FEX (FEX-2611.1-212-ga43e0b919)
    b3fb4b9feafcd8d91c5cb510a4775143fdbef02f FEX/External/Catch2 (b3fb4b9)
@@ -23,12 +23,13 @@ Submodules (commit, path):
    d08488fcc82eef313b0464db37d2955709691e94 dxmt/external/nvapi (d08488f)
    9df86f2341616ef1888ae59919feaa6d4fad693d dxmt/include/native/directx (heads/main)
    9ce5d634fd7c72ad32292d007d533de84beb6a56 madeira-dock (remotes/fork/claude/tree-215)
-   4c2d10d8520bad692a9b6d78ad371f330723c8e5 wine (heads/test/wine-231)
+   2be00d66f4bae57d05a361f2c6f5955e02686665 wine (heads/test/wine-232)
 
 The files here are the working tree the IPA was built from, so they include these local
 changes on top of the commits above (diffs in local-changes/):
    m FEX
    M app/Madeira/aarch64-windows/explorer.exe
+   M build/bcd-recommendations/held.tsv
    M build/gnutls-ios/build.sh
    M build/luajit-x64/build.sh
    M build/wineserver/build.sh
@@ -38,17 +39,18 @@ changes on top of the commits above (diffs in local-changes/):
    M tools/build/build-wine.sh
   ?? .apply-delta-0.2.187-done
   ?? app/DerivedData-uisim/
+  ?? app/Madeira/opencl/
   ?? apply-delta-0.2.187.log
   ?? dist/
 
-Madeira patch stacks applied in the FEX and madeira-dock folders as built: build/fex-patches (67), build/dock-patches (17), build/dxmt-patches in dxmt (26).
+Madeira patch stacks applied in the FEX and madeira-dock folders as built: build/fex-patches (72), build/dock-patches (17), build/dxmt-patches in dxmt (28).
 Left out: built libraries/DLLs/IPAs, FEX prebuilt test binaries, the private Get Help key.
 MoltenVK in the IPA comes from the official Madeira 0.2.0 release IPA (Apache-2.0).
 KosmicKrisp = Mesa 26.3.1 (upstream tarball) plus build/mesa-ios/patches.
 app/Madeira/d3d12/libmetalirconverter-4.0.3.dylib is Apple's Metal Shader Converter library (its licence is beside it, not GPL source).
 build-shims/ holds the scripts used to cross-build on Linux (WSL) with xtool.
 
-How this branch is laid out (same as source/0.2.221 and source/0.2.230): FEX, dxmt and madeira-dock are submodule pointers to the commits listed above.
+How this branch is laid out (same as source/0.2.221 and source/0.2.231): FEX, dxmt and madeira-dock are submodule pointers to the commits listed above.
 wine is a pointer to d989f6dd6b5473fa3326cec0b9d7bcab2bc9aa12 (camhoc/wine, branch madeira-0.2.221); the Wine commits up to
-4c2d10d8520bad692a9b6d78ad371f330723c8e5 (test/wine-231) are not on GitHub, so they are in local-changes-0.2.231/wine.diff.
-Apply it inside wine/ with: git apply ../local-changes-0.2.231/wine.diff
+2be00d66f4bae57d05a361f2c6f5955e02686665 (test/wine-232) are not on GitHub, so they are in local-changes-0.2.232/wine.diff.
+Apply it inside wine/ with: git apply ../local-changes-0.2.232/wine.diff

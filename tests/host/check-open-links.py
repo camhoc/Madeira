@@ -36,12 +36,12 @@ static int ios_image_name_is( const WCHAR *image, int image_len, const char *nam
 static char logbuf[4096];
 static int dprintf_( int fd, const char *f, ... ) { va_list a; va_start( a, f ); int r = vsnprintf( logbuf + strlen(logbuf), sizeof(logbuf) - strlen(logbuf), f, a ); va_end( a ); return r; }
 #define dprintf dprintf_
-static char handed[2048];
+static char handed[9000];
 void wine_open_link_requested( const char *url ) { strcpy( handed, url ); }
 static void w( WCHAR *d, const char *s ) { while ((*d++ = (unsigned char)*s++)); }
 static int run( const char *image, const char *cmd )
 {
-    WCHAR im[256], cm[2048]; PARAMS pp, *params = &pp;
+    WCHAR im[256], cm[12000]; PARAMS pp, *params = &pp;
     w( im, image ); w( cm, cmd );
     pp.ImagePathName.Buffer = im; pp.ImagePathName.Length = (unsigned short)(strlen( image ) * 2);
     pp.CommandLine.Buffer = cm; pp.CommandLine.Length = (unsigned short)(strlen( cmd ) * 2);
@@ -71,7 +71,11 @@ int main( int argc, char **argv )
     CASE( "C:\\windows\\system32\\winebrowser.exe", "winebrowser.exe https://example.com/", 0, "" );
     setenv( "MADEIRA_OPEN_LINKS", "1", 1 );
     CASE( "C:\\windows\\system32\\winebrowser.exe", "winebrowser.exe https://example.com/", 1, "https://example.com/" );
-    { char longcmd[3000] = "winebrowser.exe https://example.com/"; int i = strlen( longcmd ); while (i < 1500) longcmd[i++] = 'a'; longcmd[i] = 0;
+    /* roblox-browser-signin: a sign-in address is longer than the 1023 characters that were the limit */
+    { char longcmd[10000] = "winebrowser.exe https://example.com/"; int i = strlen( longcmd ); while (i < 5000) longcmd[i++] = 'a'; longcmd[i] = 0;
+      CASE( "C:\\windows\\system32\\winebrowser.exe", longcmd, 1, longcmd + 16 );
+      while (i < 9000) longcmd[i++] = 'a';
+      longcmd[i] = 0;
       CASE( "C:\\windows\\system32\\winebrowser.exe", longcmd, 0, "" ); }
     setenv( "MADEIRA_SPAWN_BLOCK", "foo.exe;WineBrowser", 1 );
     CASE( "C:\\windows\\system32\\winebrowser.exe", "winebrowser.exe https://example.com/", 0, "" );

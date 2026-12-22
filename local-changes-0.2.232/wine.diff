@@ -962,7 +962,7 @@ index 80f4b465214..6ba5c9d0f01 100644
                  if (SUCCEEDED(hr))
                  {
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
-index 38be4e2f650..cc7b0cf64be 100644
+index 38be4e2f650..9883b10bdf0 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
 @@ -1405,6 +1405,45 @@ static BOOL arm64ec_iat_is_exported_x64( HMODULE module, const IMAGE_THUNK_DATA
@@ -1071,19 +1071,141 @@ index 38be4e2f650..cc7b0cf64be 100644
  #endif
      tls_dirs[i] = *dir;
      {
+@@ -3740,6 +3818,81 @@ static NTSTATUS get_dll_load_path_search_flags( LPCWSTR module, DWORD flags, WCH
+ }
+ 
+ 
++#ifdef __arm64ec__
++/* [x64-hook-mirror] env.MADEIRA_X64_HOOK_MIRROR = 1 (per game, off by default): see ios_x64_hook_mirror() in
++ * build/ntdll-unix/virtual_ios.c. Read once. */
++static BOOL madeira_x64_hook_mirror(void)
++{
++    static LONG mode;   /* 0 not read yet, 1 off, 2 on */
++
++    if (!mode)
++    {
++        UNICODE_STRING name, value;
++        WCHAR buffer[2];
++
++        RtlInitUnicodeString( &name, L"MADEIRA_X64_HOOK_MIRROR" );
++        value.Buffer = buffer;
++        value.Length = 0;
++        value.MaximumLength = sizeof(buffer);
++        mode = (!RtlQueryEnvironmentVariable_U( NULL, &name, &value ) &&
++                value.Length == sizeof(WCHAR) && buffer[0] == '1') ? 2 : 1;
++    }
++    return mode == 2;
++}
++
++/***********************************************************************
++ *	get_mapped_image_info
++ *
++ * NtQuerySection failed on the section NtCreateSection just returned for an opened file: the program serves a
++ * DLL that is not on disk and gave a handle of its own, which only the calls it hooks take. Windows' loader only
++ * maps such a section, so map it the same way and take the image information from its headers.
++ *
++ * From MetalSharp-Wine 5cfbeb6 (https://github.com/metalsharp/MetalSharp-Wine/pull/91), Copyright 2026 Avery
++ * Felts, LGPL-2.1-or-later; cut down for Madeira 2026-12-22 to 64-bit x64 images.
++ */
++static NTSTATUS get_mapped_image_info( HANDLE mapping, SECTION_IMAGE_INFORMATION *info )
++{
++    void *module = NULL;
++    SIZE_T len = 0;
++    const IMAGE_NT_HEADERS *nt;
++    const IMAGE_SECTION_HEADER *sec;
++    ULONG i;
++    NTSTATUS status = NtMapViewOfSection( mapping, NtCurrentProcess(), &module, 0, 0, NULL, &len,
++                                          ViewShare, 0, PAGE_READONLY );
++
++    if (!NT_SUCCESS(status)) return status;
++    memset( info, 0, sizeof(*info) );
++    status = STATUS_INVALID_IMAGE_FORMAT;
++    if ((nt = RtlImageNtHeader( module )) && nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
++        nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC)
++    {
++        const IMAGE_OPTIONAL_HEADER64 *opt = &nt->OptionalHeader;
++
++        info->MaximumStackSize = opt->SizeOfStackReserve;
++        info->CommittedStackSize = opt->SizeOfStackCommit;
++        info->SubSystemType = opt->Subsystem;
++        info->MinorSubsystemVersion = opt->MinorSubsystemVersion;
++        info->MajorSubsystemVersion = opt->MajorSubsystemVersion;
++        info->MinorOperatingSystemVersion = opt->MinorOperatingSystemVersion;
++        info->MajorOperatingSystemVersion = opt->MajorOperatingSystemVersion;
++        info->DllCharacteristics = opt->DllCharacteristics;
++        info->CheckSum = opt->CheckSum;
++        if (opt->AddressOfEntryPoint)
++            info->TransferAddress = (void *)(ULONG_PTR)(opt->ImageBase + opt->AddressOfEntryPoint);
++        info->ImageCharacteristics = nt->FileHeader.Characteristics;
++        info->Machine = nt->FileHeader.Machine;
++        info->ImageContainsCode = opt->SizeOfCode || opt->AddressOfEntryPoint || (opt->SectionAlignment & (page_size - 1));
++        sec = IMAGE_FIRST_SECTION( nt );
++        for (i = 0; i < nt->FileHeader.NumberOfSections; i++)
++            if (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) info->ImageContainsCode = TRUE;
++        if (opt->SectionAlignment & (page_size - 1)) info->ImageMappedFlat = 1;
++        status = STATUS_SUCCESS;
++    }
++    NtUnmapViewOfSection( NtCurrentProcess(), module );
++    return status;
++}
++#endif  /* __arm64ec__ */
++
+ /***********************************************************************
+  *	open_dll_file
+  *
+@@ -3794,7 +3947,22 @@ static NTSTATUS open_dll_file( UNICODE_STRING *nt_name, WINE_MODREF **pwm, HANDL
+                               NULL, &size, PAGE_EXECUTE_READ, SEC_IMAGE, handle );
+     if (!status)
+     {
+-        NtQuerySection( *mapping, SectionImageInformation, image_info, sizeof(*image_info), NULL );
++        NTSTATUS query = NtQuerySection( *mapping, SectionImageInformation, image_info, sizeof(*image_info), NULL );
++#ifdef __arm64ec__
++        if (query && madeira_x64_hook_mirror())
++        {
++            status = get_mapped_image_info( *mapping, image_info );
++            ERR( "[x64-hook-mirror] %s is served by the program itself (NtQuerySection %#lx), image headers read from its own mapping: %#lx\n",
++                 debugstr_us(nt_name), (long)query, (long)status );
++            if (status)
++            {
++                NtClose( *mapping );
++                *mapping = NULL;
++                NtClose( handle );
++                return STATUS_INVALID_IMAGE_FORMAT;
++            }
++        }
++#endif
+         if (!is_valid_binary( handle, image_info ))
+         {
+             TRACE( "%s is for arch %x, continuing search\n", debugstr_us(nt_name), image_info->Machine );
 diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
-index e73550589e8..6b5c922e75c 100644
+index e73550589e8..2d6b5c6bb32 100644
 --- a/dlls/ntdll/signal_arm64ec.c
 +++ b/dlls/ntdll/signal_arm64ec.c
-@@ -4927,6 +4927,7 @@ static void ios_cmd_scan_root( const char *what, const WCHAR *dos_dir, USHORT di
+@@ -4032,6 +4032,7 @@ static LONG ios_cmd_dumping;   /* the dump runs: the rings stop recording */
+ static LONG ios_cmd_done;
+ static void ios_xp_read_switch( WCHAR *env );   /* [crashmailer-exit-probe] */
+ static void ios_xp_exit_event( const char *why );
++static void ios_xp_quit_step( const char *why, const EXCEPTION_RECORD *rec, const CONTEXT *c );   /* [ow2-quit-trace] */
+ static void ios_xp_exit_hint( LONG *latch, const char *why );
+ static LONG ios_xp_sppi_done;
+ static void ios_xp_av_check( const EXCEPTION_RECORD *rec, const CONTEXT *c );
+@@ -4198,6 +4199,7 @@ static void ios_cmd_exc_ctx( LONG xr, const EXCEPTION_RECORD *rec, const CONTEXT
+     memcpy( x->xmm, &c->Xmm0, sizeof(x->xmm) );
+     x->xr = xr + 1;
+     ios_xp_av_check( rec, c );   /* [crashmailer-exit-probe] */
++    ios_xp_quit_step( "exception", rec, c );   /* [ow2-quit-trace] */
+ }
+ 
+ /* ---- 6. information queries ---- */
+@@ -4927,6 +4929,7 @@ static void ios_cmd_scan_root( const char *what, const WCHAR *dos_dir, USHORT di
  static LONG ios_xp_mode;   /* 0 not read, 1 off, 2 on; set with ios_cmd_mode */
  static TEB *ios_xp_main_teb;
  static LONG ios_xp_exit_done, ios_xp_busy, ios_xp_raise_n, ios_xp_nc_done, ios_xp_brand_done;
-+static LONG ios_xp_hint_trace;   /* madeira [ow2-quit-trace] rev=ow2-quit-trace-1: env MADEIRA_EC_EXIT_HINT_TRACE = 1 */
++static LONG ios_xp_hint_trace;   /* madeira [ow2-quit-trace] rev=ow2-quit-trace-2: env MADEIRA_EC_EXIT_HINT_TRACE = 1 */
  /* the snapshot buffer: allocated only when the probe is on (no .bss when it is off) */
  #define IOS_XP_SNAP_N 65536
  static ULONG64 *ios_xp_snap;
-@@ -5039,6 +5040,14 @@ static void ios_xp_read_switch( WCHAR *env )
+@@ -5039,6 +5042,14 @@ static void ios_xp_read_switch( WCHAR *env )
          }
          ios_xp_snap = mem;
      }
@@ -1093,29 +1215,143 @@ index e73550589e8..6b5c922e75c 100644
 +    if (!RtlQueryEnvironmentVariable_U( env, &var, &value ) && value.Length == sizeof(WCHAR) && buffer[0] == '1')
 +    {
 +        ios_xp_hint_trace = 1;
-+        ERR( "[ow2-quit-trace] rev=ow2-quit-trace-1 on (MADEIRA_EC_EXIT_HINT_TRACE=0 turns it off)\n" );
++        ERR( "[ow2-quit-trace] rev=ow2-quit-trace-2 on (MADEIRA_EC_EXIT_HINT_TRACE=0 turns it off)\n" );
 +    }
      RtlInitUnicodeString( &var, L"MADEIRA_EC_EXIT_PROBE_AV" );
      value.Length = 0;
      value.MaximumLength = sizeof(buffer);
-@@ -5165,12 +5174,44 @@ static void ios_xp_leave(void)
+@@ -5072,8 +5083,38 @@ static BOOL ios_xp_ring_last( ULONG_PTR ring, ULONG64 idx, ULONG64 *out, ULONG w
+     return TRUE;
+ }
+ 
+-/* the block snapshot of the thread whose TEB is teb */
+-static void ios_xp_blocks( const char *why, TEB *teb )
++/* madeira [ow2-quit-trace]: keep only the newest `limit` entries of the snapshot, without the blocks of the module
++ * whose name contains `skip` (the game's page decryption runs there), moved to the end of the buffer in order.
++ * Returns how many were left out. */
++static ULONG ios_xp_trim( ULONG n, ULONG64 limit, const char *skip )
++{
++    ULONG_PTR base = 0, size = 0;
++    ULONG i, j = n, first = limit < n ? n - (ULONG)limit : 0, dropped = 0;
++    BOOL drop = FALSE;
++
++    for (i = n; i > first; i--)
++    {
++        ULONG64 ent = ios_xp_snap[i - 1];
++        ULONG_PTR rip;
++
++        if (!ent) break;
++        rip = (ULONG_PTR)xlate_ios_jit_rev( (void *)(ULONG_PTR)(ent & 0xffffffffffffULL) );
++        if (!size || rip - base >= size)
++        {
++            struct ios_cmd_mod *m = ios_cmd_module( rip );
++            base = m ? m->base : 0;
++            size = m ? m->size : 0;
++            drop = m && strstr( m->name, skip );
++        }
++        if (drop) dropped++;
++        else ios_xp_snap[--j] = ent;
++    }
++    memset( ios_xp_snap, 0, j * sizeof(*ios_xp_snap) );
++    return dropped;
++}
++
++/* the block snapshot of the thread whose TEB is teb; limit: only that many of the newest entries (0 = all) */
++static void ios_xp_blocks_since( const char *why, TEB *teb, ULONG64 limit )
+ {
+     static struct { ULONG_PTR base, size; char name[48]; } mods[32];
+     unsigned int nmods = 0, cur = ~0u;
+@@ -5090,6 +5131,12 @@ static void ios_xp_blocks( const char *why, TEB *teb )
+              teb ? HandleToULong( teb->ClientId.UniqueThread ) : 0 );
+         return;
+     }
++    if (limit)
++    {
++        ULONG dropped = ios_xp_trim( n, limit, "verwatch_loader" );
++        ERR( "[ow2-quit-trace] blocks (%s): %I64u run since the last mark%s, %lu of them in Overwatch_loader (left out)\n",
++             why, limit, limit > n ? " (more than the history holds: the oldest are gone)" : "", dropped );
++    }
+     for (cnt = 0; cnt < n && !ios_xp_snap[cnt]; cnt++) ;   /* cnt = the first used slot */
+     ERR( "[crashmailer-exit-probe] blocks (%s): thread %04lx, last %lu of %lu block entries, oldest first; m<i>+rva "
+          "(modules listed after), else the address; /len = x86 bytes in the translation; *kxr = the previous k "
+@@ -5151,6 +5198,11 @@ static void ios_xp_blocks( const char *why, TEB *teb )
+                  ios_cmd_where( (ULONG_PTR)(ios_xp_snap[i] & 0xffffffffffffULL), w, sizeof(w) ) );
+ }
+ 
++static void ios_xp_blocks( const char *why, TEB *teb )
++{
++    ios_xp_blocks_since( why, teb, 0 );
++}
++
+ static BOOL ios_xp_enter(void)
+ {
+     if (ios_xp_mode != 2 || ios_cmd_dumping) return FALSE;
+@@ -5165,6 +5217,116 @@ static void ios_xp_leave(void)
      InterlockedExchange( &ios_xp_busy, 0 );
  }
  
-+/* madeira [ow2-quit-trace] rev=ow2-quit-trace-1 (LOG ONLY, off by default; env MADEIRA_EC_EXIT_HINT_TRACE = 1).
-+ * Overwatch 2 quits by itself through CrashMailer_64.exe. In its 0.2.201 and 0.2.205 logs the main thread makes no
-+ * information query for 11 s, then its only SystemProcessorPerformanceInformation query of the run, 665 and 642 ms
-+ * before CrashMailer starts: the crash report's first step. The snapshot taken at the exit holds only blocks run after
-+ * the decision; this one, taken at that query, holds the blocks before it, and the return addresses on the stack. */
-+static void ios_xp_quit_trace( const char *why )
-+{
-+    char w[96];
-+    ULONG_PTR sp = (ULONG_PTR)&w & ~(ULONG_PTR)7;
-+    ULONG i, shown = 0;
++/* madeira [ow2-quit-trace] rev=ow2-quit-trace-2 (LOG ONLY, off by default; env MADEIRA_EC_EXIT_HINT_TRACE = 1).
++ * Overwatch 2 starts CrashMailer_64.exe (its normal crash watcher) and ends by itself, exit code 0, about 0.3 s later.
++ * In the 0.2.201, 0.2.203 and 0.2.205 logs its main thread does three things in between: the launch returns, one
++ * breakpoint is raised in WinMain, and the static destructors start (the first RtlDeleteCriticalSection). What makes it
++ * leave is tested in that window. This logs the window only: the registers at each exception, and the blocks, queries
++ * and file opens since the launch at each exception and at the first destructors. rev 1 took its snapshot at the
++ * SystemProcessorPerformanceInformation query, which is one of the game's static constructors, long before. */
++#define IOS_XP_Q2_MAX 12   /* snapshots */
++static LONG ios_xp_q2_tid;        /* the thread that started CrashMailer, 0 = not armed */
++static LONG ios_xp_q2_left = IOS_XP_Q2_MAX;
++static ULONG64 ios_xp_q2_mark;    /* its block ring index at the last snapshot */
++static ULONG ios_xp_q2_tick, ios_xp_q2_q, ios_xp_q2_f;
 +
++static ULONG64 ios_xp_ring_index(void)
++{
++    ULONG_PTR ring = 0;
++    ULONG64 idx = 0;
++
++    if (ios_cmd_read( (ULONG_PTR)NtCurrentTeb() + 0x1710, &ring, sizeof(ring) ) != sizeof(ring) || !ring ||
++        ios_cmd_read( ring, &idx, sizeof(idx) ) != sizeof(idx)) return 0;
++    return idx;
++}
++
++/* from NtCreateUserProcess, once CrashMailer has been started */
++static void ios_xp_quit_arm( NTSTATUS status )
++{
++    if (ios_xp_mode != 2 || !ios_xp_hint_trace) return;
++    ios_xp_q2_tick = NtGetTickCount();
++    ios_xp_q2_q = (ULONG)ios_cmd_q_next;
++    ios_xp_q2_f = (ULONG)ios_cmd_f_next;
++    ios_xp_q2_mark = ios_xp_ring_index();
++    ERR( "[ow2-quit-trace] armed on thread %04lx: CrashMailer launch returned %08lx, block index %I64u\n",
++         ios_cmd_tid(), status, ios_xp_q2_mark );
++    InterlockedExchange( &ios_xp_q2_tid, ios_cmd_tid() );
++}
++
++static void ios_xp_quit_step( const char *why, const EXCEPTION_RECORD *rec, const CONTEXT *c )
++{
++    char w[96], hex[32 * 3 + 1];
++    ULONG_PTR sp;
++    ULONG64 idx, delta;
++    ULONG i, n, shown = 0, now;
++
++    if (!ios_xp_q2_tid || ios_xp_q2_tid != ios_cmd_tid() || ios_xp_q2_left <= 0) return;
 +    if (!ios_xp_enter()) return;
-+    ERR( "[ow2-quit-trace] %s on thread %04lx: code addresses on its stack, innermost first\n", why, ios_cmd_tid() );
-+    for (i = 0; i < 4096 && shown < 64; i++)
++    ios_xp_q2_left--;
++    idx = ios_xp_ring_index();
++    delta = idx - ios_xp_q2_mark;
++    now = NtGetTickCount();
++    ERR( "[ow2-quit-trace] %s, %lu ms after the CrashMailer launch\n", why, now - ios_xp_q2_tick );
++    if (rec) ERR( "[ow2-quit-trace] exception %08lx at %s\n", rec->ExceptionCode,
++                  ios_cmd_where( (ULONG_PTR)rec->ExceptionAddress, w, sizeof(w) ) );
++    if (c)
++    {
++        ULONG64 g[16];
++        memcpy( g, &c->Rax, sizeof(g) );   /* Rax..R15 are contiguous in CONTEXT */
++        ios_cmd_regs( "quit-trace", g );
++        ERR( "[ow2-quit-trace] rip=%I64x eflags=%08lx\n", (ULONG64)c->Rip, c->EFlags );
++        sp = c->Rsp & ~(ULONG_PTR)7;
++    }
++    else sp = (ULONG_PTR)&w & ~(ULONG_PTR)7;
++    for (i = 0; i < 2048 && shown < 24; i++)
 +    {
 +        ULONG64 v = 0;
 +        ULONG_PTR rip;
@@ -1126,24 +1362,67 @@ index e73550589e8..6b5c922e75c 100644
 +        rip = (ULONG_PTR)xlate_ios_jit_rev( (void *)(ULONG_PTR)v );
 +        if (!(m = ios_cmd_module( rip )) || !ios_cmd_in_exec( m, rip )) continue;
 +        ERR( "[ow2-quit-trace] [sp+%#lx]=%I64x %s\n", i * 8, v, ios_cmd_where( (ULONG_PTR)v, w, sizeof(w) ) );
-+        ios_cmd_hexline( "quit-trace code ret-64", rip - 64, 64 );
 +        shown++;
 +    }
-+    ios_xp_blocks( "quit trace", NtCurrentTeb() );
++    n = (ULONG)ios_cmd_q_next;
++    for (i = max( ios_xp_q2_q, n > IOS_CMD_Q_N ? n - IOS_CMD_Q_N : 0 ); i < n; i++)
++    {
++        const struct ios_cmd_q *q = &ios_cmd_q[i % IOS_CMD_Q_N];
++        if (q->seq != i + 1) continue;
++        ios_cmd_hex( hex, q->data, sizeof(q->data), sizeof(q->data) );
++        ERR( "[ow2-quit-trace] q #%lu -%lums tid=%04lx %s h=%p class=%lx status=%08lx len=%lu data=%s\n", i,
++             now - q->tick, q->tid, ios_cmd_qname[q->fn < ARRAY_SIZE(ios_cmd_qname) ? q->fn : 0], (void *)q->handle,
++             q->cls, q->status, q->len, hex );
++    }
++    ios_xp_q2_q = n;
++    n = (ULONG)ios_cmd_f_next;
++    for (i = max( ios_xp_q2_f, n > IOS_CMD_F_N ? n - IOS_CMD_F_N : 0 ); i < n; i++)
++    {
++        const struct ios_cmd_file *f = &ios_cmd_f[i % IOS_CMD_F_N];
++        if (f->seq != i + 1) continue;
++        ERR( "[ow2-quit-trace] file #%lu -%lums tid=%04lx status=%08lx %s\n", i, now - f->tick, f->tid, f->status,
++             debugstr_wn( f->name, f->len ) );
++    }
++    ios_xp_q2_f = n;
++    if (delta) ios_xp_blocks_since( why, NtCurrentTeb(), delta );
++    ios_xp_q2_mark = ios_xp_ring_index();
 +    ios_xp_leave();
++}
++
++/* RtlDeleteCriticalSection (sync.c): on the watched thread the first ones after the launch are the game's static
++ * destructors, so the decision to leave has just been made */
++void ios_xp_cs_delete(void)
++{
++    static LONG count;
++
++    if (!ios_xp_q2_tid || ios_xp_q2_tid != ios_cmd_tid() || count >= 3) return;
++    count++;
++    ios_xp_quit_step( "RtlDeleteCriticalSection", NULL, NULL );
 +}
 +
  /* An exit-path hint (an SystemProcessorPerformanceInformation query, the winbrand.dll load): one line each, the
   * first time only, and no snapshot. Overlays, CPU monitors and branding code cause these long before an exit. */
  static void ios_xp_exit_hint( LONG *latch, const char *why )
+@@ -5178,6 +5340,7 @@ static void ios_xp_exit_hint( LONG *latch, const char *why )
+ static void ios_xp_exit_event( const char *why )
  {
-     if (ios_xp_mode != 2 || *latch || InterlockedExchange( latch, 1 )) return;
-     ERR( "[crashmailer-exit-probe] exit-path hint (log only): %s, on thread %04lx\n", why, ios_cmd_tid() );
-+    if (ios_xp_hint_trace && latch == &ios_xp_sppi_done) ios_xp_quit_trace( why );
+     if (ios_xp_mode != 2 || ios_xp_exit_done) return;
++    ios_xp_quit_step( why, NULL, NULL );   /* [ow2-quit-trace] */
+     if (!ios_xp_enter()) return;
+     if (!InterlockedExchange( &ios_xp_exit_done, 1 ))
+     {
+@@ -5883,7 +6046,10 @@ NTSTATUS SYSCALL_API NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *th
+     status = syscall_NtCreateUserProcess( process_handle_ptr, thread_handle_ptr, process_access, thread_access,
+                                           process_attr, thread_attr, process_flags, thread_flags, params, info, ps_attr );
+     if (!dumped && ios_cmd_done)
++    {
+         ERR( IOS_CMD "NtCreateUserProcess for CrashMailer returned %08lx\n", status );
++        ios_xp_quit_arm( status );   /* [ow2-quit-trace] */
++    }
+     return status;
  }
  
- /* The real exit (NtTerminateProcess): the main thread's block snapshot, once. A busy printer does not use up
-@@ -6377,6 +6418,52 @@ static void ios_seh_xlate_note( PEXCEPTION_ROUTINE orig, PEXCEPTION_ROUTINE fina
+@@ -6377,6 +6543,52 @@ static void ios_seh_xlate_note( PEXCEPTION_ROUTINE orig, PEXCEPTION_ROUTINE fina
  }
  
  
@@ -1196,15 +1475,165 @@ index e73550589e8..6b5c922e75c 100644
  /**********************************************************************
   *           call_seh_handlers
   *
-@@ -6434,6 +6521,8 @@ static int ios_exc_dump_str( const char *what, ULONG_PTR addr, SIZE_T len, int w
+@@ -6433,7 +6645,19 @@ static int ios_exc_dump_str( const char *what, ULONG_PTR addr, SIZE_T len, int w
+         }
          out[i] = 0;
      }
++    {
++        /* roblox-browser-signin: Studio prints its own command line; a sign-in answer stays out of the log */
++        char *link = strstr( out, "roblox-studio-auth:" );
++        if (link)
++        {
++            link[sizeof("roblox-studio-auth:") - 1] = 0;
++            ERR( "[exc] ml812   %s: \"%s<redacted>\"\n", what, out );
++            return 0;
++        }
++    }
      ERR( "[exc] ml812   %s: \"%s\"\n", what, out );
 +    if (i && i == (wide ? min( len, 110 ) : min( len, sizeof(out) - 1 )) && i < len)
 +        ios_exc_dump_rest( what, addr, i, len, wide, out );
      return strstr( out, "LowLevelFatalError" ) != NULL;
  }
  
+diff --git a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
+index e2fb5f87267..6b5b895bbc5 100644
+--- a/dlls/ntdll/sync.c
++++ b/dlls/ntdll/sync.c
+@@ -432,6 +432,12 @@ NTSTATUS WINAPI RtlDeleteCriticalSection( RTL_CRITICAL_SECTION *crit )
+         struct ios_cs_slot *sl = ios_cs_slot_for( crit, 0 );
+         if (sl) { sl->deleted = 1; sl->reported = 0; }
+     }
++#ifdef __arm64ec__
++    {   /* madeira [ow2-quit-trace]: Overwatch's static destructors start here (log only, off by default) */
++        extern void ios_xp_cs_delete(void);
++        ios_xp_cs_delete();
++    }
++#endif
+     HANDLE sem;
+ 
+     crit->LockCount      = -1;
+@@ -1601,6 +1607,80 @@ static void ios_woa_split_note( LONG n, struct futex_queue *queue, struct futex_
+     }
+ }
+ 
++#ifdef _WIN64
++/* iOS-Madeira wow-keep-alert: in a 32-bit (WoW64) process one thread has two
++ * users of the single "alerted" flag behind NtWaitForAlertByThreadId: the
++ * 32-bit ntdll (SRW locks, condition variables, RtlWaitOnAddress in the game)
++ * and this 64-bit ntdll (FEX's own locks, wow64).  The 32-bit code puts itself
++ * in its wait queue first and makes the wait system call afterwards.  When FEX
++ * has to wait for one of its own locks in between, the flag set by the 32-bit
++ * waker ended THAT wait and was used up, so the 32-bit wait that followed never
++ * returned: a thread asleep forever on a free lock.
++ *
++ * With env.MADEIRA_WOW_KEEP_ALERT = 1 a 64-bit wait on such a thread only ends
++ * when a waker really took its entry out of the queue.  Any other alert belongs
++ * to the 32-bit code: keep waiting, and set the flag again on the way out.  The
++ * flag is also set again after a normal wake-up, because two alerts that arrive
++ * together leave only one flag.  The cost is at most one early return of the
++ * next 32-bit wait, which every caller of that wait has to allow for.
++ *
++ * Same cause as found by Jonathan Goyvaerts (aurora-silicon/fex PR 20) and
++ * maxjivi05 (DroidDeck-Proton PR 5); written for Madeira, no code from either. */
++static int wow_keep_alert_state = -1;
++static LONG wow_keep_alert_n;
++/* 64-bit TEB slot (0x16c8; FEX and rpmalloc use 3 to 10): the pending flag is one we set again ourselves */
++#define WOW_ALERT_GIVEN Instrumentation[2]
++
++static BOOL wow_keep_alert(void)
++{
++    static const WCHAR name[] = L"MADEIRA_WOW_KEEP_ALERT=1";
++    const RTL_USER_PROCESS_PARAMETERS *pp;
++    const WCHAR *env;
++    int on = 0;
++
++    if (!NtCurrentTeb()->WowTebOffset) return FALSE;
++    if (__atomic_load_n( &wow_keep_alert_state, __ATOMIC_RELAXED ) >= 0) return wow_keep_alert_state;
++    pp = NtCurrentTeb()->Peb->ProcessParameters;
++    if (!pp || !(env = pp->Environment)) return FALSE;  /* too early: read it at a later wait */
++    while (*env)
++    {
++        const WCHAR *p = env, *q = name;
++        while (*q && *p == *q) { p++; q++; }
++        if (!*q && !*p) { on = 1; break; }
++        while (*env) env++;
++        env++;
++    }
++    /* first caller prints; the exchange keeps it to one line */
++    if (InterlockedExchange( (LONG *)&wow_keep_alert_state, on ) < 0 && on)
++        ERR( "[wow-alert] on: 64-bit waits leave wakes for the 32-bit code alone rev=wow-keep-alert-1\n" );
++    return on;
++}
++#endif
++
++/* Sleep until alerted; see wow-keep-alert above. *give_back: set the flag again when done. */
++static NTSTATUS futex_entry_wait( const struct futex_entry *entry, const void *addr,
++                                  const LARGE_INTEGER *timeout, BOOL *give_back )
++{
++    NTSTATUS ret = NtWaitForAlertByThreadId( addr, timeout );
++#ifdef _WIN64
++    while (ret == STATUS_ALERTED && wow_keep_alert())
++    {
++        BOOL ours = NtCurrentTeb()->WOW_ALERT_GIVEN != NULL;
++        LONG n;
++
++        NtCurrentTeb()->WOW_ALERT_GIVEN = NULL;
++        *give_back = TRUE;
++        if (!ReadPointerAcquire( (void * volatile *)&entry->addr )) break;  /* a waker dequeued us */
++        /* only count alerts that cannot be our own flag from an earlier wait */
++        if (!ours && ((n = InterlockedIncrement( &wow_keep_alert_n )) <= 32 || !(n & 1023)))
++            ERR( "[wow-alert] #%ld tid=%04lx kept a wake meant for the 32-bit code while waiting on %p rev=wow-keep-alert-1\n",
++                 n, GetCurrentThreadId(), addr );
++        ret = NtWaitForAlertByThreadId( addr, timeout );
++    }
++#endif
++    return ret;
++}
++
+ /***********************************************************************
+  *           RtlWaitOnAddress   (NTDLL.@)
+  */
+@@ -1609,6 +1689,7 @@ NTSTATUS WINAPI RtlWaitOnAddress( const void *addr, const void *cmp, SIZE_T size
+ {
+     struct futex_queue *queue = get_futex_queue( addr );
+     struct futex_entry entry;
++    BOOL give_back = FALSE;
+     NTSTATUS ret;
+ 
+     TRACE("addr %p cmp %p size %#Ix timeout %s\n", addr, cmp, size, debugstr_timeout( timeout ));
+@@ -1669,7 +1750,7 @@ NTSTATUS WINAPI RtlWaitOnAddress( const void *addr, const void *cmp, SIZE_T size
+         slice.QuadPart = -(LONGLONG)ios_woa_recheck_ms() * 10000;
+         for (;;)
+         {
+-            ret = NtWaitForAlertByThreadId( addr, &slice );
++            ret = futex_entry_wait( &entry, addr, &slice, &give_back );
+             if (ret != STATUS_TIMEOUT) break;
+             slices++;
+             if (!compare_addr( addr, cmp, size ))
+@@ -1687,7 +1768,7 @@ NTSTATUS WINAPI RtlWaitOnAddress( const void *addr, const void *cmp, SIZE_T size
+         }
+     }
+     else
+-        ret = NtWaitForAlertByThreadId( addr, timeout );
++        ret = futex_entry_wait( &entry, addr, timeout, &give_back );
+ 
+     if (NtCurrentTeb()->Instrumentation[10] == (void *)(ULONG_PTR)0x504d5550)
+     {
+@@ -1710,6 +1791,14 @@ NTSTATUS WINAPI RtlWaitOnAddress( const void *addr, const void *cmp, SIZE_T size
+         spin_unlock( &queue->lock );
+     }
+ 
++#ifdef _WIN64
++    if (give_back)  /* wow-keep-alert */
++    {
++        NtCurrentTeb()->WOW_ALERT_GIVEN = (void *)1;
++        NtAlertThreadByThreadId( ULongToHandle( entry.tid ) );
++    }
++#endif
++
+     TRACE("returning %#lx\n", ret);
+ 
+     if (ret == STATUS_ALERTED) ret = STATUS_SUCCESS;
 diff --git a/dlls/ntdll/time.c b/dlls/ntdll/time.c
 index f86ced8e466..ddae583b076 100644
 --- a/dlls/ntdll/time.c
@@ -1305,7 +1734,7 @@ index f86ced8e466..ddae583b076 100644
          }
          q->calls++;
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index 06dfa2a9eec..a479bf7bfb1 100644
+index 06dfa2a9eec..cbfd02ee048 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
 @@ -4848,6 +4848,25 @@ static NTSTATUS strip_globalroot( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nt_na
@@ -1345,6 +1774,57 @@ index 06dfa2a9eec..a479bf7bfb1 100644
          status = find_drive_nt_root( unix_name, lenA, &buffer, disposition );
          if (buffer)
          {
+@@ -5346,6 +5369,29 @@ static BOOL ios_x64_ntdll_redirect( const UNICODE_STRING *name, WCHAR *buf, UNIC
+     return TRUE;
+ }
+ 
++/* ec-session-wow-ntdll: a 32-bit program in an ARM64EC session that runs on a private aarch64 ntdll
++ * (loader_ios.c, env.MADEIRA_EC_WOW_NTDLL) needs aarch64 DLLs on its 64-bit side, but that session's
++ * system32 holds the ARM64EC win32u, ucrtbase, kernel32, ... An open of system32\<file>.dll/.drv/.ocx
++ * is answered from C:\windows\sysaa64, the aarch64 farm. The program's own
++ * 32-bit opens of system32 were turned into syswow64 by wow64.dll before they get here. */
++extern int ios_wow_native_farm_cur(void);
++
++static BOOL ios_aa64_farm_redirect( const UNICODE_STRING *name, WCHAR *buf, UNICODE_STRING *out )
++{
++    static const char aa64[] = "\\??\\C:\\windows\\sysaa64\\";
++    static const unsigned int old_len = sizeof("\\??\\C:\\windows\\sysx64\\") - 1;
++    unsigned int k, len;
++
++    if (!ios_wow_native_farm_cur() || !ios_x64_ntdll_redirect( name, buf, out )) return FALSE;
++    len = out->Length / sizeof(WCHAR) - old_len;
++    if (sizeof(aa64) + len > IOS_X64_BUF_CHARS) return FALSE;
++    memmove( buf + sizeof(aa64) - 1, buf + old_len, (len + 1) * sizeof(WCHAR) );
++    for (k = 0; k < sizeof(aa64) - 1; k++) buf[k] = aa64[k];
++    out->Length = (sizeof(aa64) - 1 + len) * sizeof(WCHAR);
++    out->MaximumLength = out->Length + sizeof(WCHAR);
++    return TRUE;
++}
++
+ /* One log line per distinct redirected file (hash of the lower-cased target and the kind), at most 128. */
+ static void ios_x64_ntdll_log( int attr_query, const UNICODE_STRING *from, const UNICODE_STRING *to )
+ {
+@@ -5506,8 +5552,9 @@ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBU
+     {
+ #ifdef WINE_IOS
+         if (!attr->RootDirectory && disposition == FILE_OPEN && !(access & IOS_X64_WRITE_ACCESS) &&
+-            ios_x64_ntdll_file_enabled() &&
+-            ios_x64_ntdll_redirect( attr->ObjectName, x64_buf, &x64_name ) && ios_is_arm64ec_cur())
++            ((ios_x64_ntdll_file_enabled() &&
++              ios_x64_ntdll_redirect( attr->ObjectName, x64_buf, &x64_name ) && ios_is_arm64ec_cur()) ||
++             ios_aa64_farm_redirect( attr->ObjectName, x64_buf, &x64_name )))   /* ec-session-wow-ntdll */
+         {
+             new_attr.ObjectName = &x64_name;
+             status = get_nt_and_unix_names( &new_attr, &nt_name, &unix_name, disposition,
+@@ -8016,7 +8063,7 @@ static int ios_guest_log_keep( const char *line, size_t len )
+  * command line). Returns the length written to dst (at most capacity - 1). */
+ static unsigned int ios_guest_log_redact( const char *src, unsigned int len, char *dst, unsigned int capacity )
+ {
+-    static const char *const keys[] = { "password=", "token=", "secret=" };
++    static const char *const keys[] = { "password=", "token=", "secret=", "?code=", "&code=" };
+     unsigned int i = 0, o = 0, k;
+ 
+     while (i < len && o + 1 < capacity)
 diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
 index 7aca0b76b97..76a52c823f1 100644
 --- a/dlls/ntdll/unix/sync.c
@@ -1666,6 +2146,142 @@ index dc31421da91..fb3e48ee1fc 100644
      INameSpaceTreeControl2_TreeUnadvise(This->navpane.pnstc2, This->navpane.nstc_cookie);
      INameSpaceTreeControl2_Release(This->navpane.pnstc2);
      This->navpane.pnstc2 = NULL;
+diff --git a/dlls/shell32/shlexec.c b/dlls/shell32/shlexec.c
+index d2a6d5700d4..2275df9fa97 100644
+--- a/dlls/shell32/shlexec.c
++++ b/dlls/shell32/shlexec.c
+@@ -309,6 +309,110 @@ static HANDLE get_admin_token(void)
+     return linked.LinkedToken;
+ }
+ 
++/* roblox-browser-signin (Madeira): the way back from a sign-in page in the browser.
++ *
++ * Roblox Studio's "Log In via Browser" asks ShellExecute for a roblox.com page. When the user has signed in, the page
++ * goes to roblox-studio-auth:/?code=..., and Windows starts RobloxStudioBeta.exe with that address as its only
++ * argument; it hands the answer to the Studio that waits and exits. On iOS no browser runs inside the session: the
++ * app shows the page (WineProcessBridge.m, signin_open_page) and writes the address to C:\madeira-signin-link.txt.
++ * A thread here waits for that file, deletes it and starts the program that asked with the address.
++ * MADEIRA_SIGNIN_LINK=0 turns it off. */
++#define SIGNIN_FILE    L"C:\\madeira-signin-link.txt"
++#define SIGNIN_SCHEME  "roblox-studio-auth:"
++#define SIGNIN_MINUTES 15
++
++static LONG signin_waiting;
++static LONG signin_deadline;   /* GetTickCount */
++
++/* cmd starts winebrowser.exe with a roblox.com page that ends at the scheme above */
++static BOOL signin_is_page( const WCHAR *cmd )
++{
++    WCHAR off[4];
++
++    if (GetEnvironmentVariableW( L"MADEIRA_SIGNIN_LINK", off, ARRAY_SIZE(off) ) == 1 && off[0] == '0') return FALSE;
++    return StrStrIW( cmd, L"winebrowser.exe" ) && StrStrIW( cmd, L"https://" ) &&
++           StrStrIW( cmd, L"roblox.com" ) && StrStrIW( cmd, L"roblox-studio-auth" );
++}
++
++/* the file's text as it may stand on a command line: the scheme, then only what a URL can hold */
++static BOOL signin_link_valid( const char *link, DWORD len )
++{
++    DWORD i;
++
++    if (len <= sizeof(SIGNIN_SCHEME) - 1 || _strnicmp( link, SIGNIN_SCHEME, sizeof(SIGNIN_SCHEME) - 1 )) return FALSE;
++    for (i = 0; i < len; i++) if (link[i] <= ' ' || link[i] > '~' || link[i] == '"') return FALSE;
++    return TRUE;
++}
++
++static void signin_start_program( const char *link, DWORD len )
++{
++    WCHAR exe[MAX_PATH], *cmd;
++    STARTUPINFOW si = { sizeof(si) };
++    PROCESS_INFORMATION pi;
++    DWORD i, n = GetModuleFileNameW( NULL, exe, ARRAY_SIZE(exe) );
++
++    if (!n || n >= ARRAY_SIZE(exe) || !(cmd = malloc( (n + len + 6) * sizeof(WCHAR) ))) return;
++    swprintf( cmd, n + 5, L"\"%s\" \"", exe );
++    for (i = 0, n = lstrlenW( cmd ); i < len; i++) cmd[n + i] = (unsigned char)link[i];
++    cmd[n + len] = '"';
++    cmd[n + len + 1] = 0;
++    if (CreateProcessW( exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
++    {
++        ERR( "[signin-link] started %s with the sign-in answer\n", debugstr_w(exe) );
++        CloseHandle( pi.hThread );
++        CloseHandle( pi.hProcess );
++    }
++    else ERR( "[signin-link] could not start %s: error %lu\n", debugstr_w(exe), GetLastError() );
++    memset( cmd, 0, (n + len) * sizeof(WCHAR) );
++    free( cmd );
++}
++
++static DWORD WINAPI signin_link_thread( void *arg )
++{
++    char link[8192];
++    DWORD len;
++    HANDLE file;
++
++    while ((LONG)(signin_deadline - GetTickCount()) > 0)
++    {
++        Sleep( 500 );
++        file = CreateFileW( SIGNIN_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
++        if (file == INVALID_HANDLE_VALUE) continue;
++        if (!ReadFile( file, link, sizeof(link), &len, NULL )) len = 0;
++        CloseHandle( file );
++        DeleteFileW( SIGNIN_FILE );
++        if (len < sizeof(link) && signin_link_valid( link, len )) signin_start_program( link, len );
++        else ERR( "[signin-link] the answer (%lu bytes) is not a sign-in link: dropped\n", len );
++        memset( link, 0, sizeof(link) );
++        break;
++    }
++    InterlockedExchange( &signin_waiting, 0 );
++    return 0;
++}
++
++/* A sign-in page is about to be opened: wait for its answer, one thread per process. */
++static BOOL signin_link_wait( const WCHAR *cmd )
++{
++    HMODULE self;
++    HANDLE thread;
++
++    if (!signin_is_page( cmd )) return FALSE;
++    InterlockedExchange( &signin_deadline, GetTickCount() + SIGNIN_MINUTES * 60 * 1000 );
++    if (InterlockedExchange( &signin_waiting, 1 )) return TRUE;
++    DeleteFileW( SIGNIN_FILE );   /* one left by an earlier session */
++    GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
++                        (const WCHAR *)signin_link_thread, &self );
++    if (!(thread = CreateThread( NULL, 0, signin_link_thread, NULL, 0, NULL )))
++    {
++        InterlockedExchange( &signin_waiting, 0 );
++        return FALSE;
++    }
++    CloseHandle( thread );
++    ERR( "[signin-link] a sign-in page opens; waiting %u min for its answer (MADEIRA_SIGNIN_LINK=0 turns this off)\n",
++         SIGNIN_MINUTES );
++    return TRUE;
++}
++
+ /*************************************************************************
+  *	SHELL_ExecuteW [Internal]
+  *
+@@ -323,6 +427,7 @@ static UINT_PTR SHELL_ExecuteW(const WCHAR *lpCmd, WCHAR *env, BOOL shWait,
+     WCHAR curdir[MAX_PATH];
+     DWORD dwCreationFlags;
+     HANDLE token = NULL;
++    BOOL signin = signin_link_wait( lpCmd );
+ 
+     TRACE("Execute %s from directory %s\n", debugstr_w(lpCmd), debugstr_w(psei->lpDirectory));
+ 
+@@ -363,6 +468,12 @@ static UINT_PTR SHELL_ExecuteW(const WCHAR *lpCmd, WCHAR *env, BOOL shWait,
+             CloseHandle( info.hProcess );
+         CloseHandle( info.hThread );
+     }
++    else if (signin)
++    {
++        /* the app has the page already (ntdll hands it over before it starts winebrowser.exe); a session that
++         * cannot run winebrowser.exe itself must not tell the program that the page did not open */
++        retval = 33;
++    }
+     else if ((retval = GetLastError()) >= 32)
+     {
+         TRACE("CreateProcess returned error %Id\n", retval);
 diff --git a/dlls/user32/msgbox.c b/dlls/user32/msgbox.c
 index 009f3858c60..16dac485ac0 100644
 --- a/dlls/user32/msgbox.c

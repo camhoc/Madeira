@@ -71,12 +71,20 @@ void madeira_swap_overlay_stats(unsigned long long *file_mb, unsigned long long 
 unsigned long long madeira_swap_disk_mb(void);
 double madeira_gpu_meter_busy_seconds(void);
 uint64_t madeira_gpu_meter_cmdbufs(void);
+// (gpu-meter-vk) The same figure for every way a game draws: DXMT and Direct3D 12 (winemetal's meter above), or
+// MoltenVK and KosmicKrisp (Winios/MetalBackgroundGate.m). Main thread; read the seconds first, then the count.
+void madeira_gpu_total_enable(int on);
+double madeira_gpu_total_busy_seconds(void);
+uint64_t madeira_gpu_total_cmdbufs(void);
 // ml1098: ask the D3D12 runtime to capture the next N frames (winemetal_unix.c)
 void madeira_capture_request(int frames);
 // ml1133: ECO switch (ntdll unix sync.c). 1 = every guest thread drops to a
 // low QoS class (efficiency cores, lower clocks) to save the SoC burst budget.
 void madeira_set_eco(int on);
 int madeira_get_eco(void);
+// (heat-hold) Seconds iOS has kept the fast cores back under load: withheld, or pinned at their lowest clock
+// (server_ios.c, from the [xp] sampler). 0 when it does not, or when the sampler is off.
+int madeira_cpu_clamped_seconds(void);
 // ml1136: live GPU encoder-sync mode (winemetal_unix.c): 1, 5, 6; 7 = mode 0 (no fences).
 // The D3D12 runtime applies it at the next Present, for lists that start after that.
 void madeira_set_fence_mode(int mode);

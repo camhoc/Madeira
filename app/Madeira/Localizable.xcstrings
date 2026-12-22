@@ -841,6 +841,166 @@
         }
       }
     },
+    "%@ is not connected. Plug it in and try again, or choose %@ under Settings › External drives.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ist nicht verbunden. Schließe es an und versuche es erneut, oder wähle %2$@ unter Einstellungen › Externe Laufwerke."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no está conectado. Conéctalo e inténtalo de nuevo, o elige %2$@ en Ajustes › Unidades externas."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@이(가) 연결되어 있지 않습니다. 연결한 다음 다시 시도하거나, 설정 › 외장 드라이브에서 %2$@을(를) 선택하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não está conectado. Conecte-o e tente novamente, ou escolha %2$@ em Ajustes › Unidades externas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не подключён. Подключите его и попробуйте ещё раз или выберите %2$@ в разделе Настройки › Внешние диски."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 未连接。请连接后重试，或在“设置 › 外部存储”中选择%2$@。"
+          }
+        }
+      }
+    },
+    "%@ isn't connected. Connect it, then try again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ist nicht verbunden. Schließe es an und versuche es erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ no está conectado. Conéctalo e inténtalo de nuevo."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@이(가) 연결되어 있지 않습니다. 연결한 다음 다시 시도하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não está conectado. Conecte-o e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ не подключён. Подключите его и попробуйте ещё раз."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 未连接。请连接后重试。"
+          }
+        }
+      }
+    },
+    "%@ did not answer in time. Check the drive and try again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hat nicht rechtzeitig geantwortet. Prüfe das Laufwerk und versuche es erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ no respondió a tiempo. Comprueba la unidad e inténtalo de nuevo."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@이(가) 제시간에 응답하지 않았습니다. 드라이브를 확인한 다음 다시 시도하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não respondeu a tempo. Verifique a unidade e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ не ответил вовремя. Проверьте диск и попробуйте ещё раз."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 未及时响应。请检查驱动器后重试。"
+          }
+        }
+      }
+    },
+    "iOS did not let Madeira open %@. In Settings › External drives, tap Add drive or folder and pick the same folder again. Its games stay in the library.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS hat Madeira %@ nicht öffnen lassen. Tippe unter Einstellungen › Externe Laufwerke auf „Laufwerk oder Ordner hinzufügen“ und wähle denselben Ordner noch einmal. Seine Spiele bleiben in der Bibliothek."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS no permitió que Madeira abriera %@. En Ajustes › Unidades externas, toca Añadir unidad o carpeta y elige otra vez la misma carpeta. Sus juegos siguen en la biblioteca."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS가 Madeira에서 %@을(를) 여는 것을 허용하지 않았습니다. 설정 › 외장 드라이브에서 드라이브 또는 폴더 추가를 탭하고 같은 폴더를 다시 선택하세요. 게임은 라이브러리에 그대로 남습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O iOS não permitiu que o Madeira abrisse %@. Em Ajustes › Unidades externas, toque em Adicionar unidade ou pasta e escolha a mesma pasta de novo. Os jogos dela continuam na biblioteca."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS не разрешила Madeira открыть %@. В разделе Настройки › Внешние диски нажмите «Добавить диск или папку» и снова выберите ту же папку. Её игры останутся в библиотеке."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 不允许 Madeira 打开 %@。请在“设置 › 外部存储”中点按“添加盘符或文件夹”，再次选择同一个文件夹。其中的游戏会保留在游戏库中。"
+          }
+        }
+      }
+    },
     "%@ is not connected. Plug it in and restart Madeira, or choose %@ under Settings › External drives.": {
       "localizations": {
         "de": {
@@ -33841,6 +34001,166 @@
         }
       }
     },
+    "Or tell us in your own words": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oder beschreib es mit eigenen Worten"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cuéntanoslo con tus palabras"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "또는 직접 설명해 주세요"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ou conte com suas próprias palavras"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Или опишите своими словами"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "或者用你自己的话告诉我们"
+          }
+        }
+      }
+    },
+    "For example: the game starts, but my character and the mouse don't show.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zum Beispiel: Das Spiel startet, aber meine Figur und die Maus sind nicht zu sehen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Por ejemplo: el juego se inicia, pero no se ven mi personaje ni el ratón."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예: 게임은 시작되는데 캐릭터와 마우스가 보이지 않아요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Por exemplo: o jogo inicia, mas meu personagem e o mouse não aparecem."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Например: игра запускается, но не видно персонажа и мыши."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如：游戏能启动，但看不到我的角色和鼠标。"
+          }
+        }
+      }
+    },
+    "%d of %d words": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d von %d Wörtern"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d de %d palabras"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d/%d단어"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d de %d palavras"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слов: %d из %d"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d/%d 个词"
+          }
+        }
+      }
+    },
+    "Don't type passwords or personal details.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib keine Passwörter oder persönlichen Daten ein."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No escribas contraseñas ni datos personales."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "비밀번호나 개인 정보는 입력하지 마세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não digite senhas nem dados pessoais."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не вводите пароли и личные данные."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请勿输入密码或个人信息。"
+          }
+        }
+      }
+    },
     "Not what you saw?": {
       "localizations": {
         "de": {
@@ -49437,6 +49757,286 @@
           "stringUnit": {
             "state": "translated",
             "value": "当游戏以同样方式失败两次时，Madeira 会在下次启动时尝试已知的修复，只有在有帮助时才保留。"
+          }
+        }
+      }
+    },
+    "Automatic: this game uses the Vulkan driver chosen in Settings › Display and Graphics.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisch: Dieses Spiel verwendet den unter Einstellungen › Anzeige und Grafik gewählten Vulkan-Treiber."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automático: este juego usa el controlador Vulkan elegido en Ajustes › Pantalla y gráficos."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "자동: 이 게임은 설정 › 디스플레이 및 그래픽에서 선택한 Vulkan 드라이버를 사용합니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automático: este jogo usa o driver Vulkan escolhido em Ajustes › Tela e gráficos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автоматически: эта игра использует драйвер Vulkan, выбранный в разделе «Настройки › Экран и графика»."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动：此游戏使用在「设置 › 显示与图形」中选择的 Vulkan 驱动程序。"
+          }
+        }
+      }
+    },
+    "BOR1NG's MoltenVK with ray tracing. New, not tested on devices yet.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "BOR1NGs MoltenVK mit Raytracing. Neu, noch nicht auf Geräten getestet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El MoltenVK de BOR1NG con trazado de rayos. Nuevo, aún no probado en dispositivos."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "레이 트레이싱을 지원하는 BOR1NG의 MoltenVK입니다. 새 기능이며 아직 기기에서 테스트하지 않았습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O MoltenVK do BOR1NG com ray tracing. Novo, ainda não testado em dispositivos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MoltenVK от BOR1NG с трассировкой лучей. Новинка, на устройствах ещё не проверялась."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "BOR1NG 的 MoltenVK，支持光线追踪。新功能，尚未在设备上测试。"
+          }
+        }
+      }
+    },
+    "For x64 games that use OpenCL. New, not tested on devices yet.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für x64-Spiele, die OpenCL verwenden. Neu, noch nicht auf Geräten getestet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para juegos x64 que usan OpenCL. Nuevo, aún no probado en dispositivos."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenCL을 사용하는 x64 게임용입니다. 새 기능이며 아직 기기에서 테스트하지 않았습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para jogos x64 que usam OpenCL. Novo, ainda não testado em dispositivos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для игр x64, использующих OpenCL. Новинка, на устройствах ещё не проверялась."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适用于使用 OpenCL 的 x64 游戏。新功能，尚未在设备上测试。"
+          }
+        }
+      }
+    },
+    "Off: games find no OpenCL.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus: Spiele finden kein OpenCL."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desactivado: los juegos no encuentran OpenCL."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "끔: 게임에서 OpenCL을 찾을 수 없습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desligado: os jogos não encontram OpenCL."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выкл.: игры не находят OpenCL."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭：游戏找不到 OpenCL。"
+          }
+        }
+      }
+    },
+    "A value Madeira does not know; games find no OpenCL.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Wert, den Madeira nicht kennt; Spiele finden kein OpenCL."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un valor que Madeira no conoce; los juegos no encuentran OpenCL."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Madeira가 알지 못하는 값입니다. 게임에서 OpenCL을 찾을 수 없습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um valor que o Madeira não conhece; os jogos não encontram OpenCL."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Значение, которое Madeira не знает; игры не находят OpenCL."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Madeira 无法识别的值；游戏找不到 OpenCL。"
+          }
+        }
+      }
+    },
+    "MetalCL is not in this build, so OpenCL stays off.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalCL ist in diesem Build nicht enthalten, daher bleibt OpenCL aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalCL no está en esta compilación, así que OpenCL sigue desactivado."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 빌드에는 MetalCL이 없으므로 OpenCL이 꺼진 상태로 유지됩니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O MetalCL não está nesta compilação, então o OpenCL fica desligado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этой сборке нет MetalCL, поэтому OpenCL остаётся выключенным."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此版本不含 MetalCL，因此 OpenCL 保持关闭。"
+          }
+        }
+      }
+    },
+    "MetalVulkan is not in this build (no gl/libvulkan_metalvulkan.dylib), so games get MoltenVK.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalVulkan ist in diesem Build nicht enthalten (kein gl/libvulkan_metalvulkan.dylib), daher erhalten Spiele MoltenVK."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalVulkan no está en esta compilación (no hay gl/libvulkan_metalvulkan.dylib), así que los juegos usan MoltenVK."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 빌드에는 MetalVulkan이 없으므로(gl/libvulkan_metalvulkan.dylib 없음) 게임은 MoltenVK를 사용합니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O MetalVulkan não está nesta compilação (sem gl/libvulkan_metalvulkan.dylib), então os jogos usam o MoltenVK."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этой сборке нет MetalVulkan (нет gl/libvulkan_metalvulkan.dylib), поэтому игры получают MoltenVK."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此版本不含 MetalVulkan（没有 gl/libvulkan_metalvulkan.dylib），因此游戏使用 MoltenVK。"
           }
         }
       }

@@ -19,6 +19,8 @@ patch that is already applied, and `apply.sh --revert` takes them out. The
 | `0030-dxmt-buffer-rtv-empty.patch` | From BCD (BCD Material; off by default, on for Battlefield 3 through the catalog test row): with `env.MADEIRA_BUFFER_RTV_EMPTY = 1`, a buffer render target view with no elements no longer fails. |
 | `0031-dxmt-mtl-tex-fail.patch` | From BCD (BCD Material; off by default, no test row): with `env.DXMT_MTL_TEX_FAIL = 1`, a failed Metal texture creation is reported to the game instead of crashing. Not compiled before 230. |
 | `0032-dxmt-framegen-live.patch` | Frame generation made live inside the existing setting (off unless a game turns Frame generation on; MetalFX, iOS 26 and later). Includes Porthole-derived gates (GPL-3.0-or-later, credited in the source comment and in THIRD-PARTY-NOTICES.md). |
+| `0034-dxmt-bc-astc.patch` | With `env.MADEIRA_DXMT_BC_ASTC = 1` (off by default, on for named games in `TestDefaults.moreGames`), Direct3D 11 BC1/BC2/BC3/BC7 textures that are only sampled are stored as ASTC 4x4 instead of RGBA8 on a GPU without BC (A14 to A16 iPhones): a quarter of the memory. Checked by `tests/host/check-dxmt-astc.py`. |
+| `0035-dxmt-ring-trim.patch` | With `env.MADEIRA_DXMT_RING_TRIM = 1` (off by default, on for named games), finished upload blocks are freed after 32 submissions instead of 300, at once when nothing is left to upload, and at most about 128 MB of creation-time uploads wait for the GPU. Checked by `tests/host/check-dxmt-ring-trim.py`. |
 
 A patch must apply on the current `dxmt` pin. When the pin moves, rebase the
 patches onto it (or drop a patch the new pin already covers).

@@ -108,7 +108,7 @@ let faulted = LogSummary.facts(lines: [
 let faultedText = LogSummary.text(faulted, source: "test")
 for needle in ["FalloutNV.exe crashed: page fault on write access to 00000000 at address 00B57AA9.",
                "Madeira closed: iPadOS refused to run a program's code.", "Game details > Steam > Steam starts",
-               "Windows error 0xC000001D (an instruction this CPU lacks: try Game details > Compatibility > AVX and AVX2)",
+               "Windows error 0xC000001D (illegal instruction).",
                "Steam starts: the chosen program was not put in place (Nope.exe is not in the game's folder)"] {
     if !faultedText.contains(needle) { print(faultedText); fatalError("missing: \(needle)") }
 }
@@ -180,7 +180,7 @@ if not Path(SWIFTC).exists():
     print('SKIP: Swift compiler unavailable locally'); sys.exit(0)
 with tempfile.TemporaryDirectory(prefix='madeira-log-summary-') as directory:
     source = Path(directory) / 'main.swift'; binary = Path(directory) / 'check'
-    source.write_text('import Foundation\nenum MadeiraConfig { static func flag(_ key: String) -> Bool { false } }\nenum MadeiraDock {\n' + report + '\n}\n'
+    source.write_text('import Foundation\nenum MadeiraConfig { static func flag(_ key: String, fallback: Bool = true) -> Bool { fallback } }\nenum MadeiraDock {\n' + report + '\n}\n'
                       + summary.replace('import Foundation\n', '', 1) + '\n' + checks)
     subprocess.run([SWIFTC, str(source), '-o', str(binary)], check=True)
     subprocess.run([str(binary), directory], check=True)

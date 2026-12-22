@@ -126,7 +126,7 @@ check('Horizon Zero Dawn (v16: v15, proven, + frame-rate switches): typed-view-s
 rbs = body('static int mad_readback_swap_on(void) {')
 check('readback-swap: on by default (as before); off keeps only READBACK buffers off the file tier',
       'mad_cfg_int_pe("readback-swap", 1)' in rbs and
-      'if (!r->buffer && heap_type != D3D12_HEAP_TYPE_DEFAULT && info.length >= (8u << 20) && mad_upload_swap_on() &&\n'
+      'if (!r->buffer && heap_type != D3D12_HEAP_TYPE_DEFAULT && info.length >= mad_upload_swap_min() && mad_upload_swap_on() &&\n'
       '            (heap_type != D3D12_HEAP_TYPE_READBACK || mad_readback_swap_on())) {' in pe and
       'ConfigOption(key: "readback-swap"' in catalog)
 configs = [c.split('"""')[0] for c in recs.split('config: """')[1:]]

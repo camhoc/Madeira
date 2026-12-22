@@ -220,10 +220,16 @@ enum TestDefaults {
         ("MADEIRA_WAIT_CHILDREN", "1", "exe:RobloxStudioInstaller.exe exe:EOSBootstrapper.exe"),
         // Log only: more of Studio's own error lines than the default 64. Every line (MADEIRA_GUEST_LOG = all) only in test builds.
         ("MADEIRA_GUEST_LOG_LIMIT", "2000", "exe:RobloxStudioInstaller.exe exe:RobloxStudioBeta.exe"),
+        // dxmt-bc-astc: 6 GB iPhones store these games' compressed textures 4 to 8 times bigger (player logs with BC = NO, most
+        // ended at 3.9 to 4.09 of 4096 MB). Does nothing on an iPhone 15 Pro or newer, whose GPU samples them as they are.
+        ("MADEIRA_DXMT_BC_ASTC", "1", "exe:SlimeRancher.exe steam:433340 exe:TheLongDrive.exe steam:1030300 exe:UltimateChickenHorse.exe steam:386940 exe:DREDGE.exe exe:F1_2013.exe exe:t6zm.exe exe:GH.exe exe:FSD-Win64-Shipping.exe steam:548430"),
+        // dxmt-ring-trim: these logs held 160 to 580 MB of finished upload blocks.
+        ("MADEIRA_DXMT_RING_TRIM", "1", "exe:TheLongDrive.exe steam:1030300 exe:UltimateChickenHorse.exe steam:386940 exe:GH.exe exe:deadlock.exe steam:1422450 steam:1284190 steam:1313140 exe:BeamNG.drive.x64.exe steam:284160 exe:hoi4.exe exe:left4dead2.exe exe:MudRunner.exe exe:NieRAutomata.exe exe:oriwotw.exe steam:1057090 exe:PEAK.exe exe:hollow_knight.exe exe:SlimeRancher.exe steam:433340 exe:SlimeRancher2.exe exe:WaterparkSimulator.exe exe:BREACHLINE.exe exe:FSD-Win64-Shipping.exe steam:548430"),
         ("MADEIRA_SYSTEM_DPI_96", "1", "exe:portal2.exe steam:620"),                                          // Portal 2
         ("MADEIRA_FEX_SMC_CROSSPAGE", "1", "steam:108600 steam:641990 steam:1313140"),                        // Zomboid, Escapists 2, Cult of the Lamb
         ("MADEIRA_WEBVIEW2_NO_SANDBOX", "1", "exe:Battle.net.exe exe:Overwatch.exe exe:Overwatch_loader.exe steam:2357570"),
         ("MADEIRA_AARCH64_D3DCOMPILER", "1", "exe:BeamNG.drive.x64.exe steam:284160"),                        // BeamNG (publicOff)
+        ("MADEIRA_X64_HOOK_MIRROR", "1", "exe:GK12.exe steam:2401970"),                                       // Ace Attorney Investigations Collection
         ("MADEIRA_CS2_VOLATILE_STRIP", "1", "exe:cs2.exe steam:730"),                                         // Counter-Strike 2 (publicOff)
         // (video-auto-games) Movies. Unreal games: "LogWmfMedia: Failed to load mfplay.dll" turned every Windows movie off.
         ("MADEIRA_OPTIN_DLLS", "mfplay", unrealMovies),

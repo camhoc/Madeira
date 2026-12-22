@@ -1778,6 +1778,7 @@ struct SteamCloudQuitRow: View {
             await steam.uploadForQuit(appID, replaceCloud: replaceCloud)
             guard case .done(let count) = steam.cloudQuit else { return }
             LogStore.shared.log("[steam-cloud] app=\(appID) quit-upload done files=\(count): closing Madeira")
+            LogTrail.playerCloses("Upload saves and close")   // (quit-upload-end)
             try? await Task.sleep(nanoseconds: 1_200_000_000)   // long enough to read the result
             exit(0)
         }

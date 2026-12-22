@@ -3607,6 +3607,23 @@ NTSTATUS WINAPI NtQueryInformationThread( HANDLE handle, THREADINFOCLASS class,
 
     TRACE("(%p,%d,%p,%x,%p)\n", handle, class, data, length, ret_len);
 
+#ifdef WINE_IOS
+    /* [dead-thread-codebuf] MADEIRA_THREAD_HAS_ENDED, a private class for FEX's ARM64EC module: in { tid, 0 }, out
+     * { tid, 1 } once that host thread is past pthread_exit_wrapper. The server's "terminated" is not enough: it is set
+     * at once, while the thread runs on until its next server request. */
+    if ((int)class == 0x4d45)
+    {
+        extern int ios_thread_has_ended( unsigned tid );
+        ULONG *query = data;
+
+        if (length != 2 * sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!data) return STATUS_ACCESS_VIOLATION;
+        query[1] = ios_thread_has_ended( query[0] );
+        if (ret_len) *ret_len = length;
+        return STATUS_SUCCESS;
+    }
+#endif
+
     switch (class)
     {
     case ThreadBasicInformation:

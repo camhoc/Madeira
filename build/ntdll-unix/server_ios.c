@@ -2986,6 +2986,48 @@ static void ios_xp_name_native( pthread_t pt, uint64_t tid )
     wine_log_write( "[xp-names] m%llu \"%s\"", (unsigned long long)tid, name[0] ? name : "(unnamed)" );
 }
 
+/* heat-hold: does iOS keep the fast cores back? 170 logged sessions (Dec 22 2026,
+ * research/heat-power-2026-12-22.md) show the same thing when a game's main thread
+ * lands on the slow cores without Low Power Mode: the whole process loses the P
+ * cores ([xp] P=0), or they stay pinned at their lowest clock (1.09-1.31 GHz)
+ * while the game wants more, and iOS may still report a nominal thermal state.
+ * Judged over 5 s of [xp] samples: at least one core's worth of work, and either
+ * under 5 % of a core on P or a P clock below 1.6 GHz. The app's heat hold reads
+ * the length of the run through madeira_cpu_clamped_seconds(); [cpu-clamp] lines
+ * mark where it starts and ends (the first 40 of a session). Reads nothing new
+ * from the system and changes nothing here. */
+static volatile int ios_clamp_secs;          /* seconds the clamp has lasted, 0 = none */
+static volatile uint64_t ios_clamp_seen_ns;  /* when the last window was judged */
+
+static void ios_clamp_step( uint64_t now, const char *wall, double dt_ms, double p_ms, double e_ms, double p_ghz )
+{
+    static double dt, p, e, pc;
+    static int lines;
+    int on, was = ios_clamp_secs;
+
+    if (dt_ms <= 0 || dt_ms > 2000) { dt = p = e = pc = 0; ios_clamp_secs = 0; return; }   /* a gap: the app was suspended */
+    dt += dt_ms; p += p_ms; e += e_ms; pc += p_ghz * p_ms;
+    if (dt < 5000) return;
+    on = p + e >= dt && (p < 0.05 * dt || pc < 1.6 * p);
+    ios_clamp_secs = on ? was + (int)(dt / 1000.0 + 0.5) : 0;
+    ios_clamp_seen_ns = now;
+    if (on != !!was && lines < 40)
+    {
+        lines++;
+        if (on) wine_log_write( "[cpu-clamp] %s iOS keeps the fast cores back: %.2f cores on P at %.2f GHz, %.2f on E, over %.0f s",
+                                wall, p / dt, p > 0 ? pc / p : 0, e / dt, dt / 1000.0 );
+        else wine_log_write( "[cpu-clamp] %s over after %d s: %.2f cores on P at %.2f GHz, %.2f on E", wall, was, p / dt,
+                             p > 0 ? pc / p : 0, e / dt );
+    }
+    dt = p = e = pc = 0;
+}
+
+int madeira_cpu_clamped_seconds( void )
+{
+    uint64_t seen = ios_clamp_seen_ns;
+    return seen && ios_bg_now_ns() - seen < 12000000000ull ? ios_clamp_secs : 0;   /* the sampler stopped: not known */
+}
+
 /* madeira-bcd: CPU power governor (opt-in: env.MADEIRA_POWER_GOV_MW = target in mW).
  * The SoC clamps the CPU once a budget of energy spent above ~2.3 W is used up:
  * ml1133 (sync.c, above ios_eco_gen) measured ~250 J in six runs within 3 %, and in
@@ -3695,6 +3737,7 @@ static void ios_xprobe_main( void )
             }
             gettimeofday( &tv, NULL ); localtime_r( &tv.tv_sec, &tmv );
             snprintf( wall, sizeof(wall), "%02d:%02d:%02d.%03d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec, (int)(tv.tv_usec / 1000) );
+            ios_clamp_step( ios_bg_now_ns(), wall, dt_ms, pms, ems, pms > 0 ? pcy / (pms * 1e6) : 0 );   /* heat-hold */
             n = snprintf( line, sizeof(line),
                           "[xp] %s +%.2f dt=%.0f cpu=%.0f (thr %.0f) P=%.0f E=%.0f run=%.0f pgw=%.1f GHz P=%.2f E=%.2f Minst=%.0f IPC=%.2f mJ=%.0f pin=%llu rdKB=%llu fpMB=%llu",
                           wall, XP_MS( now - t_start ) / 1000.0, dt_ms, cpu, sum_thr_ms, pms, ems,

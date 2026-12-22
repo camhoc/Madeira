@@ -1891,6 +1891,11 @@ final class SteamOwnedLibrary: ObservableObject {
         var outcome = SteamDownloadBackground.Outcome.paused
         do {
             // The chosen drive is unplugged: fail rather than fill this device.
+            // (external-late-drives) A drive plugged in after Madeira opened is opened now; one already open is only looked at.
+            if ExternalDrives.lateDrives {
+                let place = targets[appID] == nil ? ExternalDrives.steamInstallMissing.map { "External/" + $0 } : nil
+                _ = await ExternalDrives.openNow(place ?? self.library(for: appID), why: "Steam download")
+            }
             let library = library(for: appID)
             if targets[appID] == nil, let missing = ExternalDrives.steamInstallMissing {
                 throw SteamDriveMissing(name: missing)
@@ -1970,7 +1975,9 @@ final class SteamOwnedLibrary: ObservableObject {
                 handleSessionError(error, context: "depot")
                 outcome = .failed(SteamSignIn.message(error))
             } else if let missing = error as? SteamDriveMissing {
-                let message = String(format: L("%@ is not connected. Plug it in and restart Madeira, or choose %@ under Settings › External drives."), missing.name, ExternalDrives.thisDevice)
+                let message = String(format: ExternalDrives.lateDrives
+                    ? L("%@ is not connected. Plug it in and try again, or choose %@ under Settings › External drives.")
+                    : L("%@ is not connected. Plug it in and restart Madeira, or choose %@ under Settings › External drives."), missing.name, ExternalDrives.thisDevice)
                 downloads[appID]?.state = .failed(message)
                 SteamLog.event("[steam-depot] failed app=\(appID) reason=drive-missing")
                 outcome = .failed(message)

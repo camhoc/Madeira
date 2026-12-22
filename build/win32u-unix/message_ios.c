@@ -505,7 +505,9 @@ static BOOL init_window_call_params( struct win_proc_params *params, HWND hwnd, 
      * Log func + resolved procW for the first few calls per process. */
     {
         static int wp_cnt;
-        if (getenv("MADEIRA_DESKTOP") && wp_cnt++ < 30)
+        static int desk = -1;   /* read once (as upstream PR 675, GDemay): this runs for every window message. "0" = Directly, which every library start exports */
+        if (desk < 0) { const char *d = getenv("MADEIRA_DESKTOP"); desk = d && d[0] == '1'; }
+        if (desk && wp_cnt++ < 30)
         {
             struct win_proc_params tmp = { .func = params->func, .ansi = ansi };
             get_winproc_params( &tmp, TRUE );

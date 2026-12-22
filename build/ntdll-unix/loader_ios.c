@@ -2921,6 +2921,167 @@ static int ios_load_child_ec_ntdll( PEB *child_peb )
     ios_set_proc_ntdll( child_peb, module, &funcs );
     return 0;
 }
+
+/***********************************************************************
+ * ec-session-wow-ntdll: private aarch64 ntdll for a 32-bit child of an ARM64EC session.
+ *
+ * The 64-bit side of a 32-bit program (wow64.dll, xtajit.dll, wow64win.dll) is plain aarch64 and
+ * needs an aarch64 ntdll. In a native session a copy of the session's ntdll is that. In a session
+ * whose first program is x64 the copy is the ARM64EC build: wow64.dll binds its x64 export thunks,
+ * the first call it makes runs x64 bytes as ARM64 code, and the exception that follows runs on the
+ * wrong ntdll too, until the stack is gone. Fallout: New Vegas from Epic, 0.2.216, iPhone14,2:
+ *   [mach_exc] caller_insn @lr-4: 0xd63f0100      (blr x8, lr PE: wow64.dll+0x1c6e0)
+ *   [mach_exc] pc PE: ntdll.dll+0xb1ee4           (48c48b48 55205889 = x64 mov rax,rsp; push rbp)
+ *   ... 0xC00000FD (falloutnvlauncher.exe)
+ * This is the mirror of ios_load_child_ec_ntdll: a second image, private to this child, wired with
+ * the aarch64 recipe of load_ntdll_functions. The DLLs the child then takes from system32 come from
+ * the aarch64 farm, see ios_wow_native_farm_cur().
+ * On for the programs it was written for only (the list below). */
+static int ios_ec_wow_ntdll_wanted( const char *env, const WCHAR *path, unsigned int len )
+{
+    static const char * const programs[] =
+    {
+        "falloutnvlauncher.exe", "falloutnv.exe",   /* Fallout: New Vegas from Epic: Launcher.exe is x64 */
+        "ppgmodcompiler.exe",                       /* People Playground's mod compiler */
+    };
+    unsigned int i, j, start = 0;
+
+    if (env && env[0]) return env[0] == '1' && !env[1];
+    if (!path) return 0;
+    for (i = 0; i < len; i++) if (path[i] == '\\' || path[i] == '/') start = i + 1;
+    for (i = 0; i < ARRAY_SIZE(programs); i++)
+    {
+        for (j = 0; start + j < len && programs[i][j]; j++)
+        {
+            WCHAR c = path[start + j];
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            if (c != (WCHAR)programs[i][j]) break;
+        }
+        if (start + j == len && !programs[i][j]) return 1;
+    }
+    return 0;
+}
+
+static int ios_ec_wow_ntdll_on(void)
+{
+    const RTL_USER_PROCESS_PARAMETERS *params = NtCurrentTeb()->Peb->ProcessParameters;
+    /* unset: only the listed programs; 1: every 32-bit program; 0: none. Read per call: each game has its own lines. */
+    const char *e = getenv( "MADEIRA_EC_WOW_NTDLL" );
+
+    if (ios_ec_wow_ntdll_wanted( e, params ? params->ImagePathName.Buffer : NULL,
+                                 params ? params->ImagePathName.Length / sizeof(WCHAR) : 0 )) return 1;
+    dprintf( STDERR_FILENO, "[ec-wow-ntdll] off: this 32-bit program gets a copy of the ARM64EC ntdll and is expected "
+             "to end with 0xC00000FD (env.MADEIRA_EC_WOW_NTDLL = 1 gives it an aarch64 one)\n" );
+    return 0;
+}
+
+/* TRUE when the calling pseudo-process is a 32-bit child that runs on the private aarch64 ntdll above.
+ * wine/dlls/ntdll/unix/file.c (ios_aa64_farm_redirect) asks: such a process gets C:\windows\sysaa64
+ * for a DLL of system32, because an ARM64EC session's system32 holds the ARM64EC set. */
+int ios_wow_native_farm_cur(void)
+{
+    void *cur = ios_jit_current_peb();
+    int i, n = ios_proc_ident_count;
+
+    if (cur)
+        for (i = 0; i < n; i++)
+            if (ios_proc_idents[i].peb == cur)
+                return ios_proc_idents[i].ntdll_module && ios_proc_idents[i].info.Machine == IMAGE_FILE_MACHINE_I386;
+    return 0;
+}
+
+static int ios_load_child_native_ntdll( PEB *child_peb )
+{
+    static WCHAR path[] = {'\\','?','?','\\','C',':','\\','w','i','n','d','o','w','s','\\',
+                           's','y','s','t','e','m','3','2','\\','n','t','d','l','l','.','d','l','l',0};
+    extern void ios_jit_sync_write( void *addr, size_t size );
+    extern void *ios_jit_translate_addr( void *addr );
+    extern void *ios_jit_reverse_translate_addr( const void *addr );
+    extern int ios_teb_tls_slot_offset;
+    extern ULONG_PTR ios_fex_arena_base_unix, ios_fex_arena_end_unix;
+    const char *pe_dir = get_pe_dir( IMAGE_FILE_MACHINE_ARM64 );  /* owner-aware: /aarch64-windows for a 32-bit child */
+    unsigned int status;
+    SECTION_IMAGE_INFORMATION info;
+    OBJECT_ATTRIBUTES attr;
+    UNICODE_STRING str;
+    struct ios_ntdll_funcs funcs = { NULL };
+    const IMAGE_EXPORT_DIRECTORY *exports;
+    SYSTEM_DLL_INIT_BLOCK *init_block;
+    void **syscall_disp, **unix_disp, **xlate_rev;
+    unixlib_handle_t *unixlib;
+    unsigned int *tsd_offset;
+    ULONG_PTR *arena_base, *arena_end;
+    void *module;
+    SIZE_T size = 0;
+    char *name = NULL;
+
+    init_unicode_string( &str, path );
+    InitializeObjectAttributes( &attr, &str, 0, 0, NULL );
+
+    if (asprintf( &name, "%s%s/ntdll.dll", build_dir ? ntdll_dir : dll_dir, pe_dir ) < 0) return -1;
+    status = open_builtin_pe_file( name, &attr, &module, &size, &info, 0, 0,
+                                   IMAGE_FILE_MACHINE_ARM64, FALSE, 0 );
+    if (status == STATUS_IMAGE_NOT_AT_BASE) status = virtual_relocate_module( module );
+    dprintf( STDERR_FILENO, "[ec-wow-ntdll] peb=%p loading %s: status=0x%x base=%p size=0x%lx machine=0x%x\n",
+             (void *)child_peb, name, status, status ? NULL : module, (unsigned long)size,
+             status ? 0 : info.Machine );
+    free( name );
+    if (status) return -1;
+    if (info.Machine != IMAGE_FILE_MACHINE_ARM64) return -1;   /* an ARM64EC file would only bring the crash back */
+    if (!(exports = get_module_data_dir( module, IMAGE_DIRECTORY_ENTRY_EXPORT, NULL ))) return -1;
+
+#define NATIVE_GET(dst, sym) \
+    if (!((dst) = (void *)find_named_export( module, exports, sym ))) \
+        dprintf( STDERR_FILENO, "[ec-wow-ntdll] export %s NOT FOUND\n", sym )
+
+    NATIVE_GET( funcs.LdrInitializeThunk,             "LdrInitializeThunk" );
+    NATIVE_GET( funcs.RtlUserThreadStart,             "RtlUserThreadStart" );
+    NATIVE_GET( funcs.KiUserExceptionDispatcher,      "KiUserExceptionDispatcher" );
+    NATIVE_GET( funcs.KiUserApcDispatcher,            "KiUserApcDispatcher" );
+    NATIVE_GET( funcs.KiUserCallbackDispatcher,       "KiUserCallbackDispatcher" );
+    NATIVE_GET( funcs.KiRaiseUserExceptionDispatcher, "KiRaiseUserExceptionDispatcher" );
+    NATIVE_GET( funcs.DbgUiRemoteBreakin,             "DbgUiRemoteBreakin" );
+    NATIVE_GET( syscall_disp,                         "__wine_syscall_dispatcher" );
+    NATIVE_GET( unix_disp,                            "__wine_unix_call_dispatcher" );
+    NATIVE_GET( unixlib,                              "__wine_unixlib_handle" );
+    NATIVE_GET( tsd_offset,                           "ios_teb_tsd_offset" );
+    NATIVE_GET( init_block,                           "LdrSystemDllInitBlock" );
+    NATIVE_GET( xlate_rev,                            "p_ios_jit_reverse_translate_addr" );
+#undef NATIVE_GET
+    if (!funcs.LdrInitializeThunk || !funcs.RtlUserThreadStart || !funcs.KiUserExceptionDispatcher ||
+        !funcs.KiUserApcDispatcher || !funcs.KiUserCallbackDispatcher ||
+        !syscall_disp || !unix_disp || !unixlib || !tsd_offset || !init_block) return -1;
+    if (ios_jit_translate_addr( funcs.LdrInitializeThunk ) == funcs.LdrInitializeThunk)
+    {
+        dprintf( STDERR_FILENO, "[ec-wow-ntdll] no JIT pool copy of the image\n" );
+        return -1;
+    }
+
+    /* Each slot is written in the image and in its pool copy, where the code reads it. */
+#define NATIVE_SET(ptr, value) do { *(ptr) = (value); ios_jit_sync_write( ptr, sizeof(*(ptr)) ); } while (0)
+    NATIVE_SET( syscall_disp, (void *)__wine_syscall_dispatcher );
+    NATIVE_SET( unix_disp, (void *)__wine_unix_call_dispatcher );
+    NATIVE_SET( unixlib, (UINT_PTR)unix_call_funcs );
+    NATIVE_SET( tsd_offset, (unsigned int)ios_teb_tls_slot_offset );
+    if (xlate_rev) NATIVE_SET( xlate_rev, (void *)ios_jit_reverse_translate_addr );
+    arena_base = (ULONG_PTR *)find_named_export( module, exports, "ios_fex_arena_base" );
+    arena_end  = (ULONG_PTR *)find_named_export( module, exports, "ios_fex_arena_end" );
+    if (arena_base && arena_end)
+    {
+        NATIVE_SET( arena_base, ios_fex_arena_base_unix );
+        NATIVE_SET( arena_end, ios_fex_arena_end_unix );
+    }
+    /* load_wow64_ntdll has just filled the session image's block with this child's 32-bit ntdll;
+     * wow64.dll reads the block of the ntdll it is bound to. */
+    NATIVE_SET( init_block, *pLdrSystemDllInitBlock );
+#undef NATIVE_SET
+
+    dprintf( STDERR_FILENO, "[ec-wow-ntdll] ready: LdrInitializeThunk=%p (pool %p), 32-bit ntdll at guest 0x%llx "
+             "(env.MADEIRA_EC_WOW_NTDLL = 0 turns this off)\n", funcs.LdrInitializeThunk,
+             ios_jit_translate_addr( funcs.LdrInitializeThunk ), (unsigned long long)init_block->ntdll_handle );
+    ios_set_proc_ntdll( child_peb, module, &funcs );
+    return 0;
+}
 #endif
 
 
@@ -4294,6 +4455,17 @@ DECLSPEC_EXPORT void wine_ios_child_main( int argc, char *argv[], int child_fd_s
             if (ec_ntdll_failed)
                 CHILD_BOOT_FAIL( "EC ntdll load failed — a cross-arch child cannot start\n" );
         }
+        /* ec-session-wow-ntdll: the inverse, a 32-bit child of an ARM64EC session. */
+        else if (!is_machine_64bit( ios_cur_image_info()->Machine ) && is_arm64ec() && ios_ec_wow_ntdll_on())
+        {
+            int native_ntdll_failed;
+            CHILD_STAGE( "load_child_native_ntdll" );
+            ios_pool_child_boot_set( 1 );   /* halo-pool-child-reserve: this stage may use the reserve */
+            native_ntdll_failed = ios_load_child_native_ntdll( child_peb ) != 0;
+            ios_pool_child_boot_set( 0 );
+            if (native_ntdll_failed)
+                CHILD_BOOT_FAIL( "aarch64 ntdll load failed: a 32-bit child of an ARM64EC session cannot start\n" );
+        }
         else
         /* S1: per-child ntdll copy. The child cannot share the parent's
          * ntdll .data (module list / loader lock / hash table collide), so
@@ -4310,6 +4482,30 @@ DECLSPEC_EXPORT void wine_ios_child_main( int argc, char *argv[], int child_fd_s
             int copy_failed;
             ios_pool_child_boot_set( 1 );   /* halo-pool-child-reserve */
             copy_failed = ios_jit_copy_module_for_child(pLdrInitializeThunk, child_peb) != 0;
+            /* child-ntdll-own: the copy was made, but is this process's entry in the table? OMORI, 0.2.225,
+             * iPhone12,1: start.exe ran on the first process's ntdll, read its own PEB.Ldr as NULL there
+             * (ntdll+0x45e1c, READ of 0x30) and died holding that process's loader lock, so the session hung.
+             * The line below is always logged; the new copy needs env.MADEIRA_CHILD_NTDLL_OWN = 1. */
+            if (!copy_failed)
+            {
+                extern int ios_jit_child_copy_present( void *module_addr, void *child_peb );
+                extern int ios_child_ntdll_own_on(void);
+                int tries = 0, own = ios_child_ntdll_own_on();
+
+                while (!ios_jit_child_copy_present( pLdrInitializeThunk, child_peb ))
+                {
+                    dprintf( STDERR_FILENO, "[child-ntdll-own] peb=%p: its ntdll copy was made but is not in the "
+                             "table (try %d); %s\n", (void *)child_peb, tries + 1,
+                             !own ? "it runs on the shared copy (env.MADEIRA_CHILD_NTDLL_OWN = 1 copies again)"
+                             : tries < 3 ? "copying again" : "ending its start" );
+                    if (!own) break;
+                    if (tries++ == 3 || ios_jit_copy_module_for_child( pLdrInitializeThunk, child_peb ))
+                    {
+                        copy_failed = 1;
+                        break;
+                    }
+                }
+            }
             ios_pool_child_boot_set( 0 );
             if (copy_failed)
             {

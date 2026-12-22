@@ -3083,6 +3083,8 @@ struct ContentView: View {
     /// Steam games the install check has already run for in this app run (launchLibraryEntry):
     /// each game is checked once, whatever the answer (a warning, fine, or not checked).
     @State private var installChecked: Set<Int> = []
+    /// (external-late-drives) Play is opening the game's drive (a second Play waits for it).
+    @State private var driveOpening = false
     /// The game whose install check is walking its folder now (a second Play waits for it).
     @State private var installCheckRunning: Int?
     /// (linux-default) A game that starts on Wine Linux by default, waiting for the Linux runtime.
@@ -3106,6 +3108,23 @@ struct ContentView: View {
         // env.MADEIRA_PLAY_ONCE = 0 counts it twice again.
         if !again || !MadeiraConfig.flag("MADEIRA_PLAY_ONCE") {
             LogTrail.play(entry)   // madeira-log-trail: the start steps count from here
+        }
+        // (external-late-drives) A game on a drive plugged in after Madeira opened: open the drive first, then go on
+        // with this Play. A drive that is not there says so. env.MADEIRA_EXTERNAL_LATE_DRIVES = 0: straight on.
+        if !again, ExternalDrives.lateDrives, ExternalDrives.driveName(library: entry.relativePath) != nil {
+            guard !driveOpening else { return }
+            driveOpening = true
+            Task { @MainActor in
+                let problem = await ExternalDrives.openNow(entry.relativePath, why: "Play")
+                driveOpening = false
+                if let problem {
+                    library.error = problem
+                    logStore.log("[launch-preflight] profile validation failed: \(problem)", level: .error)
+                    return
+                }
+                launchLibraryEntry(entry, again: true)
+            }
+            return
         }
         // madeira-bcd: a game seen for the first time starts with Madeira's recommended
         // settings (GameRecommendationsApply.swift).
@@ -3354,6 +3373,9 @@ struct ContentView: View {
             library.error = "Wait for Epic Cloud save sync to finish before starting a game."
             return
         }
+        // [fixed-base-check] Before any store sign-in is asked for this start.
+        if !epicReady, !eaReady, let program = StikJITHelper.fixedBaseProgram(at: LibraryModel.drive.appendingPathComponent(entry.relativePath)),
+           library.holdForFixedBase(entry, programs: [program], dock: false) { return }
         if entry.eaOfferID == nil { EALibrary.clearEnvironment() }
         if let offer = entry.eaOfferID, !eaReady {
             Task { @MainActor in
@@ -3391,7 +3413,8 @@ struct ContentView: View {
         // madeira-rockstar-pipe: the Rockstar launcher's service wait (Epic and other library copies of Rockstar games); off unless the game's list sets it.
         RockstarPipeTimeout.write(prefix: MadeiraDock.prefix, gameConfig: GameProfile(windowsPath: entry.windowsPath).text, label: "library=\(entry.id)")
         // madeira-ue-ini-seed: an Unreal game's Engine.ini [SystemSettings]; off unless the game's config sets it.
-        UnrealIniSeed.write(prefix: MadeiraDock.prefix, gameConfig: GameProfile(windowsPath: entry.windowsPath).text, label: "library=\(entry.id)")
+        UnrealIniSeed.write(prefix: MadeiraDock.prefix, gameConfig: GameProfile(windowsPath: entry.windowsPath).text, label: "library=\(entry.id)",
+                            game: entry.windowsPath.split(separator: "\\").last.map(String.init) ?? "")
         if entry.gogProductID != nil {
             // A GOG game: its redistributable installers still to run, before the game
             // (from the services batch), and GOG's game services while it runs.
@@ -4135,6 +4158,13 @@ struct ContentView: View {
                 } else {
                     unsetenv("WINE_IOS_JIT_TAIL_REGION")
                 }
+                // [pool-final] log only: what the game really got. The "no hole fits ... SHRINKING" line is written before
+                // the second region is added, so it also shows on launches that end with a full pool.
+                let holes = [StikJITHelper.poolHole, StikJITHelper.poolHole2].compactMap { $0 }.reduce(0) { $0 + $1.end - $1.off }
+                let lowMB = (StikJITHelper.poolLow?.size ?? 0) >> 20
+                let spanMB = (pool.size - holes) >> 20
+                logStore.log("[pool-final] rev=pool-topup-1 asked \(poolSizeMB)MB, got \(spanMB + lowMB)MB"
+                    + (lowMB > 0 ? " (\(spanMB)MB in the pool, \(lowMB)MB below the window)" : ""))
             } else {
                 // ml596: ABORT. "Continuing without it" produced ml595 — a run that
                 // looked like an ARM64EC/optimizer regression but was only Wine
@@ -4423,6 +4453,16 @@ struct ContentView: View {
                     StikJITHelper.fixedBaseWindowWalk(in: installFolder, limited: true)
                 }.value
                 windowNeed = walk.need
+                // [fixed-base-check] The program Steam starts, the game's largest exe, and the one the window is widened for.
+                if inLibrary, let profile {
+                    var programs = [StikJITHelper.FixedBaseProgram]()
+                    if let started = steamEntry.flatMap({ StikJITHelper.fixedBaseProgram(at: installFolder.appendingPathComponent($0.program)) }) { programs.append(started) }
+                    if let main = walk.main, !programs.contains(main) { programs.append(main) }
+                    if let need = walk.need, !programs.contains(where: { $0.exe == need.exe }) {
+                        programs.append(.init(exe: need.exe, base: 0x140000000, end: 0x140000000 + UInt(need.mb) << 20))
+                    }
+                    if library.holdForFixedBase(profile, programs: programs, dock: true) { return }
+                }
                 LogStore.shared.log("[start-scan] app=\(game.id) exe-window walk: \(walk.summary) in \(stepMS()) ms")
             } else {
                 windowNeed = StikJITHelper.fixedBaseWindowMB(in: installFolder)
@@ -4536,7 +4576,7 @@ struct ContentView: View {
             RockstarPipeTimeout.write(prefix: MadeiraDock.prefix, gameConfig: profile.map { GameProfile(windowsPath: $0.windowsPath).text } ?? "",
                                       label: "app=\(game.id)")
             UnrealIniSeed.write(prefix: MadeiraDock.prefix, gameConfig: profile.map { GameProfile(windowsPath: $0.windowsPath).text } ?? "",
-                                label: "app=\(game.id)")
+                                label: "app=\(game.id)", game: "steam:\(game.id)")
             DockInstallers.prepare(game, drive: MadeiraDock.drive, prefix: MadeiraDock.prefix,
                                    others: MadeiraDock.games(drive: MadeiraDock.drive))
             // The game's own registry seeds (env.MADEIRA_REG_SEED), still with no session running.

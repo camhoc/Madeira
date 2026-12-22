@@ -72,8 +72,8 @@ for m in re.finditer(r'static let (\w+) = GameRecommendation\(\n\s*id: "([^"]+)"
     presets[ident] = entry
 # The Steam titles merged on 2026-10-26 from community tested lists (GameRecommendations.steamTitles); Dark Souls III
 # has its own tested list (darkSoulsIII), which replaced the community one.
-MERGED = {'msfs-2024', 'counter-strike-2', 'breakneck', 'spelunky-2', 'albion-online', 'hogwarts-legacy',
-          'metal-gear-solid-v', 'stellar-blade-demo', 'star-wars-galactic-racer', 'minecraft-dungeons-2', 'minecraft-dungeons', 'sbox', 'plutonium', 'doom-2016', 'sonic-x-shadow-generations', 'sonic-racing-crossworlds-demo', 'demon-slayer-hinokami', 'yakuza-kiwami-r', 'servant-of-the-lake', 'overwatch-2', 'denshattack', 'portal', 'yume-nikki', 'hades-ii', 'la-noire', 'final-fantasy-resonance-demo', 'metaphor-refantazio', 'dying-light-2', 'baldurs-gate-3',
+MERGED = {'teardown', 'msfs-2024', 'counter-strike-2', 'breakneck', 'spelunky-2', 'albion-online', 'hogwarts-legacy',
+          'metal-gear-solid-v', 'stellar-blade-demo', 'star-wars-galactic-racer', 'minecraft-dungeons-2', 'minecraft-dungeons', 'sbox', 'plutonium', 'doom-2016', 'sonic-x-shadow-generations', 'sonic-racing-crossworlds-demo', 'pragmata', 'tunnel-escape', 'demon-slayer-hinokami', 'yakuza-kiwami-r', 'servant-of-the-lake', 'overwatch-2', 'denshattack', 'portal', 'yume-nikki', 'hades-ii', 'la-noire', 'final-fantasy-resonance-demo', 'metaphor-refantazio', 'dying-light-2', 'baldurs-gate-3',
           'no-rest-for-the-wicked', 'quaver', 'dying-light', 'beamng-drive', 'monster-hunter-stories-3-trial', 'pwaat',
           'american-truck-simulator', 'marvels-spider-man-miles-morales', 'diablo-ii-resurrected', 'clair-obscur-expedition-33', 'gtasa-de-steam', 'unrailed-2-back-on-track',
           'blazblue-entropy-effect', 'marvels-spider-man-remastered', 'marvels-spider-man-2', 'raidou-remastered', 'yakuza-like-a-dragon',
@@ -86,14 +86,14 @@ assert set(presets) == {'rdr2-steam', 'rdr2-other', 'gta5e-steam', 'gta5e-other'
                         'crysis-remastered', 'crysis-2-remastered', 'crysis-3-remastered', 'rockstar-launcher', 'rockstar-launcher-setup',
                         'battle-net', 'battle-net-setup', 'steam-big-picture', 'rocket-league', 'dark-souls-remastered', 'dark-souls-iii', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2',
                         'standard', 'melonloader', 'avicii-invector', 'planet-crafter', 'final-fantasy-resonance', 'sonic-generations', 'detroit-become-human', 'halo-mcc', 'deep-rock-galactic',
-                        'black-ops-3', 'state-of-decay-2', 'nier-automata', 'resident-evil-village', 'viewfinder', 'peak', 'ori-and-the-will-of-the-wisps', 'spaceengine', 'forza-horizon-5', 'aau-black-site', 'hollow-knight', 'library-of-ruina', 'white-knuckle', 'lunar-eclipse',
-                        'deadlock', 'hearts-of-iron-iv'} | MERGED, \
+                        'black-ops-3', 'state-of-decay-2', 'nier-automata', 'resident-evil-village', 'viewfinder', 'peak', 'ori-and-the-will-of-the-wisps', 'spaceengine', 'roblox-studio', 'forza-horizon-5', 'aau-black-site', 'hollow-knight', 'library-of-ruina', 'white-knuckle', 'lunar-eclipse',
+                        'deadlock', 'hearts-of-iron-iv', 'modern-warfare-3-2011-mp'} | MERGED, \
     sorted(presets)
 assert ('static let all = [rdr2Steam, rdr2Other, gta5EnhancedSteam, gta5EnhancedOther, gta5LegacySteam, gta5LegacyOther, gta4Steam,\n'
         '                      ghostOfTsushima, godOfWar, horizonZeroDawn, horizonForbiddenWest, ratchetClankRiftApart, crysisRemastered,\n'
         '                      crysis2Remastered, crysis3Remastered, rockstarLauncher, rockstarLauncherSetup, battleNet, battleNetSetup,\n'
         '                      steamBigPicture, rocketLeague,\n'
-        '                      darkSoulsRemastered, darkSoulsIII, falloutNewVegas, fallout3, blackOps1, blackOps2, blackOps3, borderlands2, residentEvilRequiemV4, residentEvilRequiemV5, residentEvilRequiemDemoV2, stateOfDecay2, nierAutomata, residentEvilVillage, viewfinder, peak, oriWillOfTheWisps, spaceEngine, standard, melonLoader]\n'
+        '                      darkSoulsRemastered, darkSoulsIII, falloutNewVegas, fallout3, blackOps1, blackOps2, blackOps3, borderlands2, residentEvilRequiemV4, residentEvilRequiemV5, residentEvilRequiemV6, residentEvilRequiemDemoV2, residentEvilRequiemDemoV3, stateOfDecay2, nierAutomata, residentEvilVillage, viewfinder, peak, oriWillOfTheWisps, spaceEngine, robloxStudio, standard, melonLoader]\n'
         '        + steamTitles.map(\\.list)') in lists_src
 # The Rockstar Games Launcher outside Steam (logs 91-93, 2026-10-28): Launcher.exe in its own folder gets the
 # launcher chain's lines, its installer the standard line; both start in the Wine desktop with Windows services.
@@ -122,7 +122,7 @@ for ident in ('battle-net', 'battle-net-setup'):
     assert presets[ident]['switches'].endswith('launchMode: "desktop", startServices: true'), (ident, presets[ident]['switches'])
 bnet_lines = presets['battle-net']['lines']
 # Version 5 (BattleNet Test 9, 2026-11-15): web fonts off, or its pages draw no text.
-assert presets['battle-net']['version'] == 10   # v10 (ow2-steam-list) = v9 + Overwatch's data-sync and fault-guard lines; v9 (bnettest20): the proven try10 config + env.MADEIRA_SHARED_SECTION_EXEC = 1 (games/battlenet/try11-ow2.txt)
+assert presets['battle-net']['version'] == 11   # v11 (ow2-multiblock-off) = v10 + multiblock off for Overwatch.exe alone + its quit trace; v10 (ow2-steam-list) = v9 + Overwatch's data-sync and fault-guard lines; v9 (bnettest20): the proven try10 config + env.MADEIRA_SHARED_SECTION_EXEC = 1 (games/battlenet/try11-ow2.txt)
 assert 'env.MADEIRA_ALERT_RECHECK_MS = 500' in presets['battle-net']['lines']
 for line in ('pool-split = 1', 'pool-low = 1', 'env.MADEIRA_WOW_PLACEHOLDERS = 1', 'env.WINEDLLOVERRIDES = locationapi=d',
              'env.DXMT_SMALL_RINGS = Battle.net Launcher.exe;Battle.net.exe;Agent.exe',
@@ -135,6 +135,11 @@ for line in ('env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1', 'env.MADEIRA_FAULT_GUARD_R
     assert line in bnet_lines and line in presets['overwatch-2']['lines'], line
 # ow2-steam-list: the Steam copy of Overwatch gets the shared-section line by itself.
 assert 'env.MADEIRA_SHARED_SECTION_EXEC = 1' in presets['overwatch-2']['lines']
+# ow2-multiblock-off: off for Overwatch in both lists, but never for the whole Battle.net session.
+for line in ('env.FEX_MULTIBLOCK = 0', 'env.MADEIRA_X64_RWX_PLAIN = 1'):
+    assert line in presets['overwatch-2']['lines'], line
+assert 'env.MADEIRA_FEX_MB0_EXES = Overwatch.exe' in bnet_lines
+assert not any(l.startswith(('env.FEX_MULTIBLOCK', 'env.MADEIRA_X64_RWX_PLAIN')) for l in bnet_lines)
 assert 'env.MADEIRA_SHARED_SECTION_EXEC = 1' in bnet_lines   # bnettest20 only; the Nightly list (v8) does not have it
 child = [l for l in bnet_lines if l.startswith('env.MADEIRA_CHILD_ARGS = Battle.net.exe ')]
 assert len(child) == 1 and '--renderer-process-limit=2' in child[0] and '--use-angle=d3d11' in child[0] and '--jitless' not in child[0] \
@@ -144,11 +149,14 @@ assert 'if let on = rec.startServices { entry.startServices = on ? true : nil }'
 # sod2-cef-layout-1: State of Decay 2's web helper only ever lived in layout 1
 assert 'env.MADEIRA_SC_PA_POOLS = 1' in presets['state-of-decay-2']['lines']
 assert 'env.MADEIRA_SC_PA_POOLS = 2' not in presets['state-of-decay-2']['lines']
+# sod2-arial-font: its old Chromium crashes on a page with no Arial to fall back to
+assert 'env.MADEIRA_ARIAL_FONT = 1' in presets['state-of-decay-2']['lines']
 # [battle-net-setup-list] the installer starts Battle.net.exe in its own session: version 2 carries every line of Battle.net's
 # list except Overwatch 2's, so a change there must be made here too.
 setup2 = newer.pop('battle-net-setup')
 setup2 = setup2[-1] if isinstance(setup2, list) else setup2   # re9-lists (build 231) keeps a list per id
-OW2_ONLY = {'env.MADEIRA_SHARED_SECTION_EXEC = 1', 'env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1', 'env.MADEIRA_FAULT_GUARD_RATE = 1'}
+OW2_ONLY = {'env.MADEIRA_SHARED_SECTION_EXEC = 1', 'env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1', 'env.MADEIRA_FAULT_GUARD_RATE = 1',
+            'env.MADEIRA_FEX_MB0_EXES = Overwatch.exe', 'env.MADEIRA_EC_EXIT_HINT_TRACE = 1'}   # the last two: ow2-multiblock-off
 missing = [l for l in bnet_lines if not l.startswith('#') and l not in setup2['lines'] and l not in OW2_ONLY]
 assert setup2['version'] == 2 and not missing, ('battle-net-setup v2 lacks', missing)
 assert setup2['switches'] == presets['battle-net']['switches']
@@ -157,7 +165,7 @@ titles_src = block(lists_src, '    static let steamTitles: [SteamTitle] = [', '\
 for ident in MERGED | {'avicii-invector', 'planet-crafter', 'halo-mcc'}:
     assert titles_src.count('list: %s)' % presets[ident]['name']) == 1, ident
 assert titles_src.count('list: finalFantasyResonance)') == 1
-assert titles_src.count("SteamTitle(") == len(MERGED) + 15   # + Deadlock, Hearts of Iron IV (memory-kill-lists); AVICII Invector, The Planet Crafter, Halo MCC, FINAL FANTASY RESONANCE, Sonic Generations, Detroit: Become Human, Deep Rock Galactic (drg-dx11-recommended)
+assert titles_src.count("SteamTitle(") == len(MERGED) + 16   # + Modern Warfare 3 Multiplayer (mw3-mp-list), Deadlock, Hearts of Iron IV (memory-kill-lists); AVICII Invector, The Planet Crafter, Halo MCC, FINAL FANTASY RESONANCE, Sonic Generations, Detroit: Become Human, Deep Rock Galactic (drg-dx11-recommended)
 # digimon-recommended (Dec 21 2026, Emrah18's tested list): the RAM it is told is raised (totalphys-raise) and mipClampBC=1 kept.
 dg = presets['digimon-story-time-stranger']
 for line in ('env.MADEIRA_WINE12_FIXES = 1', 'totalphys = 16384', 'avail-phys-floor-mb = 8192', 'dxmt = d3d11.mipClampBC=1', 'oversize-reserve = 1', 'pool-split = 1'):
@@ -231,9 +239,9 @@ for ident, p in presets.items():
     # These lists were tested without madeira-bcd's defaults.
     if ident in ('standard', 'fallout-new-vegas', 'fallout-3', 'black-ops-1', 'black-ops-2', 'borderlands-2', 'persona-3-reload', 'avicii-invector', 'planet-crafter', 'halo-mcc', 'rocket-league',
                   'satisfactory-steam', 'melonloader', 'final-fantasy-resonance', 'metaphor-refantazio', 'dying-light-2', 'baldurs-gate-3', 'blue-prince', 'the-forest', 'steep', 'resident-evil-5', 'euro-truck-simulator-2', 'welcome-to-elderfield', 'just-cause-2', 'sonic-generations', 'detroit-become-human', 'minecraft-dungeons', 'sbox', 'cyberpunk-2077', 'football-manager-27', 'batman-arkham-asylum', 'hollow-knight-silksong', 'terraria', 'rimworld', 'supermarket-simulator', 'mewgenics', 'tekken-8', 'dawn-of-defiance',
-                  'plutonium', 'doom-2016', 'sonic-x-shadow-generations', 'sonic-racing-crossworlds-demo', 'demon-slayer-hinokami', 'yakuza-kiwami-r', 'servant-of-the-lake',
-                  'black-ops-3', 'state-of-decay-2', 'nier-automata', 'resident-evil-village', 'viewfinder', 'peak', 'ori-and-the-will-of-the-wisps', 'spaceengine', 'forza-horizon-5', 'pacific-drive', 'digimon-story-time-stranger', 'aau-black-site', 'hollow-knight', 'library-of-ruina', 'white-knuckle', 'lunar-eclipse', 'shadow-of-the-tomb-raider',
-                  'deadlock', 'hearts-of-iron-iv'):
+                  'plutonium', 'doom-2016', 'sonic-x-shadow-generations', 'sonic-racing-crossworlds-demo', 'pragmata', 'tunnel-escape', 'demon-slayer-hinokami', 'yakuza-kiwami-r', 'servant-of-the-lake',
+                  'black-ops-3', 'state-of-decay-2', 'nier-automata', 'resident-evil-village', 'viewfinder', 'peak', 'ori-and-the-will-of-the-wisps', 'spaceengine', 'roblox-studio', 'forza-horizon-5', 'pacific-drive', 'digimon-story-time-stranger', 'aau-black-site', 'hollow-knight', 'library-of-ruina', 'white-knuckle', 'lunar-eclipse', 'shadow-of-the-tomb-raider',
+                  'deadlock', 'hearts-of-iron-iv', 'modern-warfare-3-2011-mp'):
         # steep-epic-launcher-wait: Steep's own fix IS the wait-for-children rule, not the community defaults
         # daily-1220-lists: Plutonium's and Minecraft Dungeons' own fix is the wait-for-children rule too
         own_fix = {'env.MADEIRA_WAIT_CHILDREN = 1'} if ident in ('steep', 'plutonium', 'minecraft-dungeons') else set()
@@ -546,15 +554,23 @@ assert presets['gta4-steam']['version'] == 4 and presets['gta4-steam']['switches
 for ident in MERGED:
     p = presets[ident]
     # memory-kill-lists: Subnautica 2 version 4, Dawn of Defiance and Silksong version 2
-    assert p['version'] == (3 if ident == 'minecraft-dungeons' else 2 if ident in ('sbox', 'dawn-of-defiance', 'hollow-knight-silksong') else 4 if ident in ('baldurs-gate-3', 'project-zomboid', 'subnautica-2', 'beamng-drive') else 3 if ident in ('subnautica-2', 'resident-evil-requiem', 'counter-strike-2', 'slay-the-spire-2') else 2 if ident in ('rimworld', 'batman-arkham-city-goty', 'diablo-ii-resurrected', 'counter-strike-2', 'metaphor-refantazio', 'goals', 'dotnet-large-heap', 'cyberpunk-2077', 'the-escapists-2', 'grounded', 'hades-ii', 'tekken-8', 'pacific-drive') else 1), ident
+    assert p['version'] == (5 if ident == 'project-zomboid' else 3 if ident == 'minecraft-dungeons' else 2 if ident in ('minecraft-dungeons-2', 'sbox', 'dawn-of-defiance', 'hollow-knight-silksong') else 4 if ident in ('baldurs-gate-3', 'project-zomboid', 'subnautica-2', 'beamng-drive') else 3 if ident in ('subnautica-2', 'resident-evil-requiem', 'counter-strike-2') else 4 if ident == 'slay-the-spire-2' else 2 if ident in ('rimworld', 'batman-arkham-city-goty', 'overwatch-2', 'diablo-ii-resurrected', 'counter-strike-2', 'metaphor-refantazio', 'goals', 'dotnet-large-heap', 'cyberpunk-2077', 'the-escapists-2', 'grounded', 'hades-ii', 'tekken-8', 'pacific-drive', 'clair-obscur-expedition-33') else 1), ident
     # mcd-list-v2: Minecraft Dungeons alone lists mfplay.
     assert not any(line.startswith((() if ident == 'minecraft-dungeons' else ('env.MADEIRA_OPTIN_DLLS',)) + ('env.MADEIRA_WINTYPES', 'env.MADEIRA_D3D8 ',
                                     'env.MADEIRA_STEAM_IDENTITY', 'env.MADEIRA_MFC_DOCK', 'pool-split-retry'))
                    for line in p['lines']), (ident, p['lines'])
+# mcd2-cef-space: the in-process Chromium's room; never the Chromium 128+ settings thunk (MADEIRA_CEF_CMDLINE).
+for line in ('env.MADEIRA_SC_PA_POOLS = 2', 'env.MADEIRA_CEF_PA_EXES = Dungeons-Win64-Shipping.exe',
+             'env.MADEIRA_SC2_PA32_ALIGN16 = 1'):
+    assert line in presets['minecraft-dungeons-2']['lines'], line
+assert not any('MADEIRA_CEF_CMDLINE' in line for line in presets['minecraft-dungeons-2']['lines'])
 assert [ident for ident, p in presets.items() if any(line.startswith('env.MADEIRA_SPAWN_SWAP') for line in p['lines'])] == []
 # zomboid-swap-v4 (Dec 18): Project Zomboid's world load ends at the iOS memory limit with "swap file 0 MB" (202 and
 # 212 iPhone logs), so its list carries a 4 GB swap file over whole reservations; the Java and RWX lines stay.
 assert {'swap-mb = 4096', 'swap-mode = 2', 'env.MADEIRA_X64_RWX_PLAIN = 1'} <= set(presets['project-zomboid']['lines']), presets['project-zomboid']['lines']
+# zink-unsync-upload (Dec 22): only Project Zomboid turns Zink's application-thread texture uploads off.
+assert [ident for ident, p in presets.items() if any(line.startswith('env.MADEIRA_ZINK_UNSYNC_UPLOAD') for line in p['lines'])] == ['project-zomboid']
+assert 'env.MADEIRA_ZINK_UNSYNC_UPLOAD = 0' in presets['project-zomboid']['lines']
 # cyberpunk-oversize-2gb: Cyberpunk 2077 is the standard line plus a 2 GB real part for its 64 GB reservation (the
 # 8 GB real part of the first reports left no room for its later 4 GB one). No other list sets the size.
 assert presets['cyberpunk-2077']['tested'] == ['env.MADEIRA_EC_HOOK_TRACE = 0', 'oversize-reserve = 1', 'oversize-reserve-mb = 2048',
@@ -1024,7 +1040,23 @@ check(id(#"C:\Program Files\Epic Games\InnerSpace\InnerSpace.exe"#,
          files: [#"C:\Program Files\Epic Games\InnerSpace\version.dll"#, #"C:\Program Files\Epic Games\InnerSpace\MelonLoader"#]) == "innerspace",
       "a game's own list wins over the MelonLoader list")
 check(R.melonLoader.fileText.contains("\noversize-reserve = 1\n"), "the MelonLoader list serves large reservations in part")
-check(R.steamTitles.count == 110 && R.all.count == 151, "110 titles in the Steam table, 151 lists (+ Deadlock, Hearts of Iron IV (memory-kill-lists), Resident Evil Village, Viewfinder, PEAK and Ori and the Will of the Wisps (bring-back-lists-2), Sonic Racing: CrossWorlds Demo (sonic-crossworlds-demo-list), RE Requiem version 5 and its Demo version 2 (re9-lists), Overwatch (ow2-steam-list), NieR:Automata (bring-back-lists rev 2), Forza Horizon 5 (forza5-list), SpaceEngine (spaceengine-list), Servant of the Lake (servant-lake-vmeta), Digimon Story Time Stranger (digimon-recommended), Pacific Drive (pacific-drive-dx11), RE Requiem version 4 and State of Decay 2 (bring-back-lists), Shadow of the Tomb Raider (sottr-recommended), Plutonium, DOOM, SONIC X SHADOW GENERATIONS, Demon Slayer, Yakuza Kiwami R (daily-1220-lists), Rocket League (rocket-league-recommended, by program name), Minecraft Dungeons (mcd-fixes), s&box (msiexec64), Mewgenics (mewgenics-recommended), Supermarket Simulator (supermarket-sim-mip-clamp), RimWorld (rimworld-arial-recommended), Terraria (terraria-rwx-plain-0), Hollow Knight: Silksong (silksong-wg64), Batman: Arkham Asylum (raw-abs-delta), Deep Rock Galactic (drg-dx11-recommended), Halo MCC, Yume Nikki, Welcome to Elderfield, Resident Evil 5, Euro Truck Simulator 2, The Planet Crafter, Football Manager 27, GOALS, Portal, .NET program, The Forest, Steep, Just Cause 2, Sonic Generations, Detroit, Hades II, L.A. Noire, Cyberpunk 2077; The Witcher 3 dropped)")
+check(id(#"C:\users\mobile\AppData\Local\Roblox\Versions\version-f4c79f07a7ec40d0\RobloxStudioBeta.exe"#) == "roblox-studio"
+      && id(#"C:\External\RobloxStudioInstaller (1).exe"#) == "roblox-studio"
+      && id(#"C:\Roblox\RobloxPlayerBeta.exe"#) == "none" && id(#"C:\Roblox\RobloxCrashHandler.exe"#) == "none",
+      "Roblox Studio and its installer by program name, wherever they are; not the player or the crash handler")
+check(R.robloxStudio.fileText.contains(#"env.WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = C:\no-webview2"# + "\n"), "one backslash in the file")
+MadeiraConfig.off = ["MADEIRA_ROBLOX_DESKTOP"]
+check(id(#"C:\External\RobloxStudioInstaller.exe"#) == "none", "MADEIRA_ROBLOX_DESKTOP = 0: no list of its own")
+MadeiraConfig.off = []
+check(R.steamTitles.count == 114 && R.all.count == 158, "114 titles in the Steam table, 158 lists (+ Teardown (fexlock-walk-bound), Roblox Studio (roblox-studio-desktop), Modern Warfare 3 Multiplayer (mw3-mp-list), RE Requiem version 6 and its Demo version 3 (reserved-swap), PRAGMATA and TUNNEL ESCAPE (pool-group-lists), Deadlock, Hearts of Iron IV (memory-kill-lists), Resident Evil Village, Viewfinder, PEAK and Ori and the Will of the Wisps (bring-back-lists-2), Sonic Racing: CrossWorlds Demo (sonic-crossworlds-demo-list), RE Requiem version 5 and its Demo version 2 (re9-lists), Overwatch (ow2-steam-list), NieR:Automata (bring-back-lists rev 2), Forza Horizon 5 (forza5-list), SpaceEngine (spaceengine-list), Servant of the Lake (servant-lake-vmeta), Digimon Story Time Stranger (digimon-recommended), Pacific Drive (pacific-drive-dx11), RE Requiem version 4 and State of Decay 2 (bring-back-lists), Shadow of the Tomb Raider (sottr-recommended), Plutonium, DOOM, SONIC X SHADOW GENERATIONS, Demon Slayer, Yakuza Kiwami R (daily-1220-lists), Rocket League (rocket-league-recommended, by program name), Minecraft Dungeons (mcd-fixes), s&box (msiexec64), Mewgenics (mewgenics-recommended), Supermarket Simulator (supermarket-sim-mip-clamp), RimWorld (rimworld-arial-recommended), Terraria (terraria-rwx-plain-0), Hollow Knight: Silksong (silksong-wg64), Batman: Arkham Asylum (raw-abs-delta), Deep Rock Galactic (drg-dx11-recommended), Halo MCC, Yume Nikki, Welcome to Elderfield, Resident Evil 5, Euro Truck Simulator 2, The Planet Crafter, Football Manager 27, GOALS, Portal, .NET program, The Forest, Steep, Just Cause 2, Sonic Generations, Detroit, Hades II, L.A. Noire, Cyberpunk 2077; The Witcher 3 dropped)")
+check(id(steam + #"\PRAGMATA"#, 3357650) == "pragmata" && id(steam + #"\PRAGMATA\PRAGMATA.exe"#) == "pragmata"
+      && id(steam + #"\PRAGMATA\CrashReport.exe"#, 3357650) != "pragmata"
+      && ["binding-tier = 3", "fl-12-1 = 1", "tile-based = 0", "tiled-resources = 1", "typed-uav-load = 1", "pso-cached-blob = 1"]
+          .allSatisfy { R.pragmata.fileText.contains("\nd3d12-" + $0 + "\n") },
+      "PRAGMATA by App ID, folder and program, with RE Requiem's d3d12 lines; not its crash reporter (pool-group-lists)")
+check(id(#"C:\itch\TUNNEL ESCAPE\TUNNEL ESCAPE FE.exe"#) == "tunnel-escape" && id(#"C:\Games\TE\TUNNEL ESCAPE.exe"#) == "tunnel-escape"
+      && R.tunnelEscape.fileText.contains("\nenv.MADEIRA_CHROMIUM_LEAN = 1"),
+      "TUNNEL ESCAPE by both program names (pool-group-lists)")
 check(id(steam + #"\Overwatch"#, 2357570) == "overwatch-2" && id(#"C:\Games\Overwatch\_retail_\Overwatch.exe"#) == "overwatch-2",
       "Overwatch by its Steam id and by Overwatch.exe elsewhere")
 check(id(steam + #"\Cyberpunk 2077"#, 1091500) == "cyberpunk-2077" && id(steam + #"\Cyberpunk 2077"#) == "cyberpunk-2077"
@@ -1061,15 +1093,15 @@ print("PASS: Steam games by App ID or steamapps\\common folder, GTA V Enhanced a
 // (bring-back-lists, Dec 21 2026) RE Requiem version 4 keeps the id of version 3 (the record of what was applied carries over),
 let others = R.all.filter { !["resident-evil-requiem", "resident-evil-requiem-demo"].contains($0.id) }
 check(Set(others.map(\.id)).count == others.count, "ids are unique")
-check(R.all.filter { $0.id == "resident-evil-requiem" }.map(\.version).sorted() == [3, 4, 5], "RE Requiem has exactly versions 3, 4 and 5")
-check(R.all.filter { $0.id == "resident-evil-requiem-demo" }.map(\.version).sorted() == [1, 2], "the Demo has exactly versions 1 and 2")
+check(R.all.filter { $0.id == "resident-evil-requiem" }.map(\.version).sorted() == [3, 4, 5, 6], "RE Requiem has exactly versions 3, 4, 5 and 6")
+check(R.all.filter { $0.id == "resident-evil-requiem-demo" }.map(\.version).sorted() == [1, 2, 3], "the Demo has exactly versions 1, 2 and 3")
 // (re9-lists, Dec 22 2026) each program gets its own newest list, by App ID and by folder.
 let re9Folder = steam + #"\RESIDENT EVIL requiem BIOHAZARD requiem"#
-check(R.match(windowsPath: re9Folder, steamAppID: 3764200, fileExists: { _ in false })?.version == 5
-      && R.match(windowsPath: re9Folder + #"\re9.exe"#, steamAppID: nil, fileExists: { _ in false })?.version == 5, "RE Requiem gets version 5")
+check(R.match(windowsPath: re9Folder, steamAppID: 3764200, fileExists: { _ in false })?.version == 6
+      && R.match(windowsPath: re9Folder + #"\re9.exe"#, steamAppID: nil, fileExists: { _ in false })?.version == 6, "RE Requiem gets version 6")
 let demo = R.match(windowsPath: re9Folder + " - Demo", steamAppID: 4459100, fileExists: { _ in false })
 let demoExe = R.match(windowsPath: re9Folder + #" - Demo\re9demo.exe"#, steamAppID: nil, fileExists: { _ in false })
-check(demo?.id == "resident-evil-requiem-demo" && demo?.version == 2 && demoExe?.version == 2, "the Demo gets its version 2")
+check(demo?.id == "resident-evil-requiem-demo" && demo?.version == 3 && demoExe?.version == 3, "the Demo gets its version 3")
 for rec in R.all {
     check(rec.fileText.hasSuffix("\n") && !rec.fileText.hasSuffix("\n\n"), "\(rec.id): one trailing newline")
     let settingLines = rec.config.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
@@ -1368,7 +1400,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-recommended-') as directory:
 
 # (bring-back-lists, Dec 21 2026) Lists brought back from the owner's last runs that drew frames, behind one switch.
 assert set(newer) == {'resident-evil-requiem', 'resident-evil-requiem-demo'}, sorted(newer)
-v4, v5 = newer['resident-evil-requiem']
+v4, v5, v6 = newer['resident-evil-requiem']
 assert v4['name'] == 'residentEvilRequiemV4' and v4['version'] > presets['resident-evil-requiem']['version'], v4
 for rec in (v4, presets['state-of-decay-2']):
     tail = [l for l in rec['lines'] if l and not l.startswith('#')]
@@ -1398,18 +1430,24 @@ def settings(rec):
 RE9_NEW = {'env.MADEIRA_FEX_AVX = 1', 'swap-images = 1', 'env.MADEIRA_WARMER_SWEEP_CYCLES = 30', 'env.MADEIRA_DXGI_VMI_TRACE = 1'}
 assert v5['name'] == 'residentEvilRequiemV5' and v5['version'] == 5 and v4['version'] == 4
 assert set(settings(v5)) - set(settings(v4)) == RE9_NEW and not set(settings(v4)) - set(settings(v5))
-(demo2,) = newer['resident-evil-requiem-demo']
+demo2, demo3 = newer['resident-evil-requiem-demo']
 assert demo2['name'] == 'residentEvilRequiemDemoV2' and demo2['version'] == 2 > presets['resident-evil-requiem-demo']['version']
 assert set(settings(presets['resident-evil-requiem-demo'])) <= set(settings(demo2))
 assert set(settings(demo2)) == {l for l in settings(v5) if not l.startswith(('exe-window-mb', 'pool'))}
-for rec in (v5, demo2):
+for rec in (v5, v6, demo2, demo3):
     keys = [l.partition(' = ')[0] for l in settings(rec)]
     assert len(keys) == len(set(keys)), rec['name']
     for key in keys:
         assert key.startswith('env.') or key in catalog_keys, (rec['name'], key)
 assert 'if MadeiraConfig.flag("MADEIRA_RE9_LISTS") {' in lists_src and 'env.MADEIRA_RE9_LISTS' in catalog_keys
-assert 'isFolder || last == "re9.exe" { return residentEvilRequiemV5 }' in lists_src
-assert 'isFolder || last == "re9demo.exe" { return residentEvilRequiemDemoV2 }' in lists_src
+assert 'isFolder || last == "re9.exe" { return reservedSwap ? residentEvilRequiemV6 : residentEvilRequiemV5 }' in lists_src
+assert 'isFolder || last == "re9demo.exe" { return reservedSwap ? residentEvilRequiemDemoV3 : residentEvilRequiemDemoV2 }' in lists_src
+# (reserved-swap, Dec 22 2026) version 6 and the Demo's version 3 add exactly d3d12-reserved-swap = 1.
+for new, old, name, version in ((v6, v5, 'residentEvilRequiemV6', 6), (demo3, demo2, 'residentEvilRequiemDemoV3', 3)):
+    assert new['name'] == name and new['version'] == version, new
+    assert set(settings(new)) - set(settings(old)) == {'d3d12-reserved-swap = 1'} and not set(settings(old)) - set(settings(new)), name
+assert 'let reservedSwap = MadeiraConfig.flag("MADEIRA_RE9_RESERVED_SWAP", fallback: false)' in lists_src and 'env.MADEIRA_RE9_RESERVED_SWAP' in catalog_keys
+print('PASS: reserved-swap: RE Requiem v6 and the Demo v3 behind MADEIRA_RE9_RESERVED_SWAP')
 print('PASS: re9-lists: RE Requiem v5 and the Demo v2 behind MADEIRA_RE9_LISTS')
 print('PASS: bring-back lists: RE Requiem v4, State of Decay 2 and NieR:Automata behind MADEIRA_BRING_BACK_LISTS')
 

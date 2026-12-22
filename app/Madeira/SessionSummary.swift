@@ -27,8 +27,8 @@ import UIKit
 /// line so nothing that reads the older fields changes: how busy the GPU was (median, and the share of moving seconds
 /// at 90% or more: a game that sits there is held by the GPU, one that does not is held by the CPU side or a cap),
 /// and the seconds spent with iOS Low Power Mode or Madeira's Eco mode on (both move game threads to the slow cores).
-/// GPU busy comes from the meter the overlay's GPU field uses (winemetal, DXMT games only: Direct3D 12 and Vulkan
-/// games through other paths read "n/a"); it is kept on for the session, which adds one completion handler per command
+/// GPU busy comes from the meter the overlay's GPU field uses (gpu-meter-vk: DXMT, Direct3D 12, MoltenVK and
+/// KosmicKrisp); it is kept on for the session, which adds one completion handler per command
 /// buffer. Each frame of 250 ms or more also gets its own `[hitch]` line (at most 60 a session) with how long ago it
 /// ended, so the 250 ms `[xp]` samples around it (CPU, page-ins, disk reads) can be matched to it.
 /// env.MADEIRA_SUMMARY_SPEED = 0 turns all of this off: the line is then exactly the older one.
@@ -93,7 +93,7 @@ final class SessionSummary {
         }
 
         /// (summary-speed) The same sample's speed facts. `gpuPercent` is nil when no command buffer finished
-        /// in the sample (not a DXMT game, or nothing drawn); only moving seconds count toward the GPU figures.
+        /// in the sample (nothing drawn, or a way of drawing the meter does not see); only moving seconds count toward the GPU figures.
         mutating func addSpeed(elapsed: Int, moving: Bool, gpuPercent: Int?, lowPower: Bool, eco: Bool) {
             let span = max(elapsed, 1)
             if lowPower { lowPowerSeconds += span }
@@ -185,7 +185,7 @@ final class SessionSummary {
         hitchLines = 0
         if speed {
             Self.gpuMeterWanted = true
-            madeira_gpu_meter_enable(1)
+            madeira_gpu_total_enable(1)
             resetGPUBaseline()
         }
         hangOn = MadeiraConfig.flag("MADEIRA_HANG_DUMP")
@@ -279,7 +279,7 @@ final class SessionSummary {
         if newFrames == 0, sinceLastMS >= Tally.hitchMS, sinceLastMS < Tally.freezeLimitMS { worstUS = max(worstUS, sinceUS) }
 
         if speed {   // (summary-speed) before the minute's line below, so the line holds this sample too
-            let busy = madeira_gpu_meter_busy_seconds(), buffers = madeira_gpu_meter_cmdbufs()
+            let busy = madeira_gpu_total_busy_seconds(), buffers = madeira_gpu_total_cmdbufs()
             let elapsedSeconds = max(Double(elapsedNS) / 1_000_000_000, 0.001)
             var gpuPercent: Int? = nil
             if buffers > lastGPUBuffers {
@@ -354,7 +354,7 @@ final class SessionSummary {
     /// (summary-speed) GPU time from before a gap (away, a stretch the timer missed) must not count in the next sample.
     private func resetGPUBaseline() {
         guard speed else { return }
-        lastGPUBusy = madeira_gpu_meter_busy_seconds(); lastGPUBuffers = madeira_gpu_meter_cmdbufs()
+        lastGPUBusy = madeira_gpu_total_busy_seconds(); lastGPUBuffers = madeira_gpu_total_cmdbufs()
     }
 
     /// phys_footprint, the number iOS ends the app on (as FPSOverlay reads it).

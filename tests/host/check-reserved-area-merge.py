@@ -83,6 +83,8 @@ static const char *dump( void )
 int main( void )
 {
     const UINT_PTR B = MB(0x10000);   /* 64 GB, in a region nothing else uses */
+    /* The guard is OFF by default in the app (unset or 0 swallows a FEX/thin area); these first cases test it ON. */
+    setenv( "MADEIRA_RESERVED_MERGE_GUARD", "1", 1 );
     /* a range that bridges a generic area and the FEX area after it, and runs past its end */
     put( B, MB(16), 0, 0 ); put( B + MB(32), MB(64), 1, 0 );
     mmap_add_reserved_area( (void *)(B + MB(8)), MB(128) );
@@ -99,7 +101,7 @@ int main( void )
     mmap_add_reserved_area( (void *)(B + MB(8)), MB(64) );
     T( !strcmp( dump(), "65536:80:g" ) );
     clear();
-    /* MADEIRA_RESERVED_MERGE_GUARD: 0 gives the old merge back, 1 is the default */
+    /* MADEIRA_RESERVED_MERGE_GUARD: unset or 0 is the old merge (the default), 1 is the guard */
     setenv( "MADEIRA_RESERVED_MERGE_GUARD", "0", 1 );
     put( B, MB(16), 0, 0 ); put( B + MB(32), MB(64), 1, 0 );
     mmap_add_reserved_area( (void *)(B + MB(8)), MB(128) );

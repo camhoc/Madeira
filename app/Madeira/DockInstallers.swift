@@ -442,14 +442,37 @@ enum RockstarPipeTimeout {
 /// -ini: are ignored in shipping builds (0.2.180 game log: the -dpcvars text is on "Command Line:" but no "Set CVar"
 /// line follows), and the game deletes Engine.ini while it runs, so the file has to be put back every start.
 /// The game's own config sets it:  env.MADEIRA_UE_INI_SEED = <Project>: key=value,key=value
-/// Missing, empty or 0 = off (nothing is written). Lines the file already has get the seed's value; others stay.
+/// Unreal 4 games keep their settings in Saved/Config/WindowsNoEditor:  <Project>/WindowsNoEditor: key=value
+/// Missing or empty = the built-in seed of that game (`builtIn`), for every other game off; 0 = off, nothing is written.
+/// Lines the file already has get the seed's value; others stay.
 /// Called from the Dock start and from a library launch, only while no session runs.
 enum UnrealIniSeed {
-    /// (project, [(key, value)]) or nil when off or malformed.
-    static func parse(_ raw: String?) -> (project: String, pairs: [(String, String)])? {
+    /// Games that need a seed without a line in their config ("steam:<id>" or the lowercase exe name). The game's own
+    /// config line wins, and env.MADEIRA_GAME_FIXES_AUTO = 0 turns all of them off.
+    ///
+    /// grip-material-quality (GRIP: Combat Racing, 0.2.225 log): the render thread ends in a stack overflow in the
+    /// moment the game applies its settings for the first time. The repeating call is Unreal's default material looking
+    /// for a stand-in for itself, because it has no shaders for the current material quality. A value from Engine.ini
+    /// outranks the one a quality preset sets, so the material quality never changes while the game runs. 1 = High, the
+    /// engine's own start value.
+    static let builtIn: [String: String] = {
+        let grip = "Grip/WindowsNoEditor: r.MaterialQualityLevel=1"
+        return ["steam:396900": grip, "grip.exe": grip, "grip-win64-shipping.exe": grip]
+    }()
+
+    /// The seed text for this start: the game's own line, else the built-in one.
+    static func seedText(own: String?, game: String, auto: Bool) -> String? {
+        if let own = own?.trimmingCharacters(in: .whitespaces), !own.isEmpty { return own }
+        return auto ? builtIn[game.lowercased()] : nil
+    }
+
+    /// (project, settings folder, [(key, value)]) or nil when off or malformed.
+    static func parse(_ raw: String?) -> (project: String, platform: String, pairs: [(String, String)])? {
         guard let raw = raw?.trimmingCharacters(in: .whitespaces), !raw.isEmpty, raw != "0",
               let colon = raw.firstIndex(of: ":") else { return nil }
-        let project = raw[..<colon].trimmingCharacters(in: .whitespaces)
+        let target = raw[..<colon].split(separator: "/", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        let project = target[0], platform = target.count > 1 ? target[1] : "Windows"
+        guard target.count <= 2, platform == "Windows" || platform == "WindowsNoEditor" else { return nil }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-."))
         guard !project.isEmpty, project != ".", project != "..", project.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
         var pairs: [(String, String)] = []
@@ -460,11 +483,13 @@ enum UnrealIniSeed {
             guard !key.isEmpty, !key.contains("["), !key.contains("]"), !key.contains(";") else { continue }
             pairs.append((key, value))
         }
-        return pairs.isEmpty ? nil : (project, pairs)
+        return pairs.isEmpty ? nil : (project, platform, pairs)
     }
 
-    @MainActor static func write(prefix: URL, gameConfig: String, label: String) {
-        guard let seed = parse(GameProfile.parse(gameConfig)["env.MADEIRA_UE_INI_SEED"]) else { return }
+    /// `game`: "steam:<id>" or the exe's file name, for the built-in seeds.
+    @MainActor static func write(prefix: URL, gameConfig: String, label: String, game: String = "") {
+        let own = GameProfile.parse(gameConfig)["env.MADEIRA_UE_INI_SEED"]
+        guard let seed = parse(seedText(own: own, game: game, auto: MadeiraConfig.flag("MADEIRA_GAME_FIXES_AUTO"))) else { return }
         guard wine_process_is_running() == 0, wineserver_is_running() == 0 else {
             LogStore.shared.log("[ue-ini-seed] \(label) project=\(seed.project) not written: a Wine session is running", level: .error); return
         }
@@ -478,8 +503,13 @@ enum UnrealIniSeed {
             LogStore.shared.log("[ue-ini-seed] \(label) project=\(seed.project) not written: no user folder in the prefix", level: .error); return
         }
         for user in users {
-            let folder = drive.appendingPathComponent(user).appendingPathComponent("AppData/Local/\(seed.project)/Saved/Config/Windows", isDirectory: true)
+            let folder = drive.appendingPathComponent(user).appendingPathComponent("AppData/Local/\(seed.project)/Saved/Config/\(seed.platform)", isDirectory: true)
             let file = folder.appendingPathComponent("Engine.ini")
+            // What the game saved last time, in the log: "missing" = this start applies its first settings.
+            let saved = fm.contents(atPath: folder.appendingPathComponent("GameUserSettings.ini").path)
+            let quality = saved.flatMap { IniFileText(data: $0) }
+                .flatMap { IniDocument(text: $0.text).value(section: "ScalabilityGroups", key: "sg.EffectsQuality") }
+            LogStore.shared.log("[ue-ini-seed] \(label) \(user) GameUserSettings.ini \(saved.map { "\($0.count) bytes" } ?? "missing"), sg.EffectsQuality=\(quality ?? "-")")
             do {
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
                 let old = fm.contents(atPath: file.path)
@@ -495,11 +525,11 @@ enum UnrealIniSeed {
                     LogStore.shared.log("[ue-ini-seed] \(label) \(user) not written: text did not encode", level: .error); continue
                 }
                 if data == old {
-                    LogStore.shared.log("[ue-ini-seed] \(label) \(user)/.../\(seed.project)/Saved/Config/Windows/Engine.ini already has \(seed.pairs.count) settings")
+                    LogStore.shared.log("[ue-ini-seed] \(label) \(user)/.../\(seed.project)/Saved/Config/\(seed.platform)/Engine.ini already has \(seed.pairs.count) settings")
                     continue
                 }
                 try data.write(to: file, options: .atomic)
-                LogStore.shared.log("[ue-ini-seed] \(label) wrote \(seed.pairs.count) [SystemSettings] lines to \(user)/AppData/Local/\(seed.project)/Saved/Config/Windows/Engine.ini (was \(old == nil ? "missing" : "present"))")
+                LogStore.shared.log("[ue-ini-seed] \(label) wrote \(seed.pairs.count) [SystemSettings] lines to \(user)/AppData/Local/\(seed.project)/Saved/Config/\(seed.platform)/Engine.ini (was \(old == nil ? "missing" : "present"))")
             } catch {
                 LogStore.shared.log("[ue-ini-seed] \(label) \(user) not written: \(error.localizedDescription)", level: .error)
             }

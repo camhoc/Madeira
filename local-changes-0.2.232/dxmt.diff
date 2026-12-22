@@ -469,7 +469,7 @@ index 253e575..86b29a1 100644
  };
  
 diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
-index 7a02dbe..a3f2bf4 100644
+index 7a02dbe..a029b36 100644
 --- a/src/d3d11/d3d11_context_impl.cpp
 +++ b/src/d3d11/d3d11_context_impl.cpp
 @@ -39,11 +39,13 @@
@@ -747,6 +747,117 @@ index 7a02dbe..a3f2bf4 100644
                     " -- #", madeira_vb_odd_stride, " of ", madeira_vb_total, " bindings");
            }
          }
+@@ -4363,6 +4497,16 @@ public:
+     return CopyTextureBitcast(std::move(cmd));
+   }
+ 
++  /* MADEIRA (dxmt-bc-astc): copies that would need the BC bytes of a texture whose
++   * storage is ASTC. The RGBA8 storage has no BC bytes either; say so and skip. */
++  static void
++  AstcCopySkipped(const char *what) {
++    static std::atomic<uint32_t> n{0};
++    const uint32_t i = n.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (i <= 4 || (i & 1023) == 0)
++      ERR("[bc-astc] copy skipped #", i, ": ", what, " (off: env.MADEIRA_DXMT_BC_ASTC = 0)");
++  }
++
+   void
+   CopyTextureBitcast(TextureCopyCommand &&cmd) {
+     if (auto staging_dst = GetStagingResource(cmd.pDst, cmd.DstSubresource)) {
+@@ -4398,6 +4542,8 @@ public:
+         });
+         promote_flush = true;
+       } else if (auto src = GetTexture(cmd.pSrc)) {
++        if (src->astcStorage())
++          return AstcCopySkipped("readback");
+         if (cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL) {
+           InvalidateCurrentPass(true);
+           UseCopyDestination(staging_dst);
+@@ -4479,8 +4625,10 @@ public:
+             return;
+           }
+           const uint32_t tsz = bc_decode_texel_size(bc_kind);
+-          const size_t dec_pitch = (size_t)cmd.SrcSize.width * tsz;
+-          const size_t dec_slice = dec_pitch * cmd.SrcSize.height;
++          const bool astc = dst->astcStorage();   /* dxmt-bc-astc: blocks, not texels */
++          const size_t dec_pitch =
++              astc ? (size_t)((cmd.SrcSize.width + 3) / 4) * 16 : (size_t)cmd.SrcSize.width * tsz;
++          const size_t dec_slice = dec_pitch * (astc ? (cmd.SrcSize.height + 3) / 4 : cmd.SrcSize.height);
+           std::unique_ptr<uint8_t[]> dec(new (std::nothrow) uint8_t[dec_slice]);
+           if (!dec) {
+             g_cp_bc_stg_fail.fetch_add(1, std::memory_order_relaxed);
+@@ -4490,8 +4638,9 @@ public:
+           const size_t src_off = (size_t)cmd.SrcOrigin.z * staging_src->bytesPerImage +
+                                  ((size_t)cmd.SrcOrigin.y >> 2) * staging_src->bytesPerRow +
+                                  ((size_t)cmd.SrcOrigin.x >> 2) * cmd.SrcFormat.BytesPerTexel;
+-          bc_decode_image((const uint8_t *)base + src_off, staging_src->bytesPerRow,
+-                          dec.get(), cmd.SrcSize.width, cmd.SrcSize.height, bc_kind);
++          (astc ? bc_to_astc_image : bc_decode_image)(
++              (const uint8_t *)base + src_off, staging_src->bytesPerRow, dec.get(), cmd.SrcSize.width,
++              cmd.SrcSize.height, bc_kind);
+ 
+           SwitchToBlitEncoder(CommandBufferState::UpdateBlitEncoderActive);
+           auto [decoded_buffer, decoded_offset] = AllocateStagingBuffer(dec_slice, 16);
+@@ -4544,6 +4693,8 @@ public:
+           cmd_cptex.origin = cmd.DstOrigin;
+         });
+       } else if (auto src = GetTexture(cmd.pSrc)) {
++        if (src->astcStorage() != dst->astcStorage())
++          return AstcCopySkipped("copy with an RGBA8-stored texture");
+         // on-device copy
+         SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
+         EmitOP([dst_ = std::move(dst), src_ = std::move(src), cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
+@@ -4619,6 +4770,8 @@ public:
+         // copy from staging to default
+         UNIMPLEMENTED("copy texture: from compressed staging to default");
+       } else if (auto src = GetTexture(cmd.pSrc)) {
++        if (src->astcStorage())
++          return AstcCopySkipped("BC blocks read as another format");
+         // on-device copy
+         SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
+         EmitOP([dst_ = std::move(dst), src_ = std::move(src), cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
+@@ -4670,6 +4823,8 @@ public:
+         // copy from staging to default
+         UNIMPLEMENTED("copy texture: from staging to compressed default");
+       } else if (auto src = GetTexture(cmd.pSrc)) {
++        if (dst->astcStorage())
++          return AstcCopySkipped("BC blocks written by the GPU");
+         // on-device copy
+         SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
+         EmitOP([dst_ = std::move(dst), src_ = std::move(src), cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
+@@ -4915,8 +5070,11 @@ public:
+           !device->GetMTLDevice().supportsBCTextureCompression() &&
+           cmd.DstSize.width && cmd.DstSize.height) {
+         const uint32_t tsz = bc_decode_texel_size(bc_kind);
+-        const size_t dec_pitch = (size_t)cmd.DstSize.width * tsz;
+-        const size_t dec_slice = dec_pitch * cmd.DstSize.height;
++        const bool astc = dst->astcStorage();   /* dxmt-bc-astc: blocks, not texels */
++        const uint32_t dec_rows = astc ? (cmd.DstSize.height + 3) / 4 : cmd.DstSize.height;
++        const size_t dec_pitch =
++            astc ? (size_t)((cmd.DstSize.width + 3) / 4) * 16 : (size_t)cmd.DstSize.width * tsz;
++        const size_t dec_slice = dec_pitch * dec_rows;
+         bc_decoded.reset(new (std::nothrow) uint8_t[dec_slice]);
+         if (!bc_decoded) {
+           /* ml744: FAIL SAFE. Falling through here would upload the raw block
+@@ -4931,14 +5089,15 @@ public:
+         }
+         {
+           PerfTimer _t{g_perf.decode_ns};   /* ml1254 */
+-          bc_decode_image((const uint8_t *)pSrcData, SrcRowPitch, bc_decoded.get(),
+-                          cmd.DstSize.width, cmd.DstSize.height, bc_kind);
++          (astc ? bc_to_astc_image : bc_decode_image)(
++              (const uint8_t *)pSrcData, SrcRowPitch, bc_decoded.get(), cmd.DstSize.width, cmd.DstSize.height,
++              bc_kind);
+         }
+         pSrcData = bc_decoded.get();
+         SrcRowPitch = (UINT)dec_pitch;
+         SrcDepthPitch = (UINT)dec_slice;
+         cmd.EffectiveBytesPerRow = (uint32_t)dec_pitch;
+-        cmd.EffectiveRows = cmd.DstSize.height;
++        cmd.EffectiveRows = dec_rows;
+         g_bc_stream_ok[bc_kind & 15].fetch_add(1, std::memory_order_relaxed);
+       }
+       auto bytes_per_depth_slice = cmd.EffectiveRows * cmd.EffectiveBytesPerRow;
 diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
 index a733911..8152061 100644
 --- a/src/d3d11/d3d11_device.cpp
@@ -1061,7 +1172,7 @@ index e4e0d92..4a5138e 100644
      }
      {
 diff --git a/src/d3d11/d3d11_texture_device.cpp b/src/d3d11/d3d11_texture_device.cpp
-index b5f02e0..ed5f4a2 100644
+index b5f02e0..0e0adb7 100644
 --- a/src/d3d11/d3d11_texture_device.cpp
 +++ b/src/d3d11/d3d11_texture_device.cpp
 @@ -18,6 +18,7 @@
@@ -1151,7 +1262,21 @@ index b5f02e0..ed5f4a2 100644
      D3D11_UNORDERED_ACCESS_VIEW_DESC1 finalDesc;
      if (FAILED(ExtractEntireResourceViewDescription(&this->desc, pDesc,
                                                      &finalDesc))) {
-@@ -641,6 +689,47 @@ MipClampAutoBias(uint32_t width, uint32_t height, uint32_t mip_levels) {
+@@ -534,6 +582,13 @@ struct SharedResourceData {
+ 
+ /* ml675: BC formats DXGI-wise. Kept local -- the census copy in d3d11_device.cpp
+  * lives in an anonymous namespace and is not linkable from here. */
++/* dxmt-bc-astc: the BC formats that become RGBA8 without BC support. BC4 and BC5
++ * become R8 and RG8, which ASTC does not beat by as much. */
++static inline bool bc_astc_kind(WMTPixelFormat f) {
++  const int k = bc_decode_kind((WMTPixelFormat)ORIGINAL_FORMAT(f));
++  return k == 1 || k == 2 || k == 3 || k == 7;
++}
++
+ static inline bool IsBCFormatForClamp(uint32_t f) {
+   return (f >= 70 && f <= 84) ||    /* BC1..BC5 incl. typeless/sRGB */
+          (f >= 94 && f <= 99);      /* BC6H, BC7 */
+@@ -641,6 +696,47 @@ MipClampAutoBias(uint32_t width, uint32_t height, uint32_t mip_levels) {
    return bias;
  }
  
@@ -1199,7 +1324,7 @@ index b5f02e0..ed5f4a2 100644
  template <typename tag>
  HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
                                      const typename tag::DESC1 *pDesc,
-@@ -651,6 +740,10 @@ HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
+@@ -651,6 +747,10 @@ HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
    if (FAILED(CreateMTLTextureDescriptor(pDevice, pDesc, &finalDesc, &info))) {
      return E_INVALIDARG;
    }
@@ -1210,7 +1335,43 @@ index b5f02e0..ed5f4a2 100644
  
    /* ---- ml675: PHYSICAL mip clamp, decided here rather than in the device ----
     *
-@@ -795,7 +888,12 @@ HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
+@@ -665,6 +765,7 @@ HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
+    * Eligibility and the clamp amount are computed from the normalised LOGICAL
+    * descriptor; only `info` and the upload loop see reduced numbers. */
+   uint32_t mip_bias = 0;
++  bool astc_storage = false;       /* dxmt-bc-astc */
+   typename tag::DESC1 physDesc = finalDesc;
+   if constexpr (std::is_same_v<typename tag::DESC1, D3D11_TEXTURE2D_DESC1>) {
+     static int cached_clamp = -1;
+@@ -689,7 +790,18 @@ HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
+      * business losing levels behind the application's back. */
+     const bool auto_misc_ok =
+         !(finalDesc.MiscFlags & ~(UINT)(D3D11_RESOURCE_MISC_TEXTURECUBE | D3D11_RESOURCE_MISC_RESOURCE_CLAMP));
+-    if (eligible && cached_clamp) {
++    /* MADEIRA (dxmt-bc-astc): a BC texture that is only ever sampled is stored as
++     * ASTC 4x4 on a GPU without BC, a quarter of RGBA8. A quarter is also what the
++     * mip clamp aims for, so the automatic clamp is not applied on top; an explicit
++     * d3d11.mipClampBC keeps the RGBA8 path its refill code works on. */
++    astc_storage = !cached_clamp && bc_astc_requested() && bc_astc_kind(info.pixel_format) &&
++                   (finalDesc.Usage == D3D11_USAGE_DEFAULT || finalDesc.Usage == D3D11_USAGE_IMMUTABLE) &&
++                   finalDesc.BindFlags == D3D11_BIND_SHADER_RESOURCE && !finalDesc.CPUAccessFlags &&
++                   finalDesc.SampleDesc.Count <= 1 && auto_misc_ok &&
++                   !pDevice->GetMTLDevice().supportsBCTextureCompression();
++    if (astc_storage) {
++      /* no clamp */
++    } else if (eligible && cached_clamp) {
+       mip_bias = mip_clamp::ClampBias((uint32_t)cached_clamp, finalDesc.Width, finalDesc.Height,
+                                       finalDesc.MipLevels, false);
+       if (mip_bias) {
+@@ -720,6 +832,7 @@ HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
+   /* ml745: the immediate context resolves streamed uploads through the dxmt
+    * Texture, not the D3D wrapper, so the bias must be visible there too. */
+   texture->setMipBias(mip_bias);
++  texture->setAstcStorage(astc_storage);   /* before the first allocate() */
+ 
+   MTL_DXGI_FORMAT_DESC format_desc;
+   MTLQueryDXGIFormat(pDevice->GetMTLDevice(), finalDesc.Format, format_desc);
+@@ -795,7 +908,12 @@ HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
        static bool said = false;
        if (!said) { said = true; ERR("DeviceTexture: cannot register a shared texture's mach port; sharing it within the process"); }
        initialize(std::move(allocation));
@@ -3163,6 +3324,19 @@ index f45ee13..7d63c68 100644
    std::atomic<uint32_t> refcount_ = {0u};
    std::atomic_bool owned_ = false;
    uint64_t fence_value_ = 0;
+diff --git a/src/dxmt/dxmt_mem_census.hpp b/src/dxmt/dxmt_mem_census.hpp
+index 32fb654..434b610 100644
+--- a/src/dxmt/dxmt_mem_census.hpp
++++ b/src/dxmt/dxmt_mem_census.hpp
+@@ -256,6 +256,8 @@ mem_census_texel_bytes(enum WMTPixelFormat f) {
+     return 8;
+   case WMTPixelFormatRGBA32Float: case WMTPixelFormatRGBA32Uint: case WMTPixelFormatRGBA32Sint:
+     return 16;
++  case WMTPixelFormatASTC_4x4_LDR: case WMTPixelFormatASTC_4x4_sRGB:
++    return 1;   /* dxmt-bc-astc: 16 bytes per 4x4 block */
+   default:
+     return 4;   /* RGBA8/BGRA8/BC1/BC2/BC3/BC7-as-RGBA8/depth32/etc. */
+   }
 diff --git a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
 index 40854c0..eb0ea89 100644
 --- a/src/dxmt/dxmt_presenter.cpp
@@ -3241,8 +3415,207 @@ index 40854c0..eb0ea89 100644
    layer_props_.drawable_height = height;
    layer_props_.drawable_width = width;
    colorspace_ = colorspace;
+diff --git a/src/dxmt/dxmt_resource_initializer.cpp b/src/dxmt/dxmt_resource_initializer.cpp
+index fd3351e..2ad5e16 100644
+--- a/src/dxmt/dxmt_resource_initializer.cpp
++++ b/src/dxmt/dxmt_resource_initializer.cpp
+@@ -25,6 +25,11 @@
+ #include <mutex>
+ #include "dxmt_mem_census.hpp"
+ #include "dxmt_bcn.hpp"
++#include "dxmt_astc.hpp"
++#include "thread.hpp"
++#include <atomic>
++#include <chrono>
++#include <vector>
+ #include "util_madeira_switch.hpp"
+ 
+ namespace dxmt {
+@@ -205,6 +210,13 @@ ResourceInitializer::initWithZero(
+ 
+   bool is_3d_tex = texture->textureType() == WMTTextureType3D;
+   size_t texel_size = MTLGetTexelSize(texture->pixelFormat());
++  if (texture->astcStorage()) {
++    /* dxmt-bc-astc: sixteen zero bytes are not a valid ASTC block (it samples as
++     * magenta). Upload what an all-zero BC level decodes to instead. */
++    const size_t pitch = (size_t)((width_sub + 3) / 4) * texel_size;
++    std::vector<uint8_t> zero_blocks(pitch * ((height_sub + 3) / 4), 0);
++    return initWithData(texture, allocation, slice, level, zero_blocks.data(), pitch, zero_blocks.size(), 0);
++  }
+   /* ml1251: on a GPU without BC the Metal texture is PHYSICALLY uncompressed
+    * (remap_unsupported_bc), so the zero fill must be laid out in that format,
+    * exactly as initWithData does for real data. With the BC layout a BC3
+@@ -489,6 +501,85 @@ int bc_decode_kind(enum WMTPixelFormat f) {
+ 
+ /* ===================== end ml654 BC1/BC3 -> RGBA8 DECODE ==================== */
+ 
++/* ===================== MADEIRA (dxmt-bc-astc) ================================
++ * RGBA8 storage of BC textures is what fills the memory of a 6 GB iPhone: Slime
++ * Rancher on an iPhone 12 Pro Max held 504 MB of BC1/BC3/BC7 textures, about
++ * 2.4 GB as RGBA8 and about 0.6 GB as ASTC 4x4, against a 4096 MB limit. */
++bool bc_astc_requested() {
++  static const bool on = [] {
++    const std::string v = env::getEnvVar("MADEIRA_DXMT_BC_ASTC");
++    const bool set = !v.empty() && v != "0";
++    if (set)
++      ERR("[bc-astc] on: BC1/BC2/BC3/BC7 textures are stored as ASTC 4x4 on a GPU without BC "
++          "(off: env.MADEIRA_DXMT_BC_ASTC = 0)");
++    return set;
++  }();
++  return on;
++}
++
++static void bc_to_astc_rows(const uint8_t *src, size_t src_pitch, uint8_t *dst, uint32_t bx_n,
++                            uint32_t by0, uint32_t by1, int kind) {
++  const uint32_t blk_bytes = bcn_block_bytes(kind);
++  uint8_t px[64];
++  for (uint32_t by = by0; by < by1; by++) {
++    const uint8_t *b = src + (size_t)by * src_pitch;
++    uint8_t *o = dst + (size_t)by * bx_n * 16;
++    for (uint32_t bx = 0; bx < bx_n; bx++, b += blk_bytes, o += 16) {
++      if (kind == 1) {
++        if (astc::encode_color_direct(b, true, 255, o))
++          continue;
++        bcn_bc1_block(b, px, /*punchthrough=*/true);
++      } else if (kind == 7) {
++        bcn_bc7_block(b, px);
++      } else {
++        if (kind == 3)
++          bcn_bc3_block(b, px);
++        else
++          bcn_bc2_block(b, px);
++        bool flat = true;
++        for (int t = 1; t < 16 && flat; t++)
++          flat = px[4 * t + 3] == px[3];
++        if (flat && astc::encode_color_direct(b + 8, false, px[3], o))
++          continue;
++      }
++      astc::encode_texels(px, o);
++    }
++  }
++}
++
++void bc_to_astc_image(const uint8_t *src, size_t src_pitch, uint8_t *dst, uint32_t width,
++                      uint32_t height, int kind) {
++  const uint32_t bx_n = (width + 3) / 4, by_n = (height + 3) / 4;
++  const uint64_t blocks = (uint64_t)bx_n * by_n;
++  static std::atomic<uint64_t> s_blocks{0}, s_ns{0}, s_images{0};
++  const auto t0 = std::chrono::steady_clock::now();
++  /* BC1 blocks map directly and are several times cheaper than the others. */
++  const uint64_t per_thread = kind == 1 ? 65536 : 4096;
++  const uint32_t helpers = (uint32_t)std::min<uint64_t>(3, blocks / per_thread);
++  if (!helpers) {
++    bc_to_astc_rows(src, src_pitch, dst, bx_n, 0, by_n, kind);
++  } else {
++    std::atomic<uint32_t> next{0};
++    auto work = [&] {
++      for (uint32_t r; (r = next.fetch_add(8, std::memory_order_relaxed)) < by_n;)
++        bc_to_astc_rows(src, src_pitch, dst, bx_n, r, std::min(r + 8, by_n), kind);
++    };
++    dxmt::thread pool[3];
++    for (uint32_t i = 0; i < helpers; i++)
++      pool[i] = dxmt::thread([&work] { work(); });
++    work();
++    for (uint32_t i = 0; i < helpers; i++)
++      pool[i].join();
++  }
++  s_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
++  s_blocks += blocks;
++  const uint64_t n = ++s_images;
++  if (n == 1 || (n & 511) == 0)
++    ERR("[bc-astc] ", n, " levels, ", (s_blocks.load() * 16) >> 20, " MB as ASTC (", (s_blocks.load() * 64) >> 20,
++        " MB as RGBA8), ", s_ns.load() / 1000000, " ms spent");
++}
++/* ===================== end MADEIRA (dxmt-bc-astc) ============================ */
++
+ uint64_t
+ ResourceInitializer::initWithData(
+     const Texture *texture, TextureAllocation *allocation, uint32_t slice, uint32_t level, const void *data,
+@@ -584,7 +675,21 @@ ResourceInitializer::initWithData(
+   }
+ 
+   const int bc_kind = bc_decode_kind(texture->pixelFormat());
+-  if (bc_kind && !is_3d_tex && !device_.supportsBCTextureCompression()) {
++  if (bc_kind && texture->astcStorage()) {
++    /* dxmt-bc-astc: same block grid as the source, 16 bytes a block. */
++    const size_t blocks_w = (width_sub + 3) / 4;
++    const size_t out_bytes = blocks_w * ((height_sub + 3) / 4) * 16;
++    decoded.reset(new (std::nothrow) uint8_t[out_bytes]);
++    if (!decoded) {
++      ERR("[bc-astc] out of memory for ", width_sub, "x", height_sub, ", upload skipped");
++      return 0;
++    }
++    bc_to_astc_image((const uint8_t *)data, row_pitch, decoded.get(), width_sub, height_sub, bc_kind);
++    data = decoded.get();
++    texel_size = 16;                   /* bytes a block, block_size stays 4 */
++    row_pitch = blocks_w * 16;
++    depth_pitch = out_bytes;
++  } else if (bc_kind && !is_3d_tex && !device_.supportsBCTextureCompression()) {
+     const uint32_t out_texel = bc_decode_texel_size(bc_kind);
+     const size_t out_bytes = (size_t)width_sub * height_sub * out_texel;
+     decoded.reset(new (std::nothrow) uint8_t[out_bytes]);
+@@ -743,6 +848,29 @@ ResourceInitializer::flushInternal() {
+   reset();
+   cached_coherent_seq_id = upload_queue_event_.signaledValue();
+   gpu_command_heap_allocator.free_blocks(cached_coherent_seq_id);
++  if (madeiraRingTrim()) {
++    /* The command buffer just committed holds its own reference. */
++    if (zero_buffer_size_ > kMadeiraTrimZeroBuffer) {
++      mem_census_sub(MEMOWN_INIT_UPLOAD, zero_buffer_census_);
++      zero_buffer_census_ = 0;
++      zero_buffer_size_ = 0;
++      zero_buffer_ = nullptr;
++    }
++    if (gpu_command_heap_allocator.total_bytes() > kMadeiraTrimUploadsInFlight) {
++      /* A loading screen decodes faster than the GPU copies. This queue waits for
++       * nothing else, so what is committed on it always completes. */
++      static std::atomic<unsigned> n{0};
++      const unsigned i = ++n;
++      const auto t0 = std::chrono::steady_clock::now();
++      upload_queue_event_.waitUntilSignaledValue(seq_id, 1000);
++      cached_coherent_seq_id = upload_queue_event_.signaledValue();
++      gpu_command_heap_allocator.free_finished_blocks(cached_coherent_seq_id);
++      if (i <= 4 || (i & 255) == 0)
++        WARN("[ring-trim] #", i, " waited ",
++             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
++             " ms for uploads, ", gpu_command_heap_allocator.total_bytes() >> 20, " MB of upload blocks left");
++    }
++  }
+   return seq_id;
+ }
+ 
+@@ -751,6 +879,11 @@ ResourceInitializer::flushToWait() {
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+ 
+   if (idle()) {
++    if (madeiraRingTrim()) {
++      if (cached_coherent_seq_id != current_seq_id_ - 1)
++        cached_coherent_seq_id = upload_queue_event_.signaledValue();
++      gpu_command_heap_allocator.free_finished_blocks(cached_coherent_seq_id);
++    }
+     gpu_command_heap_allocator.free_blocks(cached_coherent_seq_id);
+     if (cached_coherent_seq_id == current_seq_id_ - 1)
+       return 0;
+diff --git a/src/dxmt/dxmt_resource_initializer.hpp b/src/dxmt/dxmt_resource_initializer.hpp
+index 9bda904..630f855 100644
+--- a/src/dxmt/dxmt_resource_initializer.hpp
++++ b/src/dxmt/dxmt_resource_initializer.hpp
+@@ -186,6 +186,13 @@ int bc_decode_kind(enum WMTPixelFormat f);
+ uint32_t bc_decode_texel_size(int kind);
+ void bc_decode_image(const uint8_t *src, size_t src_pitch, uint8_t *dst, uint32_t width,
+                      uint32_t height, int kind);
++/* MADEIRA (dxmt-bc-astc): re-encode a BC1/BC2/BC3/BC7 image (kinds 1 2 3 7) as
++ * tightly packed ASTC 4x4 blocks, 16 bytes each, one per BC block. Large images
++ * are shared with up to three helper threads; returns when all is written. */
++void bc_to_astc_image(const uint8_t *src, size_t src_pitch, uint8_t *dst, uint32_t width,
++                      uint32_t height, int kind);
++/* env.MADEIRA_DXMT_BC_ASTC = 1 (default 0): the switch alone. */
++bool bc_astc_requested();
+ /* ml1256: decode AND 2x2 box-filter in one pass -- each 4x4 block becomes 2x2
+  * texels of a tightly packed (width/2) x (height/2) image. width and height
+  * must be multiples of 4. Rounding matches the lost-level refill filter:
 diff --git a/src/dxmt/dxmt_ring_bump_allocator.hpp b/src/dxmt/dxmt_ring_bump_allocator.hpp
-index 12372da..3da6681 100644
+index 12372da..1932b76 100644
 --- a/src/dxmt/dxmt_ring_bump_allocator.hpp
 +++ b/src/dxmt/dxmt_ring_bump_allocator.hpp
 @@ -67,7 +67,7 @@ madeiraSmallRingsHere() {
@@ -3254,6 +3627,94 @@ index 12372da..3da6681 100644
             " MB staging and upload ring blocks (DXMT_SMALL_RINGS)");
      return hit;
    }();
+@@ -93,6 +93,35 @@ inline bool ringOversizeReuseEnabled() {
+   return enabled;
+ }
+ 
++/* MADEIRA (dxmt-ring-trim): env.MADEIRA_DXMT_RING_TRIM = 1, default 0 = upstream.
++ *
++ * A ring keeps a block for 300 submissions after its last use, whatever a loading
++ * screen left in it. Player logs held 192-256 MB of finished upload blocks for
++ * minutes (The Long Drive "init-upload live=256MB ... allocs=11 frees=2" on a
++ * 4096 MB limit; Hollow Knight: Silksong peaked at 416 MB) and up to 1973 MB in the
++ * staging ring. With the switch on:
++ *  - a finished block is kept for 32 submissions. A ring that is in use reuses its
++ *    blocks in order well within that, so steady rendering allocates nothing new;
++ *  - the upload ring of the resource initializer frees its finished blocks as soon
++ *    as the queue has nothing left to upload, waits when more than 128 MB of uploads
++ *    are still on their way to the GPU, and gives a zero buffer above 8 MB back.
++ * Only blocks the GPU has finished with are touched, as before. */
++constexpr size_t kMadeiraTrimBlockLifetime = 32;
++constexpr size_t kMadeiraTrimUploadsInFlight = 0x8000000; // 128MB
++constexpr size_t kMadeiraTrimZeroBuffer = 0x800000;       // 8MB
++
++inline bool
++madeiraRingTrim() {
++  static const bool on = [] {
++    const std::string v = env::getEnvVar("MADEIRA_DXMT_RING_TRIM");
++    const bool set = !v.empty() && v != "0";
++    if (set)
++      WARN("[ring-trim] on: finished upload blocks are freed early (off: env.MADEIRA_DXMT_RING_TRIM = 0)");
++    return set;
++  }();
++  return on;
++}
++
+ template <typename Allocator, size_t BlockSize = kStagingBlockSize, class mutex = dxmt::mutex> class RingBumpState {
+ 
+ public:
+@@ -165,6 +194,27 @@ public:
+ 
+   void free_blocks(uint64_t coherent_id);
+ 
++  /* dxmt-ring-trim: free every block whose last use the GPU has finished, except
++   * the newest one, so a game that streams a little every frame keeps reusing it. */
++  void
++  free_finished_blocks(uint64_t coherent_id) {
++    std::lock_guard<mutex> lock(mutex_);
++    while (fifo.size() > 1 && fifo.front().last_used_seq_id <= coherent_id) {
++      if (fifo.front().reusable_oversize) --reusable_oversize_blocks_;
++      fifo.pop();
++    }
++  }
++
++  /* Bytes of all blocks the ring holds. */
++  size_t
++  total_bytes() {
++    std::lock_guard<mutex> lock(mutex_);
++    size_t total = 0;
++    for (auto &a : fifo.items())
++      total += a.total_size;
++    return total;
++  }
++
+   /* DXMT_CMDLIST_KEEP_BLOCK: free_blocks(~0) for a ring whose every pointer is
+    * dead (a recycled command list), except that the first block survives, emptied,
+    * when it has the ring's normal size. MTLD3D11CommandList::Reset used to free a
+@@ -231,7 +281,10 @@ private:
+   void note_single_writer() {}
+ #endif
+ 
+-  std::queue<Allocation> fifo;
++  struct Fifo : std::queue<Allocation> {
++    auto &items() { return this->c; }
++  };
++  Fifo fifo;
+   unsigned reusable_oversize_blocks_ = 0;
+   uint64_t oversize_reuses_ = 0;
+   mutex mutex_;
+@@ -432,8 +485,9 @@ RingBumpState<Allocator, BlockSize, mutex>::free_blocks(uint64_t coherent_id) {
+     auto &front = fifo.front();
+     if (front.last_used_seq_id > coherent_id)
+       break;
+-    auto expired = (coherent_id - front.last_used_seq_id) > kStagingBlockLifetime ||
+-                   front.inc_time_to_live > kStagingBlockLifetime || coherent_id == -1ull;
++    const size_t lifetime = madeiraRingTrim() ? kMadeiraTrimBlockLifetime : kStagingBlockLifetime;
++    auto expired = (coherent_id - front.last_used_seq_id) > lifetime ||
++                   front.inc_time_to_live > lifetime || coherent_id == -1ull;
+     auto adhoc = front.total_size != ring_block_size() && !front.reusable_oversize;
+     if (expired || adhoc) {
+       // can be deallocated
 diff --git a/src/dxmt/dxmt_statistics.hpp b/src/dxmt/dxmt_statistics.hpp
 index 2d549c8..b5a612b 100644
 --- a/src/dxmt/dxmt_statistics.hpp
@@ -3287,10 +3748,41 @@ index 2d549c8..b5a612b 100644
      event_stall = 0;
      latency = 0;
 diff --git a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
-index 94ea544..64bc8c2 100644
+index 94ea544..1128be1 100644
 --- a/src/dxmt/dxmt_texture.cpp
 +++ b/src/dxmt/dxmt_texture.cpp
-@@ -48,6 +48,13 @@ TextureView::TextureView(TextureAllocation *allocation, unsigned index, TextureV
+@@ -26,6 +26,30 @@
+ 
+ namespace dxmt {
+ 
++/* MADEIRA (dxmt-bc-astc): the Metal format of a BC format stored as ASTC 4x4.
++ * Swizzle bits (WMTPixelFormatCustomSwizzle) are kept. */
++static WMTPixelFormat
++AstcStorageFormat(WMTPixelFormat format) {
++  WMTPixelFormat astc;
++  switch (ORIGINAL_FORMAT(format)) {
++  case WMTPixelFormatBC1_RGBA:
++  case WMTPixelFormatBC2_RGBA:
++  case WMTPixelFormatBC3_RGBA:
++  case WMTPixelFormatBC7_RGBAUnorm:
++    astc = WMTPixelFormatASTC_4x4_LDR;
++    break;
++  case WMTPixelFormatBC1_RGBA_sRGB:
++  case WMTPixelFormatBC2_RGBA_sRGB:
++  case WMTPixelFormatBC3_RGBA_sRGB:
++  case WMTPixelFormatBC7_RGBAUnorm_sRGB:
++    astc = WMTPixelFormatASTC_4x4_sRGB;
++    break;
++  default:
++    return format;
++  }
++  return (WMTPixelFormat)((unsigned)astc | ((unsigned)format & (unsigned)WMTPixelFormatCustomSwizzle));
++}
++
+ 
+ void
+ TextureView::incRef() {
+@@ -48,6 +72,13 @@ TextureView::TextureView(TextureAllocation *allocation, unsigned index, TextureV
      gpuResourceID(0),
      allocation(allocation),
      key(descriptor, index, allocation->descriptor->miplevelCount()) {
@@ -3304,7 +3796,16 @@ index 94ea544..64bc8c2 100644
    auto parent = allocation->texture();
    /* Playport: a view that changes the pixel format of a texture made without
     * pixelFormatView (a colour typeless family, see
-@@ -146,6 +153,8 @@ Texture::createView(TextureViewDescriptor const &descriptor) {
+@@ -67,7 +98,7 @@ TextureView::TextureView(TextureAllocation *allocation, unsigned index, TextureV
+     }
+   }
+   texture = parent.newTextureView(
+-      descriptor.format, descriptor.type, descriptor.firstMiplevel, descriptor.miplevelCount,
++      allocation->descriptor->astcStorage() ? AstcStorageFormat(descriptor.format) : descriptor.format, descriptor.type, descriptor.firstMiplevel, descriptor.miplevelCount,
+       descriptor.firstArraySlice, descriptor.arraySize, descriptor.swizzle, gpuResourceID
+   );
+ }
+@@ -146,6 +177,8 @@ Texture::createView(TextureViewDescriptor const &descriptor) {
        continue;
      if (!SwizzleEqual(viewDescriptors_[i].swizzle, descriptor.swizzle))
        continue;
@@ -3313,7 +3814,7 @@ index 94ea544..64bc8c2 100644
      return TextureViewKey(descriptor, i, info_.mipmap_level_count);
    }
    viewDescriptors_.push_back(descriptor);
-@@ -153,6 +162,24 @@ Texture::createView(TextureViewDescriptor const &descriptor) {
+@@ -153,6 +186,24 @@ Texture::createView(TextureViewDescriptor const &descriptor) {
    return TextureViewKey(descriptor, i, info_.mipmap_level_count);
  }
  
@@ -3338,7 +3839,16 @@ index 94ea544..64bc8c2 100644
  Texture::Texture(const WMTTextureInfo &descriptor, WMT::Device device) :
      info_(descriptor),
      device_(device) {
-@@ -280,6 +307,20 @@ Texture::shareTo(WMT::Device device) {
+@@ -223,6 +274,8 @@ Texture::allocate(Flags<TextureAllocationFlag> flags) {
+     mem_census_add(MEMOWN_TEX_LINEAR, ta->census_bytes_);
+     return ta;
+   }
++  if (astc_storage_)
++    info.pixel_format = AstcStorageFormat(info.pixel_format);   /* dxmt-bc-astc */
+   auto texture = flags.test(TextureAllocationFlag::Shared) ? device_.newSharedTexture(info) : device_.newTexture(info);
+   auto *ta = new TextureAllocation(this, std::move(texture), info, flags);
+   ta->census_owner_ = MEMOWN_TEX_PRIVATE;                  /* ml677 */
+@@ -280,8 +333,23 @@ Texture::shareTo(WMT::Device device) {
    auto source = current_.ptr();
    if (!source || !source->texture())
      return nullptr;
@@ -3358,9 +3868,12 @@ index 94ea544..64bc8c2 100644
 +  }
    Rc<Texture> texture = new Texture(info_, device);
    texture->mip_bias_ = mip_bias_;
++  texture->astc_storage_ = astc_storage_;
    WMTTextureInfo info = info_;
+   info.gpu_resource_id = source->gpuResourceID;
+   info.mach_port = 0;
 diff --git a/src/dxmt/dxmt_texture.hpp b/src/dxmt/dxmt_texture.hpp
-index 44ac723..ad8cc4e 100644
+index 44ac723..6222e00 100644
 --- a/src/dxmt/dxmt_texture.hpp
 +++ b/src/dxmt/dxmt_texture.hpp
 @@ -61,6 +61,9 @@ struct TextureViewDescriptor {
@@ -3373,7 +3886,18 @@ index 44ac723..ad8cc4e 100644
  };
  
  inline bool
-@@ -376,6 +379,16 @@ public:
+@@ -250,6 +253,10 @@ public:
+    * INDEX shifts -- extents and pitches computed from the logical descriptor stay
+    * correct. */
+   uint32_t mipBias() const { return mip_bias_; }
++  /* MADEIRA (dxmt-bc-astc): this BC texture is stored as ASTC 4x4, not RGBA8, on a
++   * GPU without BC. pixelFormat() stays the BC format, as it does for RGBA8. */
++  bool astcStorage() const { return astc_storage_; }
++  void setAstcStorage(bool on) { astc_storage_ = on; }
+   void setMipBias(uint32_t bias) { mip_bias_ = bias; }
+   /* ml1252: PHYSICAL levels a mipClampBC copy could not fill (its source level
+    * was clamped away). Bit n = level n, any slice. Sampling skips a lost level
+@@ -376,15 +383,27 @@ public:
  
    Texture(unsigned bytes_per_image, unsigned bytes_per_row, const WMTTextureInfo &info, WMT::Device device);
  
@@ -3390,7 +3914,10 @@ index 44ac723..ad8cc4e 100644
  private:
    void prepareAllocationViews(TextureAllocation* allocation);
  
-@@ -385,6 +398,7 @@ private:
+   WMTTextureInfo info_ = {};
+   uint32_t mip_bias_ = 0;          /* ml745, see mipBias() */
++  bool astc_storage_ = false;      /* dxmt-bc-astc, see astcStorage() */
+   std::atomic<uint32_t> lost_levels_{0}; /* ml1252, see lostLevels() */
    std::atomic<uint32_t> level_gen_[16] = {}; /* ml1256, see levelGen() */
    unsigned bytes_per_image_ = 0;
    unsigned bytes_per_row_ = 0;

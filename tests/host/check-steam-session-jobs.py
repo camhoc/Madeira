@@ -45,6 +45,10 @@ stubs = r'''
 import Foundation
 enum SteamLog { static func trace(_ m: @autoclosure () -> String) {}; static func event(_ m: String) {} }
 enum SteamDevice { static let name = "host" }
+enum MadeiraConfig {
+    nonisolated(unsafe) static var off: Set<String> = []
+    static func flag(_ n: String, fallback: Bool = true) -> Bool { off.contains(n) ? false : fallback }
+}
 enum SteamSignIn { static func credentialsForDock() -> (accountName: String, refreshToken: String)? { nil }
     static func flag(_ name: String, default fallback: Bool) -> Bool { fallback } }
 actor CMServerList {}

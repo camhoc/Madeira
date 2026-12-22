@@ -154,6 +154,26 @@ enum MadeiraConfig {
     /// upstream's behaviour unchanged.
     @discardableResult
     static func applyGame(_ text: String?) throws -> [String: String] {
+        endGame()
+        let applied = try writeGame(text)
+        // (game-line-first) `all()`, not flag(): the switch is app-wide and must not ask itself.
+        if let on = all()["env.MADEIRA_GAME_LINE_FIRST"], !["0", "off", "no", "false"].contains(on.lowercased()) { running.set(applied) }
+        return applied
+    }
+
+    /// (game-line-first) The running game's own lines, for flag(). Set by applyGame, cleared when the
+    /// session ends (LibraryModel.finish), so Settings and the library never see a game's lines.
+    /// Off by default: env.MADEIRA_GAME_LINE_FIRST = 1 in madeira.cfg turns this on; flag() reads madeira.cfg first, as before.
+    private final class Running: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pairs: [String: String] = [:]
+        func set(_ p: [String: String]) { lock.lock(); pairs = p; lock.unlock() }
+        func value(_ key: String) -> String? { lock.lock(); defer { lock.unlock() }; return pairs[key].flatMap { $0.isEmpty ? nil : $0 } }
+    }
+    private static let running = Running()
+    static func endGame() { running.set([:]) }
+
+    private static func writeGame(_ text: String?) throws -> [String: String] {
         let profileURL = bcdProfileURL()
         unsetenv("MADEIRA_CFG_GAME")
         let pairs = parse(text ?? "")
@@ -230,12 +250,14 @@ enum MadeiraConfig {
         do { try out.write(to: u, atomically: true, encoding: .utf8); return true } catch { return false }
     }
 
-    /// An app-side switch spelled like the native ones: `env.NAME = value` in
-    /// madeira.cfg, else the process environment, else `fallback`. "0", "off",
+    /// An app-side switch spelled like the native ones: the running game's own
+    /// `env.NAME = value` line, else madeira.cfg's, else the process environment, else
+    /// `fallback`: the order the native readers use (madeira_cfg_get). "0", "off",
     /// "no" and "false" (any case) mean off; any other value means on (ml-er9: was
     /// every value but "0").
     static func flag(_ name: String, fallback: Bool = true) -> Bool {
         func on(_ v: String) -> Bool { !["0", "off", "no", "false"].contains(v.lowercased()) }
+        if let v = running.value("env." + name) { return on(v) }
         if presentCached, let v = all()["env." + name] { return on(v) }
         return getenv(name).map { on(String(cString: $0)) } ?? fallback
     }

@@ -1694,14 +1694,12 @@ static int sc_switch_end( const WCHAR *cl, int cl_len, const char *sw )
     return last;
 }
 
-/* ml2210: with env.MADEIRA_STEAM_ALLOW_CRASHPAD=1 (the Big Picture list), a web helper
- * command line whose one --type= switch is exactly crashpad-handler may start. */
-static int ios_webhelper_crashpad_allowed( const WCHAR *cl, int len )
+/* 1 when the one --type= switch of a Chromium command line is exactly crashpad-handler. */
+static int ios_cmdline_is_crashpad( const WCHAR *cl, int len )
 {
     static const char prefix[] = "--type=", type[] = "crashpad-handler";
-    const char *e = getenv( "MADEIRA_STEAM_ALLOW_CRASHPAD" );
     int found = 0, value = -1, k, j;
-    if (!e || strcmp( e, "1" ) || !cl) return 0;
+    if (!cl) return 0;
     for (k = 0; k + 7 <= len; k++)
     {
         if (k && cl[k - 1] != ' ' && cl[k - 1] != '\t' && cl[k - 1] != '"') continue;
@@ -1711,6 +1709,25 @@ static int ios_webhelper_crashpad_allowed( const WCHAR *cl, int len )
     if (found != 1 || value + (int)sizeof(type) - 1 > len) return 0;
     for (j = 0; type[j]; j++) if (cl[value + j] != (WCHAR)type[j]) return 0;
     return value + j == len || cl[value + j] == ' ' || cl[value + j] == '\t' || cl[value + j] == '"';
+}
+
+/* ml2210: with env.MADEIRA_STEAM_ALLOW_CRASHPAD=1 (the Big Picture list), a web helper
+ * command line whose one --type= switch is exactly crashpad-handler may start. */
+static int ios_webhelper_crashpad_allowed( const WCHAR *cl, int len )
+{
+    const char *e = getenv( "MADEIRA_STEAM_ALLOW_CRASHPAD" );
+    return e && !strcmp( e, "1" ) && ios_cmdline_is_crashpad( cl, len );
+}
+
+/* chromium-lean: env.MADEIRA_CHROMIUM_LEAN = 1 (a game's own config) refuses the crash reporter of a
+ * Chromium game (NW.js, Electron). Every process gets its own pool copy of each system DLL, so the two
+ * crashpad-handlers NW.js starts take 57 MB of the JIT pool each and 16 MB of code buffer each: Tunnel
+ * Escape (0.2.221, iPhone16,1) then ran out of pool in its page process ("[jit-pool] EXHAUSTED ...
+ * bump=0x1c7f0000/0x30e9c000"). Chromium goes on without crash uploads when the handler cannot start, as
+ * Steam's web helper does here (task #34). The app adds --in-process-gpu for the same switch (Library.swift). */
+static int chromium_lean_refuses( const char *env, const WCHAR *cl, int len )
+{
+    return env && !strcmp( env, "1" ) && ios_cmdline_is_crashpad( cl, len );
 }
 
 /* What kind of Social Club process `image` with command line `cl` is. */
@@ -2329,11 +2346,14 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
                                    "winebrowser.exe" ))
             {
                 static const char * const schemes[] = { "https://", "http://" };
-                char url[1024];
+                /* roblox-browser-signin: a sign-in page's address carries its whole request; 1023 characters
+                 * were the limit here and a longer address was dropped without a word */
+                enum { url_max = 8192 };
+                char *url = malloc( url_max );
                 int k, j, n = 0, found = 0;
                 unsigned p;
 
-                for (p = 0; p < 2 && !found; p++)
+                for (p = 0; url && p < 2 && !found; p++)
                 {
                     int pl = (int)strlen( schemes[p] );
                     for (k = 0; k + pl <= cl_len && !found; k++)
@@ -2348,7 +2368,7 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
                         if (j < pl) continue;
                         /* the address ends at a quote, a blank or the end; any character outside printable
                          * ASCII ends the search for this one (the app would not open it anyway) */
-                        for (n = 0, j = k; j < cl_len && n < (int)sizeof(url) - 1; j++, n++)
+                        for (n = 0, j = k; j < cl_len && n < url_max - 1; j++, n++)
                         {
                             if (cl[j] <= ' ' || cl[j] > '~' || cl[j] == '"') break;
                             url[n] = (char)cl[j];
@@ -2374,6 +2394,7 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
                              shown, n );
                     wine_open_link_requested( url );
                 }
+                free( url );
             }
         }
 
@@ -2548,6 +2569,15 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
         winios_phase( pbuf );
     }
     madeira_steam_session_log( &params->ImagePathName );
+
+    /* chromium-lean -- see chromium_lean_refuses. The web helper's own rules (below) come first for Steam. */
+    if (!ios_image_name_is( params->ImagePathName.Buffer, params->ImagePathName.Length / sizeof(WCHAR), "steamwebhelper.exe" ) &&
+        chromium_lean_refuses( getenv( "MADEIRA_CHROMIUM_LEAN" ),   /* 1: a Chromium game starts without its crash reporter processes; unset/0: unchanged */
+                               params->CommandLine.Buffer, params->CommandLine.Length / sizeof(WCHAR) ))
+    {
+        dprintf( 2, "[chromium-lean] crash reporter not started (env.MADEIRA_CHROMIUM_LEAN = 0 starts it)\n" );
+        return STATUS_ACCESS_DENIED;
+    }
 
     /* task #34 single-process CEF: the 64GB VA window above the GPU carveout
      * can hold exactly ONE CEF instance's PartitionAlloc pools + one V8

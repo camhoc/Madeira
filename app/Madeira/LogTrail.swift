@@ -368,6 +368,8 @@ enum LogTrail {
         var inMenu = false
         var backAt: Date?
         var background: Date?
+        /// (quit-upload-end) The player asked Madeira itself to close from inside the game: what they tapped.
+        var closedByPlayer: String?
         var warningsAtStart = 0
         /// The session itself began (LibraryModel.begin), not only Play: only then is a run
         /// that ends early a game that was running.
@@ -390,6 +392,7 @@ enum LogTrail {
             if let windowsPath { lines.append("path=\(windowsPath)") }
             if let background { lines.append("background=\(LogTrail.clock(background))") }
             if let lastError { lines.append("last-error=\(lastError)") }
+            if let closedByPlayer { lines.append("closed-by-player=\(closedByPlayer)") }
             LogTrail.lock.unlock()
             lines += AutoTune.markerLines()   // (auto-tune) where this run starts in the log
             guard let url = Self.markerURL else { return }
@@ -429,6 +432,15 @@ enum LogTrail {
             guard let eq = line.firstIndex(of: "=") else { continue }
             fields[String(line[..<eq])] = String(line[line.index(after: eq)...])
         }
+        // (quit-upload-end) The player's own "Upload saves and close" is a normal end: no error, no "Stopped" offer.
+        if let why = fields["closed-by-player"], let game = fields["game"] {
+            let end = "\(game) (started \(fields["started"] ?? "?")) ended normally: the player closed Madeira with \(why)"
+            LogStore.shared.log("[last-run] " + end)
+            if LogOutbox.everyRun { LogOutbox.sendRun(kind: "run-logs-killed", title: game, windowsPath: fields["path"] ?? "", runOnly: true) }
+            LogRuns.previousRun(end)
+            RunLedger.unknownEnd(game: game, words: end)
+            return
+        }
         var words = "[last-run] Madeira closed while \(fields["game"] ?? "a game") was running (started \(fields["started"] ?? "?"))"
         words += fields["background"].map { ", in the background since \($0): iOS ended it there, or it was swiped away" }
             ?? ": a crash or iOS ending it for memory (it never got back to the library)"
@@ -458,6 +470,7 @@ enum LogTrail {
         session.title = entry.title; session.windowsPath = entry.windowsPath; session.started = Date(); session.steps = [("play", 0)]
         session.reason = nil; session.exitDetail = nil; session.lastError = nil; session.crash = nil
         session.dockResult = nil; session.inMenu = false; session.backAt = nil; session.background = nil
+        session.closedByPlayer = nil
         session.warningsAtStart = warnings; session.began = false
         lock.unlock()
         lastTitle = entry.title
@@ -528,6 +541,14 @@ enum LogTrail {
         if first { session.reason = reason }
         lock.unlock()
         if first { step("asked to end") }
+    }
+
+    /// (quit-upload-end) Madeira is about to close itself because the player asked for it, with the game still open.
+    /// Written to the open-run marker now, so the next start does not call it a crash. On by default: env.MADEIRA_QUIT_UPLOAD_END = 0 turns it off.
+    static func playerCloses(_ why: String) {
+        guard enabled, MadeiraConfig.flag("MADEIRA_QUIT_UPLOAD_END") else { return }
+        lock.lock(); session.closedByPlayer = why; lock.unlock()
+        session.saveMarker()
     }
 
     /// The in-game menu opened or closed: taps there are menus again.

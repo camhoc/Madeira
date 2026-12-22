@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 import BackgroundTasks
 
 /// Folders the user picked outside the app, usually on a USB or SSD drive.
@@ -127,15 +128,15 @@ final class ExternalDrives: ObservableObject {
     // Off: env.MADEIRA_EXTERNAL_STAT_VALIDATE = 0 (the old URL calls).
     static var statValidate: Bool { MadeiraConfig.flag("MADEIRA_EXTERNAL_STAT_VALIDATE") }
 
-    private static func validateRoot(_ root: URL, identity: String?) throws {
-        if statValidate {
+    private static func validateRoot(_ root: URL, identity: String?, forceStat: Bool = false) throws {
+        if statValidate || forceStat {
             var info = stat()
             guard stat(root.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { throw ExternalStorageError.unavailable }
         } else {
             guard try root.checkResourceIsReachable(),
                   try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw ExternalStorageError.unavailable }
         }
-        if let identity { try ExternalStorageIdentity.verify(identity, root: root, useStat: statValidate) }
+        if let identity { try ExternalStorageIdentity.verify(identity, root: root, useStat: statValidate || forceStat) }
     }
 
     static func nativeURL(_ relative: String, write: Bool = false, cached: Bool = false) throws -> URL {
@@ -166,6 +167,7 @@ final class ExternalDrives: ObservableObject {
         thread.name = "madeira.external-mount-launch"
         thread.qualityOfService = .userInitiated
         thread.start()
+        startLateWatch()
     }
 
     /// The folder picker's result: the same add(), off the main thread, and `done` runs on the main thread once, with the
@@ -227,10 +229,11 @@ final class ExternalDrives: ObservableObject {
                     openStep = "bookmark refresh"
                     if stale { next[i].bookmark = try url.bookmarkData() }
                     onMain { self.mounted[folder.id] = url }
+                    Self.setProblem(nil, for: folder.name)
                     LogStore.shared.log("[external] \(folder.name): opened")
                 } catch { url.stopAccessingSecurityScopedResource(); throw error }
             } catch {
-                LogStore.shared.log("[external] \(folder.name) unavailable: \(error.localizedDescription) (failed at: \(openStep))")
+                noteFailure(folder, error, step: openStep)
                 unlink(folder)
             }
         }
@@ -242,6 +245,205 @@ final class ExternalDrives: ObservableObject {
         // external-launch-async: this ran after the first screen was built, so tell the Steam list to look again.
         if gated { Task { @MainActor in SteamGamesModel.shared.refresh() } }
     }
+
+    // MARK: external-late-drives
+    // Saved drives were opened at app start and inside the Wine start only, so one plugged in after Madeira opened stayed
+    // "Not connected" and Play failed until Madeira was restarted. The saved bookmark does work once the drive is there:
+    // two player logs (0.2.216, 0.2.225) show "unavailable" at app start and "opened" for the same folder in the same run.
+    // iOS tells an app nothing when a drive is mounted (Apple, forums thread 773970), so a missing drive is tried again
+    // every few seconds while Madeira is on screen, on coming back to Madeira, on Play and at the start of a Steam download.
+    // Nothing here runs on the main thread or while a game runs. On by default: env.MADEIRA_EXTERNAL_LATE_DRIVES = 0 turns all of it off.
+    static var lateDrives: Bool { launchAsync && MadeiraConfig.flag("MADEIRA_EXTERNAL_LATE_DRIVES") }
+    private static let lateEvery: TimeInterval = 5
+    private static let lateWait: TimeInterval = 10
+
+    /// Why a saved folder is not open: its drive is not there, or iOS refused the folder.
+    enum Problem { case absent, refused }
+    private static var problems: [String: Problem] = [:]      // by folder name, behind `lock`
+    private static func setProblem(_ problem: Problem?, for name: String) { lock.lock(); problems[name] = problem; lock.unlock() }
+    private static func problem(_ name: String) -> Problem? { lock.lock(); defer { lock.unlock() }; return problems[name] }
+
+    /// NSFileProviderErrorDomain -2001 is what every unplugged drive gives ("No valid file provider found with identifier
+    /// com.apple.filesystems.UserFS.FileProvider"); a folder missing from the drive that is there gives a no-such-file error.
+    static func classify(_ error: Error) -> Problem {
+        let e = error as NSError
+        if e.domain == "NSFileProviderErrorDomain", e.code == -2001 { return .absent }
+        if e.domain == NSCocoaErrorDomain, [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(e.code) { return .absent }
+        return .refused
+    }
+
+    /// The last failure logged per folder, so trying again every few seconds adds no line. Only touched behind openGate.
+    private var lastFailure: [UUID: String] = [:]
+    private func noteFailure(_ folder: ExternalFolder, _ error: Error, step: String, late: Bool = false) {
+        Self.setProblem(Self.classify(error), for: folder.name)
+        let e = error as NSError
+        var codes = "\(e.domain) \(e.code)"
+        if let under = e.userInfo[NSUnderlyingErrorKey] as? NSError { codes += " < \(under.domain) \(under.code)" }
+        let line = "\(folder.name) unavailable: \(error.localizedDescription) (failed at: \(step); \(codes))"
+        if late, lastFailure[folder.id] == line { return }
+        lastFailure[folder.id] = line
+        LogStore.shared.log("[external] " + line)
+    }
+
+    /// Opens saved folders that are not open. A folder that was open and whose drive went away is closed first. Off the main
+    /// thread only. `ids`: only these folders (nil: all). Returns false when it did not get its turn (another open is stuck).
+    @discardableResult
+    private func openLate(_ ids: Set<UUID>?, why: String, wait: TimeInterval) -> Bool {
+        guard loadFailure == nil, wine_process_is_running() == 0, wineserver_is_running() == 0 else { return true }
+        // A named drive that is open and answers needs no turn: another drive's stuck open must not hold it up.
+        var saved: [ExternalFolder] = [], open: [UUID: URL] = [:]
+        if let ids {
+            onMain { open = self.mounted }
+            if ids.allSatisfy({ open[$0].map(Self.answers) ?? false }) { return true }
+        }
+        guard Self.openGate.lock(before: Date().addingTimeInterval(wait)) else { return false }
+        defer { Self.openGate.unlock() }
+        onMain { saved = self.folders; open = self.mounted }
+        var changed = false
+        for folder in saved where ids?.contains(folder.id) ?? true {
+            if let root = open[folder.id] {
+                if Self.answers(root) { continue }
+                LogStore.shared.log("[external] \(folder.name): its drive went away")
+                onMain { self.mounted.removeValue(forKey: folder.id)?.stopAccessingSecurityScopedResource() }
+                unlink(folder); changed = true
+            }
+            if openOneLate(folder, why: why) { changed = true }
+        }
+        guard changed else { return true }
+        publishOpened()
+        refreshSteam()
+        Task { @MainActor in
+            SteamOwnedLibrary.shared.externalStorageReconnected()
+            SteamGamesModel.shared.refresh()
+        }
+        return true
+    }
+
+    private static func answers(_ root: URL) -> Bool { var info = stat(); return stat(root.path, &info) == 0 }
+
+    private func openOneLate(_ folder: ExternalFolder, why: String) -> Bool {
+        var step = "saved bookmark"
+        do {
+            var stale = false
+            let url = try URL(resolvingBookmarkData: folder.bookmark, bookmarkDataIsStale: &stale)
+            step = "access"
+            guard url.startAccessingSecurityScopedResource() else { throw ExternalStorageError.unavailable }
+            do {
+                step = "folder check"
+                try Self.validateRoot(url, identity: folder.libraryID, forceStat: true)
+                step = "link"
+                try link(folder, to: url, owned: true)
+            } catch { url.stopAccessingSecurityScopedResource(); throw error }
+            let fresh = stale ? try? url.bookmarkData() : nil
+            var kept = false
+            onMain {
+                // Removed in Settings meanwhile: leave it closed.
+                guard let i = self.folders.firstIndex(where: { $0.id == folder.id }) else { return }
+                kept = true
+                self.mounted[folder.id] = url
+                if let fresh { var next = self.folders; next[i].bookmark = fresh; try? self.save(next) }
+            }
+            guard kept else { url.stopAccessingSecurityScopedResource(); unlink(folder); return false }
+            Self.setProblem(nil, for: folder.name)
+            lastFailure[folder.id] = nil
+            // refreshSteam dropped this drive's two-level search result while it was away: take back the saved one.
+            if deepCache[folder.id] == nil,
+               let known = (UserDefaults.standard.dictionary(forKey: Self.deepKey) as? [String: [String]])?[folder.id.uuidString] {
+                deepCache[folder.id] = (known, .distantPast)
+            }
+            LogStore.shared.log("[external] \(folder.name): opened late (\(why))")
+            return true
+        } catch {
+            noteFailure(folder, error, step: step, late: true)
+            unlink(folder)
+            return false
+        }
+    }
+
+    @MainActor private static var lateBusy = false
+    @MainActor private static var lateTimer: Timer?
+    @MainActor private static func startLateWatch() {
+        guard lateDrives, lateTimer == nil else { return }
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { tryLate(onlyAbsent: false, why: "back in Madeira") }
+        }
+        let timer = Timer.scheduledTimer(withTimeInterval: lateEvery, repeats: true) { _ in
+            MainActor.assumeIsolated { tryLate(onlyAbsent: true, why: "plugged in") }
+        }
+        timer.tolerance = 2
+        lateTimer = timer
+    }
+
+    /// One try in the background; none while the last one is still at it, a game runs or a game is being moved.
+    @MainActor private static func tryLate(onlyAbsent: Bool, why: String) {
+        let drives = ExternalDrives.shared
+        guard !drives.folders.isEmpty, !lateBusy, UIApplication.shared.applicationState == .active,
+              wine_process_is_running() == 0, wineserver_is_running() == 0, GameMover.shared.moving == nil, lateDrives else { return }
+        var ids: Set<UUID>?
+        if onlyAbsent {
+            let waiting = Set(drives.folders.filter { drives.mounted[$0.id] == nil && problem($0.name) == .absent }.map(\.id))
+            guard !waiting.isEmpty else { return }
+            ids = waiting
+        }
+        lateBusy = true
+        lateThread { drives.openLate(ids, why: why, wait: 1) } done: { _ in lateBusy = false }
+    }
+
+    private static func lateThread(_ work: @escaping () -> Bool, done: @escaping @MainActor (Bool) -> Void) {
+        let thread = Thread { let ok = work(); Task { @MainActor in done(ok) } }
+        thread.name = "madeira.external-late"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    /// Opens the drive that `library` ("External/<name>/...") is on when it is not open, then says what is wrong with it, or nil
+    /// when it is open. Waits 10 s at most; a stuck open goes on by itself.
+    @MainActor static func openNow(_ library: String, why: String) async -> String? {
+        guard lateDrives, let name = driveName(library: library), wine_process_is_running() == 0, wineserver_is_running() == 0,
+              let id = shared.folders.first(where: { $0.name == name })?.id else { return nil }
+        let late = L("%@ did not answer in time. Check the drive and try again.")
+        let answered: Bool = await withCheckedContinuation { continuation in
+            var waiting = true
+            let finish: @MainActor (Bool) -> Void = { ok in
+                guard waiting else { return }
+                waiting = false; continuation.resume(returning: ok)
+            }
+            lateThread({ shared.openLate([id], why: why, wait: lateWait) }, done: finish)
+            Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64(lateWait * 1_000_000_000)); finish(false) }
+        }
+        if shared.mounted[id] != nil, answered { return nil }
+        guard answered else { return String(format: late, name) }
+        if problem(name) == .refused {
+            return String(format: L("iOS did not let Madeira open %@. In Settings › External drives, tap Add drive or folder and pick the same folder again. Its games stay in the library."), name)
+        }
+        return String(format: L("%@ isn't connected. Connect it, then try again."), name)
+    }
+
+    /// The folder picked is one already saved that is not open (its marker file says so): give that one the new access, so its
+    /// name, drive letter and library games go on working, instead of adding it a second time as "<name> 2". Behind openGate.
+    private func reopenPicked(_ url: URL, bookmark: Data) throws -> Bool {
+        guard Self.lateDrives, let i = folders.firstIndex(where: { folder in
+            guard let id = folder.libraryID, !(mounted[folder.id].map(Self.answers) ?? false) else { return false }
+            return (try? ExternalStorageIdentity.verify(id, root: url)) != nil
+        }) else { return false }
+        var next = folders
+        next[i].bookmark = bookmark
+        let folder = next[i]
+        try link(folder, to: url, owned: true)
+        do { try save(next) } catch { unlink(folder); throw error }
+        onMain {
+            self.mounted[folder.id]?.stopAccessingSecurityScopedResource()      // open before its drive was unplugged
+            self.mounted[folder.id] = url; self.lastPicked = folder.id
+        }
+        Self.setProblem(nil, for: folder.name)
+        lastFailure[folder.id] = nil
+        publishOpened()
+        refreshSteam()
+        LogStore.shared.log("[external] \(folder.name): the same folder was picked again; opened with the new access")
+        return true
+    }
+    /// The folder the last Add drive or folder ended with: a new one, or a saved one picked again.
+    private(set) var lastPicked: UUID?
 
     /// Finds the Steam libraries on the opened drives, makes the chosen download
     /// folder, and lists them all in the Steam client's libraryfolders.vdf so
@@ -527,6 +729,7 @@ final class ExternalDrives: ObservableObject {
         guard url.startAccessingSecurityScopedResource() else { throw LibraryError.message("Madeira could not open that folder.") }
         let bookmark: Data
         do { bookmark = try url.bookmarkData() } catch { url.stopAccessingSecurityScopedResource(); throw error }
+        do { if try reopenPicked(url, bookmark: bookmark) { return } } catch { url.stopAccessingSecurityScopedResource(); throw error }
         let used = Set(folders.map(\.letter))
         guard let letter = "defghijklmnopqrstuvwxy".map(String.init).first(where: {
             !used.contains($0) && (try? FileManager.default.attributesOfItem(atPath: Self.dosdevices.appendingPathComponent($0 + ":").path)) == nil
@@ -551,7 +754,7 @@ final class ExternalDrives: ObservableObject {
             try Self.validate(folders + [folder])
             try link(folder, to: url, owned: false)
             do { try save(folders + [folder]) } catch { unlink(folder); throw error }
-            onMain { self.mounted[folder.id] = url }
+            onMain { self.mounted[folder.id] = url; self.lastPicked = folder.id }
         } catch { url.stopAccessingSecurityScopedResource(); throw error }
         publishOpened()
         // The two-level search (off the main thread) decides, when it ends, whether this folder gets a "no Steam games" note.
@@ -788,7 +991,7 @@ struct ExternalDrivesSection: View {
                 if let failure { self.error = failure.localizedDescription; return }
                 SteamGamesModel.shared.refresh()
                 // Offer the games already on it.
-                scanning = drives.folders.last
+                scanning = drives.folders.first { $0.id == drives.lastPicked } ?? drives.folders.last
             }
         }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),

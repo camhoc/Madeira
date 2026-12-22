@@ -3,6 +3,7 @@
 // to the already-running wineserver thread.
 
 #import <Foundation/Foundation.h>
+#import <AuthenticationServices/AuthenticationServices.h>   /* roblox-browser-signin */
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <pthread.h>
@@ -397,6 +398,81 @@ static void madeira_note_handed_to_steam(const char *names) {
 void wine_steam_run_requested(unsigned int appid) {
     __atomic_store_n(&g_steam_run_app, appid, __ATOMIC_RELEASE);
 }
+/* roblox-browser-signin: Roblox Studio's "Log In via Browser". Its page (on roblox.com) ends by going to
+ * roblox-studio-auth:/?code=..., an address Windows gives to RobloxStudioBeta.exe, which hands the answer to the
+ * Studio that is waiting. In Safari that address led nowhere. The page now opens in iOS's own sign-in sheet
+ * (ASWebAuthenticationSession), over the running session: iOS returns the address to Madeira, Madeira writes it to
+ * C:\madeira-signin-link.txt, and Studio's shell32 (wine/dlls/shell32/shlexec.c, signin_link_wait) reads it, deletes
+ * the file and starts RobloxStudioBeta.exe with it, as Windows does. Madeira never sees the password. Only for a
+ * roblox.com page that names roblox-studio-auth. env.MADEIRA_SIGNIN_LINK = 0: Safari, as before. */
+@interface MadeiraSignInAnchor : NSObject <ASWebAuthenticationPresentationContextProviding>
+@end
+@implementation MadeiraSignInAnchor
+- (ASPresentationAnchor)presentationAnchorForWebAuthenticationSession:(ASWebAuthenticationSession *)session {
+    for (UIWindow *w in UIApplication.sharedApplication.windows) if (w.isKeyWindow) return w;
+    return UIApplication.sharedApplication.windows.firstObject ?: [UIWindow new];
+}
+@end
+static char *g_prefix_path;   /* defined below */
+static NSString *const kSignInScheme = @"roblox-studio-auth";
+static BOOL signin_is_page(NSURL *page) {
+    const char *off = getenv("MADEIRA_SIGNIN_LINK");   /* 0: Roblox Studio's sign-in page opens in Safari, without the way back */
+    NSString *host = page.host.lowercaseString;
+    if (off && off[0] == '0' && !off[1]) return NO;
+    if (![page.scheme.lowercaseString isEqualToString:@"https"]) return NO;
+    if (![host isEqualToString:@"roblox.com"] && ![host hasSuffix:@".roblox.com"]) return NO;
+    return [page.absoluteString.lowercaseString containsString:kSignInScheme];
+}
+static BOOL signin_write_link(NSURL *link) {
+    const char *text = link.absoluteString.UTF8String;
+    if (!g_prefix_path || !text || ![link.scheme.lowercaseString isEqualToString:kSignInScheme]) return NO;
+    size_t len = strlen(text);
+    if (len >= 8000) return NO;
+    for (size_t i = 0; i < len; i++) if (text[i] <= ' ' || text[i] > '~' || text[i] == '"') return NO;
+    char part[1100], path[1100];
+    snprintf(path, sizeof(path), "%s/drive_c/madeira-signin-link.txt", g_prefix_path);
+    snprintf(part, sizeof(part), "%s.part", path);
+    int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return NO;
+    BOOL ok = write(fd, text, len) == (ssize_t)len;
+    close(fd);
+    if (ok) ok = rename(part, path) == 0;   /* the reader never sees half a link */
+    if (!ok) { unlink(part); return NO; }
+    char *written = strdup(path);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (written && unlink(written) == 0) dprintf(2, "[signin-link] the answer was not picked up in 30 s: deleted\n");
+        free(written);
+    });
+    return YES;
+}
+static void signin_open_page(NSURL *page) {   /* main thread */
+    static ASWebAuthenticationSession *current;
+    static MadeiraSignInAnchor *anchor;
+    static unsigned turn;
+    unsigned mine = ++turn;
+    if (!anchor) anchor = [MadeiraSignInAnchor new];
+    [current cancel];   /* asked again: the new page replaces the old one */
+    ASWebAuthenticationSession *session = [[ASWebAuthenticationSession alloc] initWithURL:page callbackURLScheme:kSignInScheme
+        completionHandler:^(NSURL *link, NSError *error) {
+            if (mine == turn) current = nil;
+            if (!link) {
+                dprintf(2, "[signin-link] the sign-in sheet closed without an answer (%s %ld)\n",
+                        error.domain.UTF8String ?: "-", (long)error.code);
+                return;
+            }
+            dprintf(2, "[signin-link] signed in: the answer was %s\n",
+                    signin_write_link(link) ? "handed to the session" : "NOT usable, nothing handed over");
+        }];
+    session.presentationContextProvider = anchor;
+    current = session;
+    BOOL ok = [session start];
+    dprintf(2, "[signin-link] %s: sign-in sheet %s (env.MADEIRA_SIGNIN_LINK=0 opens Safari instead)\n",
+            page.host.UTF8String, ok ? "opened" : "refused, opening Safari");
+    if (!ok) {
+        if (mine == turn) current = nil;
+        [[UIApplication sharedApplication] openURL:page options:@{} completionHandler:nil];
+    }
+}
 /* A game asked Windows to open a web page (DREDGE's Epic sign-in, for one): winebrowser.exe finds no
  * browser here, so ntdll hands the address over and the app opens it in Safari. Only http and https.
  * A game may ask again (each Epic sign-in request has a new code), so at most 3 pages per app run and
@@ -409,6 +485,10 @@ void wine_open_link_requested(const char *url) {
         NSString *scheme = target.scheme.lowercaseString;
         if (!target || target.host.length == 0 ||
             !([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) return;
+        if (signin_is_page(target)) {   /* roblox-browser-signin; asked for by a tap in Studio, so no 3-page limit */
+            dispatch_async(dispatch_get_main_queue(), ^{ signin_open_page(target); });
+            return;
+        }
         static int opened;
         static CFAbsoluteTime lastAt;
         BOOL allow;
@@ -498,6 +578,33 @@ static int madeira_env_is_locked(const char *name)
 static int madeira_cfg_off_word(const char *v)
 {
     return v && (!strcmp(v, "0") || !strcmp(v, "off") || !strcmp(v, "no"));
+}
+/* [off-values] Switches whose readers only ask whether the variable exists, so every value turned
+ * them on, "0" included. madeira_env_drop_off_values() unsets one that holds an off word, once the
+ * config lines are exported and before Wine starts: every reader (ntdll, win32u, winemetal, the
+ * shader converter) then sees "not set". tests/host/check-off-values.py fails when a new switch is
+ * read that way without a row here. Not here: MADEIRA_WIN32U, which the bridge sets to 1 for every
+ * start and nothing runs without; MADEIRA_DESKTOP, whose other readers test the value.
+ * Off by default (any value = on, as before); env.MADEIRA_OFF_VALUES = 1 turns it on. */
+static const char *const madeira_presence_switches[] = {
+    "MADEIRA_AGS_ROUNDTRIP_ONLY", "MADEIRA_DETACHED", "MADEIRA_DUMP_SURFACES", "MADEIRA_NO_GL", "MADEIRA_NO_HEAL",
+    "MADEIRA_NO_HEAL_ESCALATE", "MADEIRA_NO_SUBFLOOR_XQUERY", "MADEIRA_NO_UNIXCALL_DIRECT", "MADEIRA_QUIET",
+    "MADEIRA_RING_FOLLOW_DEREF_OFF", "MADEIRA_SHARE_PROBE", "MADEIRA_SURF_SENTINEL", "MADEIRA_TLSWATCH", "MADEIRA_WMA_DUMP",
+};
+static void madeira_env_drop_off_values(void)
+{
+    const char *ov = getenv("MADEIRA_OFF_VALUES");
+    int off_values_on = (ov && ov[0] == '1' && !ov[1]);
+    if (!off_values_on) {
+        fprintf(stderr, "[off-values] off (set MADEIRA_OFF_VALUES=1 to turn it on): any value turns the old switches on\n");
+        return;
+    }
+    for (size_t i = 0; i < sizeof(madeira_presence_switches) / sizeof(madeira_presence_switches[0]); i++) {
+        const char *name = madeira_presence_switches[i], *v = getenv(name);
+        if (!v || (*v && strcasecmp(v, "0") && strcasecmp(v, "off") && strcasecmp(v, "no") && strcasecmp(v, "false"))) continue;
+        fprintf(stderr, "[off-values] %s=%s means off: unset for this start\n", name, v);
+        unsetenv(name);
+    }
 }
 static const char *madeira_docs_dir_early(void)
 {
@@ -3462,6 +3569,7 @@ static void *wine_process_thread(void *arg) {
                     LOG("game config env: %{public}s=%{public}s", k.UTF8String, v.UTF8String);
                     fprintf(stderr, "[madeira-env] game %s=%s\n", k.UTF8String, v.UTF8String);
                 }
+                madeira_env_drop_off_values();   /* [off-values] after both exports, so the last line for a switch counts */
                 madeira_mem_breakdown_start();   /* mem-breakdown: after the game's own lines, so its env line counts */
                 /* Japanese locale (madeira_japanese_prefix above): Wine's system and user
                  * locale ja-JP (ANSI/OEM code page 932) and the extra code page tables. A

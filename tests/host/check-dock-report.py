@@ -79,7 +79,7 @@ print("PASS: Dock report completion, the 1 MiB cap, CRLF, fingerprints, adapter 
 '''
 with tempfile.TemporaryDirectory(prefix='madeira-dock-report-') as directory:
     source = Path(directory) / 'main.swift'; binary = Path(directory) / 'check'
-    source.write_text('import Foundation\nenum MadeiraDock {\n' + parser + '\n}\n' + checks)
+    source.write_text('import Foundation\nenum MadeiraConfig { static func flag(_ key: String, fallback: Bool = true) -> Bool { fallback } }\nenum MadeiraDock {\n' + parser + '\n}\n' + checks)
     subprocess.run([SWIFTC, str(source), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 

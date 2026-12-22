@@ -18,11 +18,11 @@ def check(ok, what):
 check('static var statValidate: Bool { MadeiraConfig.flag("MADEIRA_EXTERNAL_STAT_VALIDATE") }' in ed,
       'switch read through MadeiraConfig.flag (fallback true = default on)')
 v = ed[ed.index('private static func validateRoot('):]; v = v[:v.index('\n    }\n')]
-check('if statValidate {' in v and 'stat(root.path, &info) == 0' in v and '== S_IFDIR' in v, 'validateRoot: stat + directory test when on')
+check('if statValidate || forceStat {' in v and 'stat(root.path, &info) == 0' in v and '== S_IFDIR' in v, 'validateRoot: stat + directory test when on')
 check(v.index('stat(root.path') < v.index('checkResourceIsReachable'), 'validateRoot: the URL calls only in the off branch')
 f = es[es.index('static func verify(_ id: String, root: URL, useStat: Bool = true)'):]; f = f[:f.index('\n    }\n')]
 check('useStat: Bool = true' in f and 'if useStat {' in f and 'lstat(url.path, &info) == 0' in f and '== S_IFREG' in f, 'identity verify: lstat + regular file when on')
-check('verify(identity, root: root, useStat: statValidate)' in ed, 'validateRoot passes the switch to identity verify')
+check('verify(identity, root: root, useStat: statValidate || forceStat)' in ed, 'validateRoot passes the switch to identity verify')
 check('guard regular, !symlink, size <= 128' in f, 'identity verify: same symlink/size/content rules both ways')
 check('"env.MADEIRA_EXTERNAL_STAT_VALIDATE"' in cat and '"default": "1"' in cat[cat.index('"env.MADEIRA_EXTERNAL_STAT_VALIDATE"'):][:400],
       'catalog: env.MADEIRA_EXTERNAL_STAT_VALIDATE, default 1')

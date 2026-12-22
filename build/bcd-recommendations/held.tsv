@@ -203,7 +203,6 @@ polybius	POLYBIUS	skip	named in skip-ids.txt
 poppy-playtime	Poppy Playtime	incomplete	Madeira does not read: env.MADEIRA_X64_NOCOPY_DATAIMP
 postal-2	POSTAL 2	untried	BCD's notes: Not tried
 power-drill-massacre	Power Drill Massacre	incomplete	Madeira does not read: env.MADEIRA_WG_VPROC
-pragmata	PRAGMATA	incomplete	Madeira does not read: env.MADEIRA_KUSER_KEEP_REGS
 prince-of-persia-the-lost-crown	Prince of Persia The Lost Crown	incomplete	Madeira does not read: env.MADEIRA_KUSER_KEEP_REGS, env.MADEIRA_USD_OSVERSION
 quake-ii	Quake II	untried	BCD's notes: Not tried
 queens-domain-demo	Queen's Domain Demo	incomplete	Madeira does not read: env.MADEIRA_WG_VPROC

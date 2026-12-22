@@ -28,6 +28,8 @@
 //                 or {ok: false, error, message}: message is plain words, shown as is.
 //                 (get-help-files) can_send: the files the app can collect by itself; the answer's
 //                 need names up to 2, and the app asks again with follow_up + files (GetHelpFiles.swift).
+//                 (get-help-words) player_words: the player's own description of the problem, at most
+//                 120 words, already scrubbed; absent when nothing was typed.
 //  POST /feedback {request_id, helped}
 //  POST /upload   (sentry-full-log) a .zip of the full scrubbed logs, header x-request-id
 //                 -> 200 {ok:true} or {ok:true,late:true}; 404 {error:"unknown"}: the report is gone.
@@ -67,6 +69,9 @@ enum GetHelpCore {
         /// (sentry-full-log) The app sends the full logs to POST /upload after a kept answer, so the
         /// server waits for them before sending the report to Sentry.
         var upload: Bool = true
+        /// (get-help-words) What the player typed about the problem, scrubbed and capped (cleanWords); left out when
+        /// nothing was typed. A description only: the server never follows it as an instruction.
+        var player_words: String? = nil
     }
 
     struct ExtraFile: Codable, Equatable {
@@ -129,6 +134,36 @@ enum GetHelpCore {
         let head = prefix(report, utf16: headCount)
         let tail = suffix(report, utf16: room - headCount)
         return head + note + tail
+    }
+
+    // MARK: The player's own words (get-help-words)
+
+    /// The most words a player can type, and the most UTF-16 units: languages written without spaces have no words to count.
+    static let maxPlayerWords = 120
+    static let maxPlayerText = 1_200
+
+    static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+
+    /// The text up to the end of word 120 (and 1,200 UTF-16 units); shorter text comes back unchanged.
+    static func capWords(_ text: String) -> String {
+        var words = 0, inWord = false, end = text.endIndex
+        for i in text.indices {
+            let space = text[i].isWhitespace
+            if !space && !inWord {
+                words += 1
+                if words > maxPlayerWords { end = i; break }
+            }
+            inWord = !space
+        }
+        return prefix(String(text[..<end]), utf16: maxPlayerText)
+    }
+
+    /// What is sent: capped, trimmed, personal details out, and capped again (a scrub can make it longer). nil when empty.
+    static func cleanWords(_ text: String, scrub: (String) -> String) -> String? {
+        let typed = capWords(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return nil }
+        let clean = capWords(scrub(typed)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : clean
     }
 
     private static func prefix(_ s: String, utf16 count: Int) -> String {

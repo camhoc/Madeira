@@ -54,6 +54,9 @@ enum GetHelp {
     /// (get-help-froze) "Game stuck? Get Help" in the in-game Session menu: Get Help reads the log so far while the game
     /// is still running. env.MADEIRA_GET_HELP_FROZE_ROW = 0 hides the row.
     static let frozeRow = MadeiraConfig.flag("MADEIRA_GET_HELP_FROZE_ROW")
+    /// (get-help-words) The "tell us in your own words" box under "Not what you saw?" (120 words at most).
+    /// env.MADEIRA_GET_HELP_WORDS = 0: no box, nothing typed is sent.
+    static let wordsEnabled = MadeiraConfig.flag("MADEIRA_GET_HELP_WORDS")
     /// (rate-after-run) The one-tap "How did <game> go?" card after a clean run of 60 s or more.
     /// env.MADEIRA_RATE_PROMPT = 0: the card never shows and nothing is recorded or sent.
     static let rateEnabled = MadeiraConfig.flag("MADEIRA_RATE_PROMPT") && enabled
@@ -1737,7 +1740,7 @@ struct GetHelpSheet: View {
         // The sheet claims the controller (ClaimGamepadEvents): B closes (or goes back a step), A does the big button.
         .onReceive(LibraryController.shared.commands) { command in
             if command == "back" { if case .answer = phase, page > 0 { page -= 1 } else { close() } }
-            if command == "accept" { primary() }
+            if command == "accept", !typing { primary() }
         }
     }
 
@@ -1813,14 +1816,58 @@ struct GetHelpSheet: View {
             : ["It froze", "It crashed", "Black screen", "Stuck loading", "Graphics look wrong", "Low FPS", "Controls don't work", "No sound"]
     }
 
+    /// (get-help-words) What is in the text box, and the scrubbed words that went with the second ask.
+    @State private var typed = ""
+    @State private var sentWords: String?
+    @FocusState private var typing: Bool
+
     /// Sends the report again with one line on top saying what the player saw; the server reads it first.
-    private func lookAgain(_ choice: String) {
+    /// (get-help-words) Words in the text box go along, with a tapped choice or (choice nil) by themselves.
+    private func lookAgain(_ choice: String?) {
         guard saw == nil, let base = firstReport ?? report else { return }
+        let words = GetHelp.wordsEnabled ? GetHelpCore.cleanWords(typed, scrub: PrivacyScrub.text) : nil
+        guard let picked = choice ?? words else { return }
+        typing = false
         firstReport = base
-        saw = choice
-        report = "What the player saw: " + choice + "\n\n" + base
-        LogStore.shared.log("[get-help] not what you saw: \(choice)")
+        saw = picked
+        sentWords = words
+        if let choice { report = "What the player saw: " + choice + "\n\n" + base }
+        LogStore.shared.log("[get-help] not what you saw: \(choice ?? "no choice")"
+                            + (words.map { ", \(GetHelpCore.wordCount($0)) word(s) typed" } ?? ""))
         send()
+    }
+
+    /// (get-help-words) The report as the team reads it (the full-log zip, the Discord copy): the typed words first.
+    private var teamReport: String? {
+        guard let words = sentWords, let text = report else { return report }
+        return "The player's own words: " + words + "\n\n" + text
+    }
+
+    /// (get-help-words) The text box under the choices.
+    @ViewBuilder private var wordsBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Or tell us in your own words").font(.subheadline.weight(.semibold)).padding(.top, 6)
+            // The space is kept from the start: a field that grows can shrink on its first focus on iOS 26.
+            TextField("For example: the game starts, but my character and the mouse don't show.", text: $typed, axis: .vertical)
+                .lineLimit(4, reservesSpace: true)
+                .focused($typing)
+                .padding(10)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                .onChange(of: typed) { _, now in
+                    let kept = GetHelpCore.capWords(now)
+                    if kept != now { typed = kept }
+                }
+            HStack {
+                Text(String(format: L("%d of %d words"), GetHelpCore.wordCount(typed), GetHelpCore.maxPlayerWords))
+                    .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+                if typing { Button("Done") { typing = false }.buttonStyle(.bordered).controlSize(.small) }
+                Button("Send") { lookAgain(nil) }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .disabled(GetHelpCore.wordCount(typed) == 0)
+            }
+            Text("Don't type passwords or personal details.").font(.footnote).foregroundStyle(.secondary)
+        }
     }
 
     /// (works-now) First screen: a game with an unanswered report asks if it works now.
@@ -1979,6 +2026,7 @@ struct GetHelpSheet: View {
                             }
                         }
                         }
+                        if GetHelp.wordsEnabled { wordsBox }
                     }
                     .padding(.bottom, 12)
                 }
@@ -1994,7 +2042,8 @@ struct GetHelpSheet: View {
             // Room under the text so the last line is never hidden behind the buttons.
             if PlainWords.on { Color.clear.frame(height: 12) }
         } bottom: {
-            pageButtons(all[index], answer: answer, last: index == all.count - 1)
+            // (get-help-words) Out of the way while typing: with the keyboard up they would cover the text box.
+            if !typing { pageButtons(all[index], answer: answer, last: index == all.count - 1) }
             if index > 0 { greyButton(L("Back")) { page = index - 1 } }
         }
         .animation(.easeOut(duration: 0.2), value: page)
@@ -2121,7 +2170,7 @@ struct GetHelpSheet: View {
             }
         case .last, .noFix:
             if entry != nil && !target.live { bigButton(L("Play Again")) { playAgain() } } else { bigButton(L("Done")) { close() } }
-            DiscordLogButton(entry: entry, report: report, title: "Want to talk about it? Save copy for Discord")
+            DiscordLogButton(entry: entry, report: teamReport, title: "Want to talk about it? Save copy for Discord")
             // (get-help-tidy) The first screen already says the team has the logs.
             if !PlainWords.on {
                 Text("Only if you want to chat in the Madeira Discord. The team already has your logs.")
@@ -2139,7 +2188,7 @@ struct GetHelpSheet: View {
             Text("Tap Save copy for Discord and post the file in the Madeira Discord.").font(.title2.bold())
         } bottom: {
             if !noRun {
-                DiscordLogButton(entry: entry, report: report, shown: target.error, big: true)
+                DiscordLogButton(entry: entry, report: teamReport, shown: target.error, big: true)
                 if GetHelp.key != nil { greyButton(L("Try Again"), "arrow.clockwise", action: send) }
             }
         }
@@ -2196,6 +2245,7 @@ struct GetHelpSheet: View {
         var request = GetHelpCore.Request(install_id: GetHelp.installID, game: target.title, app_version: BuildStamp.text,
                                           reason: target.reason, report: report, keep_report: true)
         request.player_id = GetHelp.playerID   // (player-id) beside install_id, nil when switched off
+        request.player_words = sentWords       // (get-help-words) nil unless the player typed something
         if let places { request.can_send = GetHelpFiles.available(places) }
         task?.cancel()
         task = GetHelp.send(request) { outcome, _ in
@@ -2216,7 +2266,7 @@ struct GetHelpSheet: View {
         lookingCloser = false
         // (sentry-full-log) The answer shown (round 2's, or round 1's when there was none) sends the
         // full logs to Sentry with that request's kept report, in the background.
-        if let id = answer.request_id, let report {
+        if let id = answer.request_id, let report = teamReport {
             GetHelpUpload.send(requestID: id, title: target.title, windowsPath: windowsPath, report: report,
                                gameText: entry.map(ClaudeHelp.gameText))
             GetHelp.noteReport(title: target.title, windowsPath: windowsPath)

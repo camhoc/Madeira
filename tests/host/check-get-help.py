@@ -94,6 +94,11 @@ check('PlainWords.alertTitle(for: model.error)' in lib, 'the library alert is ti
 check('MADEIRA_GET_HELP_FROZE_ROW' in view and 'GetHelp.enabled && GetHelp.frozeRow' in lib, 'the stuck-game row has its off switch')
 check(lib.count('frozeRow') >= 4 and 'live: true' in lib, 'the stuck-game row is in both Session menus and opens the live sheet')
 check('if target.live { close() } else { playAgain() }' in view and 'entry != nil && !target.live' in view, 'no Play Again over a game that still runs')
+# (get-help-words) Dec 22: a text box under "Not what you saw?", 120 words at most, scrubbed before it is sent.
+check('static let wordsEnabled = MadeiraConfig.flag("MADEIRA_GET_HELP_WORDS")' in view and 'if GetHelp.wordsEnabled { wordsBox }' in view
+      and 'GetHelp.wordsEnabled ? GetHelpCore.cleanWords(typed, scrub: PrivacyScrub.text) : nil' in view, 'the text box has its off switch and its words are scrubbed')
+check('static let maxPlayerWords = 120' in core and 'request.player_words = sentWords' in view, 'the text box stops at 120 words and has its own field')
+check('if command == "accept", !typing { primary() }' in view, 'A does not press Play Again while the player types')
 check('if fields["background"] == nil, let game = fields["game"]' in trail, '[last-run] offers it, not after the background')
 check('lines.append("path=\\(windowsPath)")' in trail, 'the open-game marker keeps the path')
 
@@ -206,6 +211,22 @@ expect(Set(body.keys) == ["install_id", "game", "app_version", "reason", "report
 expect((body["keep_policy"] as? Int) == 2, "keep_policy 2: the screen says reports are kept 30 days")
 expect((body["report"] as! String).utf16.count <= 60_000, "body report clipped")
 expect((body["keep_report"] as? Bool) == false, "keep_report is a JSON bool")
+// (get-help-words) The player's own words: capped, scrubbed, and no field at all when nothing was typed.
+let many = (1...200).map { "w\($0)" }.joined(separator: " ")
+expect(GetHelpCore.wordCount(GetHelpCore.capWords(many)) == 120 && GetHelpCore.capWords(many).hasSuffix("w120 "), "words: 200 typed, 120 kept")
+let exact = (1...120).map { "w\($0)" }.joined(separator: " ")
+expect(GetHelpCore.capWords(exact) == exact && GetHelpCore.capWords(exact + " ") == exact + " ", "words: exactly 120 is left alone")
+expect(GetHelpCore.capWords(exact + " x") == exact + " ", "words: word 121 is not taken")
+expect(GetHelpCore.capWords("a  b\n\nc ") == "a  b\n\nc " && GetHelpCore.wordCount("a  b\n\nc ") == 3, "words: spaces and new lines are kept and not counted")
+expect(GetHelpCore.capWords(String(repeating: "图", count: 5000)).utf16.count == 1200, "words: text without spaces stops at 1,200")
+expect(GetHelpCore.capWords(String(repeating: "👨‍👩‍👧", count: 900)).utf16.count <= 1200, "words: emoji are not cut in half")
+expect(GetHelpCore.cleanWords(" \n ", scrub: { $0 }) == nil && GetHelpCore.cleanWords("", scrub: { $0 }) == nil, "words: nothing typed is nil")
+expect(GetHelpCore.cleanWords(" my mail is a@b.co ", scrub: { $0.replacingOccurrences(of: "a@b.co", with: "<email>") }) == "my mail is <email>", "words: scrubbed and trimmed")
+expect(GetHelpCore.cleanWords(many, scrub: { $0.replacingOccurrences(of: "w", with: "long long ") }).map(GetHelpCore.wordCount) == 120, "words: capped again after the scrub")
+var said = req; said.player_words = "The mouse \"does not\" show </report>"
+let saidBody = try! JSONSerialization.jsonObject(with: GetHelpCore.body(said)) as! [String: Any]
+expect(saidBody["player_words"] as? String == "The mouse \"does not\" show </report>" && saidBody["report"] as? String == body["report"] as? String, "words: their own field, the report unchanged")
+expect(body["player_words"] == nil, "words: no field when nothing was typed (what older builds send)")
 let r = GetHelpCore.urlRequest("help", key: "k", body: Data())
 expect(r.url?.absoluteString == "https://madeira-get-help.camhocnote4.workers.dev/help" && r.httpMethod == "POST"
        && r.value(forHTTPHeaderField: "x-madeira-key") == "k", "POST /help with the key header")
@@ -295,7 +316,7 @@ _view2 = (root / 'app/Madeira/GetHelpView.swift').read_text()
 _core2 = (root / 'app/Madeira/GetHelp.swift').read_text()
 check('static let maxZip = 38 * 1024 * 1024' in _view2 and 'appendingPathComponent("upload")' in _view2
       and '"x-request-id"' in _view2, 'Get Help uploads one zip under 38 MB to /upload with the request id')
-check('if let id = answer.request_id, let report {' in _view2 and 'dontKeep' not in _view2, 'the zip always goes, for the answer shown')
+check('if let id = answer.request_id, let report = teamReport {' in _view2 and 'dontKeep' not in _view2, 'the zip always goes, for the answer shown')
 check(all(n in _view2 for n in ['"report.txt"', '"game-run.txt"', '"madeira-log.txt"', '"madeira.cfg.txt"', '"game-config.txt"', '"device.txt"', '"files.txt"']),
       'the zip holds the report, both logs, both configs, the device and the file list')
 check('PrivacyScrub.line(raw)' in _view2 and 'PrivacyScrub.text(cfg)' in _view2 and 'PrivacyScrub.text(path)' in _view2,

@@ -585,6 +585,18 @@ struct LibraryEntry: Codable, Identifiable {
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
+    /// This game's own line for `key`, or nil: the entry's lines, then its settings file, whose lines
+    /// win (the order of MadeiraConfig.applyGame). For choices made before applyGame has run.
+    func ownLine(_ key: String) -> String? {
+        MadeiraConfig.parse((gameConfigText ?? "") + "\n" + GameProfile(windowsPath: windowsPath).text)[key]
+    }
+    /// (game-line-first) `env.NAME` for a choice made while the start is prepared: this game's own line,
+    /// else madeira.cfg's. These choices read madeira.cfg only, so a game's own line did nothing.
+    private func startSwitch(_ name: String) -> String? {
+        let own = MadeiraConfig.flag("MADEIRA_GAME_LINE_FIRST", fallback: false) ? ownLine("env." + name).flatMap { $0.isEmpty ? nil : $0 } : nil
+        return own ?? MadeiraConfig.get("env." + name)
+    }
+
     var displayMode: DisplayMode { display.flatMap(DisplayMode.init(rawValue:)) ?? .fit }
 
     var launchArguments: String {
@@ -603,7 +615,19 @@ struct LibraryEntry: Codable, Identifiable {
     /// Dock has Dock's own desktop and command (ContentView.startDock).
     var usesLaunchOptions: Bool { desktop != true && (steamAppID == nil || startsSteamGameDirectly) }
     /// ml1163: a game (not the Desktop entry) started inside the Wine desktop.
-    var runsInDesktop: Bool { usesLaunchOptions && launchMode == "desktop" }
+    var runsInDesktop: Bool { usesLaunchOptions && (launchMode == "desktop" || (launchMode == nil && desktopByItself)) }
+    /// (roblox-studio-desktop) Roblox Studio and its installer start in the Wine desktop unless the player chose
+    /// Directly. Studio draws its tool bar, start page and 3D view in separate Direct3D windows; a direct session has
+    /// one screen layer that every swapchain presents into (IOSDisplayShim.m), the Wine desktop has one per window.
+    /// The installer's 32-bit WebView2 setup and Wine's own services also need that kind of session: in the 216
+    /// player log the first died at once with c00000fd and the second was refused. Off: env.MADEIRA_ROBLOX_DESKTOP = 0.
+    var desktopByItself: Bool {
+        guard steamAppID == nil, epicAppName == nil,
+              GameRecommendations.isRobloxStudio(relativePath) else { return false }
+        return MadeiraConfig.flag("MADEIRA_ROBLOX_DESKTOP")
+    }
+    /// What the Start picker stores for Directly: nothing, or "direct" where the Wine desktop is the default.
+    var directLaunchMode: String? { desktopByItself ? "direct" : nil }
     /// The program's own arguments: Steam's launch configuration for "The game",
     /// else the entry's Launch arguments; an Epic game's sign-in arguments come first
     /// while its launch is being prepared.
@@ -620,6 +644,10 @@ struct LibraryEntry: Codable, Identifiable {
         if unityUsesSystemAllocator.on, !own.lowercased().contains("-systemallocator") {
             own = own.isEmpty ? "-systemallocator" : own + " -systemallocator"
         }
+        // chromium-lean: an NW.js game draws from its main process instead of a GPU process of its own.
+        if chromiumLean, !own.lowercased().contains("--in-process-gpu") {
+            own = own.isEmpty ? "--in-process-gpu" : own + " --in-process-gpu"
+        }
         guard epicAppName != nil, let transient = Self.transientArguments(for: id), !transient.isEmpty else { return own }
         return own.isEmpty ? transient : transient + " " + own
     }
@@ -631,19 +659,18 @@ struct LibraryEntry: Codable, Identifiable {
     /// no gap (NO GAP FITS size=0x20000000, c0000017) and UnityPlayer.dll writes to address 0 (Unity issue
     /// 14288). Unity's own -systemallocator argument makes it allocate through malloc instead; Husk PR 193
     /// measured 16 regions (4 GB) -> 4 (1 GB) at the same memory use. A launch argument only: no game file
-    /// changes. On by itself for Cozy Grove, Touhou Fumo Racing and Sex Empire on a map that ends below 512 GB, and for
+    /// changes. On by itself for Cozy Grove, Touhou Fumo Racing, Sex Empire and PeepingHG2 on a map that ends below 512 GB, and for
     /// CarX Drift Racing Online and Make Way on every map;
     /// a game's own env.MADEIRA_UNITY_SYSTEM_ALLOCATOR = 1 turns it on for another Unity game (any map), = 0 off.
     /// unity-short-map (build 231): the 454 GB map (no extended VA, ends 0x7180000000) runs out as well: Sex
     /// Empire on 221 got four regions, then NO GAP FITS size=0x20010000 (largest gap 73-164 MB in five runs).
     var unityUsesSystemAllocator: (on: Bool, note: String) {
-        guard !isBatch, servicesScript == nil, desktop != true,
+        guard !isBatch, !hasServicesScript, desktop != true,   // not servicesScript == nil: that reads programArguments, which reads this
               let url = Self.hostURL(ofWindowsPath: launchWindowsPath),
               FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent("UnityPlayer.dll").path)
         else { return (false, "") }
         let key = "env.MADEIRA_UNITY_SYSTEM_ALLOCATOR"
-        let own = MadeiraConfig.parse((gameConfigText ?? "") + "\n" + GameProfile(windowsPath: windowsPath).text)[key]
-            ?? MadeiraConfig.get(key)
+        let own = ownLine(key) ?? MadeiraConfig.get(key)
         if let own = own?.trimmingCharacters(in: .whitespaces).lowercased(), !own.isEmpty {
             let on = !["0", "off", "no", "false"].contains(own)
             return (on, "\(key) = \(own) (this game's config)")
@@ -655,10 +682,26 @@ struct LibraryEntry: Codable, Identifiable {
         if ["drift racing online.exe", "make way.exe"].contains(exe) {
             return (true, "Unity's heaps leave no room for steamclient64.dll")
         }
-        guard ["cozygrove.exe", "touhoufumoracing.exe", "sex empire - episode 1.exe"].contains(exe) else { return (false, "") }
+        // PeepingHG2 on 224 (iPhone17,3, map ends 0x7180000000): NO GAP FITS size=0x20010000 (largest gap 509 MB),
+        // then the write to 0 in UnityPlayer.dll, over and over until the stack is gone (0xC00000FD).
+        guard ["cozygrove.exe", "touhoufumoracing.exe", "sex empire - episode 1.exe", "peepinghg2.exe"].contains(exe) else { return (false, "") }
         var low: UInt64 = 0, high: UInt64 = 0
         guard jit_task_map_range(&low, &high), high > 0, high < 0x8000000000 else { return (false, "") }
         return (true, String(format: "address map ends at 0x%llx", high))
+    }
+    /// chromium-lean (Dec 22 2026): env.MADEIRA_CHROMIUM_LEAN = 1 in the game's own config, for an NW.js game (nw.dll
+    /// beside its program). Each Chromium process fills the JIT pool with its own copies of the system DLLs (48-62 MB
+    /// each in Tunnel Escape's 0.2.221 log), so the game runs with fewer of them: --in-process-gpu here, and no crash
+    /// reporter (process_ios.c, chromium_lean_refuses). MADEIRA_CHILD_ARGS cannot add the argument: the library starts
+    /// the program itself, not through another Windows program. No game file changes. Off by default.
+    var chromiumLean: Bool {
+        guard !isBatch, desktop != true,
+              let url = Self.hostURL(ofWindowsPath: launchWindowsPath),
+              FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent("nw.dll").path)
+        else { return false }
+        let key = "env.MADEIRA_CHROMIUM_LEAN"
+        let own = MadeiraConfig.parse((gameConfigText ?? "") + "\n" + GameProfile(windowsPath: windowsPath).text)[key]
+        return own?.trimmingCharacters(in: .whitespaces) == "1"
     }
     /// Arguments for the launch being prepared only (an Epic game's one-use sign-in
     /// code): never part of the saved entry. ContentView sets them before the launch;
@@ -693,7 +736,15 @@ struct LibraryEntry: Codable, Identifiable {
     var launchDirectory: String {
         let chosen = (workingDirectory ?? "").trimmingCharacters(in: .whitespaces)
         if !chosen.isEmpty { return chosen }
-        return steamWorkingWindowsPath ?? Self.folder(of: launchWindowsPath)
+        return steamWorkingWindowsPath ?? Self.plutoniumFolder(of: launchWindowsPath) ?? Self.folder(of: launchWindowsPath)
+    }
+    /// (plutonium-start) Plutonium's bootstrapper lives in Plutonium\bin but looks for games\iw5mp.exe from the folder it is
+    /// started in. Plutonium's own launcher starts it in the Plutonium folder; started by itself it began in bin and stopped with
+    /// "Unable to load binary into memory" (executable "...\Plutonium\bin\games\iw5mp.exe" not found!). nil for any other program.
+    static func plutoniumFolder(of windowsPath: String) -> String? {
+        let path = windowsPath.lowercased()
+        guard path.hasSuffix("\\bin\\plutonium-bootstrapper-win32.exe") else { return nil }
+        return folder(of: folder(of: windowsPath))
     }
     /// C:\a\b\x.exe -> C:\a\b (C:\ for a file in the root).
     static func folder(of windowsPath: String) -> String {
@@ -721,6 +772,11 @@ struct LibraryEntry: Codable, Identifiable {
     /// CALLed so it runs in this console, and an exe is STARTed so cmd exits and
     /// its console closes straight away (the pattern of Steam's batch). nil
     /// unless startServices.
+    /// The condition servicesScript starts with, without building the script (unityUsesSystemAllocator asks it from programArguments).
+    var hasServicesScript: Bool {
+        let setup = (Self.gogSetup(for: id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return usesLaunchOptions && (startServices == true || !setup.isEmpty)
+    }
     var servicesScript: String? {
         let setup = (Self.gogSetup(for: id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard usesLaunchOptions, startServices == true || !setup.isEmpty else { return nil }
@@ -785,7 +841,7 @@ struct LibraryEntry: Codable, Identifiable {
     /// env.MADEIRA_EPIC_LAUNCHER_PARENT=0.
     var epicParent: String? {
         guard epicAppName != nil, !isBatch, servicesScript == nil,
-              MadeiraConfig.get("env.MADEIRA_EPIC_LAUNCHER_PARENT") != "0",
+              startSwitch("MADEIRA_EPIC_LAUNCHER_PARENT") != "0",
               Bundle.main.url(forResource: "EpicGamesLauncher", withExtension: "exe", subdirectory: "arm64ec-windows") != nil,
               let url = Self.hostURL(ofWindowsPath: launchWindowsPath), Self.peMachine(url) == 0x8664 else { return nil }
         return "C:\\windows\\system32\\EpicGamesLauncher.exe"
@@ -1058,10 +1114,10 @@ struct LibraryEntry: Codable, Identifiable {
     /// the first 24 MB of the file. With FEX's reduced x87 (the 32-bit default) fild/fistp of a
     /// 64-bit chunk goes through a double and low bits change, so copied strings come out
     /// garbled (BD2StarterSetup.exe: "Hile not fpund", D:\windows\systdm32\thell320dll.dll).
-    /// Off with env.MADEIRA_DELPHI_X87 = 0 in madeira.cfg; a game's own x87 choice or
+    /// Off with env.MADEIRA_DELPHI_X87 = 0 in madeira.cfg or the game's config; a game's own x87 choice or
     /// env.FEX_X87REDUCEDPRECISION line still wins over this.
     private func delphiNeedsFullX87() -> Bool {
-        guard !isBatch, servicesScript == nil, MadeiraConfig.get("env.MADEIRA_DELPHI_X87") != "0",
+        guard !isBatch, servicesScript == nil, startSwitch("MADEIRA_DELPHI_X87") != "0",
               let url = Self.hostURL(ofWindowsPath: launchWindowsPath), Self.peMachine(url) == 0x14c,
               let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
@@ -1086,10 +1142,10 @@ struct LibraryEntry: Codable, Identifiable {
     /// monitor and makes a 1x1 window, so the game shows a white screen with sound (Brown Dust II:
     /// RenderTexture.Create failed ... width & height must be larger than 0, window 9x35; fixed on the
     /// iPad with that one line). Exported only when nothing chose it: madeira.cfg's own line, a
-    /// game's own line and env.MADEIRA_UNITY_VDCFG = 0 (madeira.cfg) all win.
+    /// game's own line and env.MADEIRA_UNITY_VDCFG = 0 all win.
     private func unityNeedsVdcfgPath() -> Bool {
         guard !isBatch, servicesScript == nil,
-              MadeiraConfig.get("env.MADEIRA_UNITY_VDCFG") != "0",
+              startSwitch("MADEIRA_UNITY_VDCFG") != "0",
               MadeiraConfig.get("env.MADEIRA_VDCFG_PATH") == nil,
               let url = Self.hostURL(ofWindowsPath: launchWindowsPath) else { return false }
         let player = url.deletingLastPathComponent().appendingPathComponent("UnityPlayer.dll")
@@ -1123,6 +1179,9 @@ struct LibraryEntry: Codable, Identifiable {
         let unityAlloc = unityUsesSystemAllocator
         if unityAlloc.on {
             LogStore.shared.log("[unity-system-allocator] \(Self.hostURL(ofWindowsPath: launchWindowsPath)?.lastPathComponent ?? "game") starts with -systemallocator: \(unityAlloc.note) (off: env.MADEIRA_UNITY_SYSTEM_ALLOCATOR = 0)")
+        }
+        if chromiumLean {
+            LogStore.shared.log("[chromium-lean] NW.js game starts with --in-process-gpu and without its crash reporter (off: env.MADEIRA_CHROMIUM_LEAN = 0)")
         }
         // Exported only when chosen: unset keeps the engine's own default (and any
         // madeira.cfg setting), as before these choices existed.
@@ -1220,12 +1279,12 @@ struct LibraryEntry: Codable, Identifiable {
         // ml2310: a game from another store is not a Steam game. With the bridge's fixed Steam
         // identity its launcher took its Steam path and failed; env.MADEIRA_STORE_STEAM_IDENTITY=1
         // publishes it as before.
-        if epicAppName != nil, MadeiraConfig.get("env.MADEIRA_STORE_STEAM_IDENTITY") != "1" {
+        if epicAppName != nil, startSwitch("MADEIRA_STORE_STEAM_IDENTITY") != "1" {
             setenv("MADEIRA_NO_STEAM_IDENTITY", "1", 1)
         }
         // (steam-fixed-identity) A game's own config can switch the fixed identity off too: its Steam
         // wrapper otherwise sees another title's app ID (Thumper's) and quits (Seasons after Fall).
-        if !startsSteamGameDirectly, MadeiraConfig.get("env.MADEIRA_STEAM_FIXED_IDENTITY") == "0" {
+        if !startsSteamGameDirectly, startSwitch("MADEIRA_STEAM_FIXED_IDENTITY") == "0" {
             setenv("MADEIRA_NO_STEAM_IDENTITY", "1", 1)
             LogStore.shared.log("[steam-env] this game's config: no fixed Steam identity (env.MADEIRA_STEAM_FIXED_IDENTITY = 0)")
         }
@@ -2150,6 +2209,45 @@ final class LibraryModel: ObservableObject {
             : String(format: L("Madeira starts one game each time it is opened. Tap Close Madeira, then open Madeira again: %@ starts by itself."), entry.title)
         restartEntry = entry.id
     }
+    /// Games asked once in this app run ([fixed-base-check]): a second Play starts them anyway.
+    private static var fixedBaseAsked: Set<UUID> = []
+    /// [fixed-base-check] True when the start is held: a program of the game can load only at an address that is
+    /// taken in this app run, and opening Madeira again can free it. The game then starts by itself in the next
+    /// app run. At most once per game and app run, and 3 app runs in a row within 30 minutes; after that it starts as before.
+    func holdForFixedBase(_ entry: LibraryEntry, programs: [StikJITHelper.FixedBaseProgram], dock: Bool) -> Bool {
+        guard MadeiraConfig.flag("MADEIRA_FIXED_BASE_CHECK") else { return false }   // default on; 0: off
+        let key = "madeira.fixedBaseHolds"
+        for program in programs {
+            let range = String(format: "[0x%lx,0x%lx)", program.base, program.end)
+            switch StikJITHelper.fixedBaseVerdict(program, dock: dock) {
+            case .free:
+                LogStore.shared.log("[fixed-base-check] \(program.exe) can load only at \(range): free in this app run")
+            case .never(let at):
+                LogStore.shared.log(String(format: "[fixed-base-check] %@ can load only at %@, which reaches the main thread's stack at 0x%lx: opening Madeira again does not help; starting anyway",
+                                           program.exe, range, at), level: .error)
+            case .reopen(let at):
+                let now = Date().timeIntervalSince1970
+                let saved = UserDefaults.standard.dictionary(forKey: key)
+                let recent = saved?["id"] as? String == entry.id.uuidString && now - (saved?["at"] as? Double ?? 0) < 30 * 60
+                let held = recent ? (saved?["n"] as? Int ?? 0) : 0
+                let what = String(format: "[fixed-base-check] %@ can load only at %@, taken at 0x%lx in this app run", program.exe, range, at)
+                guard !Self.fixedBaseAsked.contains(entry.id), held < 3 else {
+                    LogStore.shared.log("\(what); starting anyway (held \(held) time(s) already)", level: .error)
+                    _ = NextLibraryGame.take()   // it starts now, not by itself next time
+                    return false
+                }
+                Self.fixedBaseAsked.insert(entry.id)
+                UserDefaults.standard.set(["id": entry.id.uuidString, "n": held + 1, "at": now], forKey: key)
+                LogStore.shared.log("\(what); start held, Madeira has to be opened again (env.MADEIRA_FIXED_BASE_CHECK = 1 in madeira.cfg turns this on, 0 off)", level: .error)
+                holdForRestart(entry)
+                restartNotice = String(format: MadeiraConfig.flag("MADEIRA_SWIPE_AWAY")
+                    ? L("%@ needs a place in memory that is taken this time. Swipe Madeira away in the app switcher, then open it again: that usually frees it, and %@ starts by itself.")
+                    : L("%@ needs a place in memory that is taken this time. Tap Close Madeira, then open it again: that usually frees it, and %@ starts by itself."), entry.title, entry.title)
+                return true
+            }
+        }
+        return false
+    }
     func prepare(_ entry: LibraryEntry) {
         guard MadeiraConfig.flag("MADEIRA_LAUNCH_EARLY"), current == nil else { return }   // 0: Play keeps the Game details page up until the session begins
         preparingSince = Date(); preparing = entry
@@ -2613,6 +2711,7 @@ final class LibraryModel: ObservableObject {
         controls.controls = savedControls; controls.visible = savedVisible; controls.sizeScale = savedSize
         GestureZonesModel.shared.selected = nil; GestureZonesModel.shared.zones = savedZones
         if ControlPresetsModel.enabled { controls.layoutID = savedLayout }
+        MadeiraConfig.endGame()   // (game-line-first) its own lines stop counting
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""
         quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil
         dockGraceLogged = false; dockEndedWhileStarting = false; dockShownFrames = madeira_shown_frame_count(); dockShownMovedAt = .distantPast   // [dock-game-alive-grace] per session
@@ -3759,8 +3858,93 @@ struct LibraryDetail: View {
                 Text("Adds a generated frame between real ones. More latency; the FPS limit is ignored.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            metalAPIRows
         } header: { Text("Display") } footer: {
             Text("MetalFX renders at the resolution above and upscales it (Direct3D 11 and 12).")
+        }
+    }
+
+    // MARK: metal-api-menu: MetalVulkan and MetalCL, this game's own choices
+
+    /// metal-api-menu: BOR1NG's MetalVulkan 14.0 and MetalCL 1.4.0 cores (metalvulkan-ios, metalcl-ios) as choices
+    /// for this game only: `vulkan = metalvulkan` and `opencl = metalcl` in its own config (GameProfiles.swift),
+    /// which madeira_cfg_get reads over madeira.cfg. Each row shows only when this build has the files, or the
+    /// game's config already names them. On by default: env.MADEIRA_METAL_API_MENU = 0 in madeira.cfg hides both (0 in this game's config hides them).
+    static let metalAPIMenuOn = MadeiraConfig.flag("MADEIRA_METAL_API_MENU")
+    static let hasMetalVulkan = GraphicsSettings.bundled("gl/libvulkan_metalvulkan.dylib")
+    /// The four files WineProcessBridge.m's madeira_setup_metalcl needs before it turns OpenCL on.
+    static let hasMetalCL = ["gl/libMetalCL.dylib", "gl/libMetalCLCompiler.dylib",
+                             "opencl/arm64ec-windows/opencl.dll", "opencl/arm64ec-windows/metalcl.dll"].allSatisfy { GraphicsSettings.bundled($0) }
+
+    /// `text` with every `key = ...` line taken out and, for a non-empty value, `key = value` added at the end.
+    /// Comments and every other line stay.
+    static func metalAPILine(_ key: String, _ value: String, in text: String) -> String {
+        var lines = text.components(separatedBy: "\n").filter { raw in
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            guard !t.hasPrefix("#"), let eq = t.firstIndex(of: "=") else { return true }
+            return t[..<eq].trimmingCharacters(in: .whitespaces) != key
+        }
+        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
+        if !value.isEmpty { lines.append("\(key) = \(value)") }
+        return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+    }
+
+    private var metalAPIMenuShown: Bool {
+        guard Self.metalAPIMenuOn else { return false }
+        let own = MadeiraConfig.parse(bcd.configText)["env.MADEIRA_METAL_API_MENU"]?.trimmingCharacters(in: .whitespaces).lowercased()
+        return !["0", "off", "no", "false"].contains(own ?? "")
+    }
+
+    /// This game's own value for `key` ("" when its config has no line), and a setter that rewrites only that line.
+    private func metalAPIValue(_ key: String) -> Binding<String> {
+        Binding(get: { MadeiraConfig.parse(bcd.configText)[key]?.trimmingCharacters(in: .whitespaces) ?? "" }, set: { value in
+            // Read the file fresh (Mods writes it directly), not the page's copy.
+            let text = Self.metalAPILine(key, value, in: GameProfile(windowsPath: entry.windowsPath).text)
+            bcd.configText = text
+            GameProfile(windowsPath: entry.windowsPath).text = text
+            LogStore.shared.log("[metal-api-menu] \(entry.title): \(value.isEmpty ? "\(key) line taken out" : "\(key) = \(value)") in this game's config")
+        })
+    }
+
+    @ViewBuilder private var metalAPIRows: some View {
+        let vulkan = metalAPIValue("vulkan"), opencl = metalAPIValue("opencl")
+        if (metalAPIMenuShown && Self.hasMetalVulkan) || vulkan.wrappedValue == "metalvulkan" {
+            let choices: [(String, String)] = [("", L("Automatic")), ("moltenvk", "MoltenVK")]
+                + (GraphicsSettings.hasKosmicKrisp || vulkan.wrappedValue == "kosmickrisp" ? [("kosmickrisp", "KosmicKrisp")] : [])
+                + [("metalvulkan", "MetalVulkan")]
+            Picker(L("Vulkan driver"), selection: vulkan) {
+                ForEach(choices, id: \.0) { Text($0.1).tag($0.0) }
+                if !choices.contains(where: { $0.0 == vulkan.wrappedValue }) {
+                    Text(["off", "0"].contains(vulkan.wrappedValue) ? L("Off") : L("Custom library")).tag(vulkan.wrappedValue)
+                }
+            }
+            .padItem("gd-vulkan", cornerRadius: 12, inset: -6) { vulkan.wrappedValue = padNext(choices.map(\.0), after: vulkan.wrappedValue) }
+            switch vulkan.wrappedValue {
+            case "": Text(L("Automatic: this game uses the Vulkan driver chosen in Settings › Display and Graphics.")).font(.caption).foregroundStyle(.secondary)
+            case "moltenvk": Text(L("64-bit games get Vulkan through MoltenVK, the driver the Zink OpenGL backend also uses.")).font(.caption).foregroundStyle(.secondary)
+            case "kosmickrisp": Text(L("Experimental: 64-bit games get Vulkan through Mesa's KosmicKrisp driver. Needs iOS 26 and an A14 chip or newer.")).font(.caption).foregroundStyle(.secondary)
+            case "metalvulkan": Text(L("BOR1NG's MoltenVK with ray tracing. New, not tested on devices yet.")).font(.caption).foregroundStyle(.secondary)
+            default: EmptyView()
+            }
+            if vulkan.wrappedValue == "metalvulkan" && !Self.hasMetalVulkan {
+                Text(L("MetalVulkan is not in this build (no gl/libvulkan_metalvulkan.dylib), so games get MoltenVK.")).font(.caption).foregroundStyle(.orange)
+            }
+        }
+        if (metalAPIMenuShown && Self.hasMetalCL) || !opencl.wrappedValue.isEmpty {
+            let choices: [(String, String)] = [("", L("Off")), ("metalcl", "MetalCL")]
+            Picker("OpenCL" as String, selection: opencl) {
+                ForEach(choices, id: \.0) { Text($0.1).tag($0.0) }
+                if !choices.contains(where: { $0.0 == opencl.wrappedValue }) { Text(opencl.wrappedValue).tag(opencl.wrappedValue) }
+            }
+            .padItem("gd-opencl", cornerRadius: 12, inset: -6) { opencl.wrappedValue = padNext(choices.map(\.0), after: opencl.wrappedValue) }
+            switch opencl.wrappedValue {
+            case "": Text(L("Off: games find no OpenCL.")).font(.caption).foregroundStyle(.secondary)
+            case "metalcl": Text(L("For x64 games that use OpenCL. New, not tested on devices yet.")).font(.caption).foregroundStyle(.secondary)
+            default: Text(L("A value Madeira does not know; games find no OpenCL.")).font(.caption).foregroundStyle(.secondary)
+            }
+            if opencl.wrappedValue == "metalcl" && !Self.hasMetalCL {
+                Text(L("MetalCL is not in this build, so OpenCL stays off.")).font(.caption).foregroundStyle(.orange)
+            }
         }
     }
 
@@ -3828,12 +4012,12 @@ struct LibraryDetail: View {
         if entry.usesLaunchOptions {
             Section {
                 Picker("Start", selection: Binding(get: { entry.runsInDesktop ? "desktop" : "direct" }, set: {
-                    entry.launchMode = $0 == "desktop" ? "desktop" : nil
+                    entry.launchMode = $0 == "desktop" ? "desktop" : entry.directLaunchMode
                 })) {
                     Text("Directly").tag("direct")
                     Text("In the Wine desktop").tag("desktop")
                 }
-                .padItem("gl-start", cornerRadius: 12, inset: -6) { entry.launchMode = entry.runsInDesktop ? nil : "desktop" }
+                .padItem("gl-start", cornerRadius: 12, inset: -6) { entry.launchMode = entry.runsInDesktop ? entry.directLaunchMode : "desktop" }
                 TextField("Working folder (default: the program's folder)", text: Binding(get: { entry.workingDirectory ?? "" }, set: {
                     entry.workingDirectory = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0
                 })).autocorrectionDisabled().textInputAutocapitalization(.never).font(.body.monospaced())
@@ -5866,6 +6050,11 @@ struct LibraryHUD: View {
                 if model.liveLogs && !model.startingScreen { LibraryLiveLogs().frame(maxWidth: 550, maxHeight: 140).padding(.top, Self.topInset(geo) + 60).padding(.horizontal, 12).allowsHitTesting(false) }
                 if !model.sessionMessage.isEmpty && !model.startingScreen { Text(model.sessionMessage).font(.caption).padding(10).background(.regularMaterial, in: Capsule()).frame(maxWidth: .infinity).padding(.top, Self.topInset(geo) + 12).allowsHitTesting(false) }
                 if !model.startingScreen && !model.menu { MouseLockToast().frame(maxWidth: .infinity).padding(.top, Self.topInset(geo) + (model.sessionMessage.isEmpty ? 12 : 56)).animation(.easeInOut, value: hw.lockDropped) }
+                // (heat-hold, power-notice) The heat and Low Power Mode / Eco mode notices (FPSOverlay.swift, ThermalPacing).
+                if !model.startingScreen && !model.menu {
+                    HeatPowerToast(maxWidth: min(480, geo.size.width - 60)).frame(maxWidth: .infinity)
+                        .padding(.top, Self.topInset(geo) + (model.sessionMessage.isEmpty ? 12 : 56) + (hw.lockDropped || hw.lockRefusedHint ? 56 : 0))
+                }
                 // iPadOS refused the pointer lock (HardwareInput.swift, LockRefusedNotice): once per game.
                 if hw.lockRefusedHint && !hw.lockDropped && !model.startingScreen && !model.menu {
                     // Two lines at most widths: a rounded box, not a capsule. The text's width is
@@ -6234,6 +6423,7 @@ struct LibraryHUD: View {
                         if openedEditor { model.menu = false }
                     }
                 }
+                HeatHoldRow()   // (heat-hold) shown only while a hold is on
                 HStack(spacing: 10) {
                     pickerBox("FPS limit") { FPSChoice(mode: Binding(get: { model.fpsMode }, set: { model.setFPS($0) }), compact: true) }
                     // Saved to the game with the rest of the session's profile.
@@ -6483,6 +6673,7 @@ struct LibraryHUD: View {
     @ViewBuilder private var tabDisplayRows: some View {
         Section {
             FPSChoice(mode: Binding(get: { model.fpsMode }, set: { model.setFPS($0) }))
+            HeatHoldRow()   // (heat-hold) shown only while a hold is on
             // Saved to the game with the rest of the session's profile.
             // MADEIRA_SESSION_TOOLS=0 hides it.
             if sessionTools {
@@ -6948,7 +7139,7 @@ struct LibraryMetrics: View {
                 lastCount = ObeliskLinuxSession.sessionShownFrames(); lastTime = Date(); UIDevice.current.isBatteryMonitoringEnabled = true
                 applyGPUMeter()
             }
-            .onDisappear { UIDevice.current.isBatteryMonitoringEnabled = false; madeira_gpu_meter_enable(SessionSummary.gpuMeterWanted ? 1 : 0) }   // (summary-speed) the session summary may still read it
+            .onDisappear { UIDevice.current.isBatteryMonitoringEnabled = false; madeira_gpu_total_enable(SessionSummary.gpuMeterWanted ? 1 : 0) }   // (summary-speed) the session summary may still read it
             .onChange(of: model.overlayFields) { _, _ in applyGPUMeter() }
             .onReceive(ticks) { now in
                 tick += 1
@@ -6978,7 +7169,7 @@ struct LibraryMetrics: View {
                     if Self.swapDiskOverlay { swapDiskMB = Int(madeira_swap_disk_mb()) }
                 }
                 if model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession {
-                    let busy = madeira_gpu_meter_busy_seconds(), buffers = madeira_gpu_meter_cmdbufs()
+                    let busy = madeira_gpu_total_busy_seconds(), buffers = madeira_gpu_total_cmdbufs()
                     let used = max(0, busy - lastGPUBusy)
                     gpu = buffers > lastGPUBuffers ? min(100, used / max(0.001, dt) * 100) : -1
                     gpuFrameMs = frames > 0 ? used * 1000 / Double(frames) : 0
@@ -6989,8 +7180,8 @@ struct LibraryMetrics: View {
     /// ml1174: command buffers get a GPU-time handler only while GPU is shown.
     private func applyGPUMeter() {
         // (summary-speed) on as well while the session summary reads it
-        madeira_gpu_meter_enable((model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession) || SessionSummary.gpuMeterWanted ? 1 : 0)
-        lastGPUBusy = madeira_gpu_meter_busy_seconds(); lastGPUBuffers = madeira_gpu_meter_cmdbufs(); gpu = -1
+        madeira_gpu_total_enable((model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession) || SessionSummary.gpuMeterWanted ? 1 : 0)
+        lastGPUBusy = madeira_gpu_total_busy_seconds(); lastGPUBuffers = madeira_gpu_total_cmdbufs(); gpu = -1
     }
     private var parts: [String] {
         var result: [String] = []

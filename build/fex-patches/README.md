@@ -32,6 +32,7 @@ patches onto it (or drop a patch the new pin already covers).
 | `0038-windows-wow-syscall-zext.patch` | 32-bit programs: syscall results are cut to 32 bits when written back to the guest (port of upstream FEX 07a51e7f6, MIT). OFF unless `MADEIRA_WOW_SYSCALL_ZEXT=1`. xtajit.dll only. |
 | `0039-windows-fex-skip-reserve.patch` | Address space that is only reserved is no longer tracked for code invalidation (port of upstream FEX ba800514b, MIT). OFF unless `MADEIRA_FEX_SKIP_RESERVE=1`. Both FEX modules. |
 | `0040-fexcore-aot-diskcache-rev3.patch` | Disk cache rev 3 on top of 0037. Off by default as 0037; off line `FEX_DISKCACHE = 0` |
+| `0075-fexcore-aot-diskcache-rev4.patch` | Disk cache rev 4 on top of 0037 and 0040: one cache for every launch and one file per program. Off by default, on for Resident Evil Requiem; off line `FEX_DISKCACHE = 0` |
 
 0041 fex-free-before (build 205; off by default; source and credit: pending-prs/fex-free-before/README.md)
 
@@ -72,3 +73,9 @@ patches onto it (or drop a patch the new pin already covers).
 0071 fex-flush-direction (off by default; source and credit: pending-prs/fex-flush-direction/README.md)
 
 0072 fex-store-before-flags (off by default; source and credit: pending-prs/fex-store-before-flags/README.md)
+
+0077 fex-rpres-needs-afp (no switch of its own: only reached with env.MADEIRA_FEX_APPLE_FEATURES = 1; see pending-prs/fex-rpres-needs-afp/README.md)
+
+0076 dead-thread-codebuf (off by default, on in the Slay the Spire 2 list; source: pending-prs/dead-thread-codebuf/README.md)
+
+0073 fex-iosb-wow (off by default; Madeira's own, camhawk; see pending-prs/plutonium-start/README.md)

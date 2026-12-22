@@ -35,6 +35,10 @@ import Foundation
 protocol ObservableObject: AnyObject {}
 @propertyWrapper struct Published<T> { var wrappedValue: T; init(wrappedValue: T) { self.wrappedValue = wrappedValue } }
 enum SHA256 { static func hash(data: Data) -> [UInt8] { [UInt8](data) } }
+enum MadeiraConfig {
+    nonisolated(unsafe) static var off: Set<String> = []
+    static func flag(_ n: String, fallback: Bool = true) -> Bool { off.contains(n) ? false : fallback }
+}
 enum SteamSignIn {
     nonisolated(unsafe) static var off = Set<String>()
     static func flag(_ name: String, default fallback: Bool) -> Bool { off.contains(name) ? false : fallback }
@@ -218,13 +222,13 @@ func require(_ ok: Bool, _ label: String) { print((ok ? "PASS: " : "FAIL: ") + l
         await lib.refreshLibrary()
         require(!lib.updateAvailable("game"), "a DLC turned off is not an update")
         lib.setDLC("dlcA", on: true)
-        SteamSignIn.off = ["MADEIRA_EPIC_DLC"]
+        MadeiraConfig.off = ["MADEIRA_EPIC_DLC"]
         _ = await api.calls()
         require(lib.ownedDLC("game").isEmpty && !lib.updateAvailable("game"), "MADEIRA_EPIC_DLC = 0: no DLC")
         lib.repair("game"); await wait()
         let only = await api.calls().manifest
         require(only == ["game"] && file("data/dlcA.pak") == "dlcA-22", "off: only the game is asked for, installed DLC stays (\(only))")
-        SteamSignIn.off = []
+        MadeiraConfig.off = []
 
         lib.uninstall("game"); try await Task.sleep(nanoseconds: 200_000_000)
         require(!FileManager.default.fileExists(atPath: folder.path) && lib.installed["game"] == nil, "uninstall removes it all")

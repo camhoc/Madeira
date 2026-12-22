@@ -1264,10 +1264,15 @@ OVERLAY = {
     "env.MADEIRA_ONBOARDING": {"title": "First-run Steam setup"},
     "env.MADEIRA_XINPUT": {"title": "Physical controllers (XInput)"},
     "env.MADEIRA_TOUCH_XINPUT": {"title": "Touch controller as XInput player 1"},
+    "env.MADEIRA_TOUCH_PAD_MIN_HOLD_MS": {"category": "Controllers", "title": "Touch controller: shortest button press (ms)", "kind": "text",
+                "default": "60",
+                "note": "A quick tap on an on-screen controller button lasts at least this long, so a game that reads the "
+                        "controller once per frame sees it. 0 to 500; 0 releases at once, as before.",
+                "sources": ["app/Madeira/GamepadInput.swift"]},
     "env.MADEIRA_DINPUT_PAD": {"title": "DirectInput joystick from the host gamepad"},
     # ml2100: the HID controller (build/wineserver/hidpad_ios.c, docs/CONTROLLERS.md).
     "env.MADEIRA_PAD_MODE": {"category": "Controllers", "title": "Controller API (player 1)", "kind": "choice",
-                "note": "Automatic (recommended, default): a game with SDL2.dll/SDL3.dll in its folder or a Godot 4 game gets a generic HID gamepad, every other game XInput; the [pad-auto] log line says which and why. XInput: every controller is an Xbox pad. hid: player 1 becomes a HID game controller, "
+                "note": "Automatic (recommended, default): a Godot 4 game gets a generic HID gamepad, every other game XInput; the [pad-auto] log line says which and why. XInput: every controller is an Xbox pad. hid: player 1 becomes a HID game controller, "
                         "a DualSense (054C:0CE6) when it is a PlayStation pad, and leaves XInput; any other pad stays "
                         "on XInput. dualsense/generic force the identity. Read at session start; the game's own file wins.",
                 "choices": [("", "Automatic (recommended)"), ("xinput", "XInput (always)"), ("hid", "DirectInput / HID"), ("dualsense", "HID, always a DualSense"),
@@ -1277,6 +1282,16 @@ OVERLAY = {
                 "default": "1",
                 "note": "0: the automatic Controller API choice is off; with env.MADEIRA_PAD_MODE unset player 1 is XInput, as before.",
                 "sources": ["app/Madeira/GamepadInput.swift"]},
+    "env.MADEIRA_PAD_AUTO_SDL_HID": {"category": "Controllers", "title": "Automatic choice: SDL games as a generic HID gamepad", "kind": "bool",
+                "default": "0",
+                "note": "1: a game with SDL2.dll/SDL3.dll in its folder gets the generic HID gamepad again. Off (default): "
+                        "XInput, the pad SDL has a button mapping for.",
+                "sources": ["app/Madeira/GamepadInput.swift"]},
+    "env.SDL_JOYSTICK_RAWINPUT": {"category": "Controllers", "title": "SDL games: raw input controller driver", "kind": "bool",
+                "default": "0",
+                "note": "0 (Madeira's default): SDL games read controllers through XInput. 1: SDL's own default, which "
+                        "skips XInput pads and finds no controller here.",
+                "sources": ["app/Madeira/WineProcessBridge.m"]},
     "env.MADEIRA_HIDPAD": {"category": "Controllers",
                 "note": "Set by the app at session start from env.MADEIRA_PAD_MODE (dualsense or generic) for the "
                         "wineserver and ntdll; not meant to be set by hand."},

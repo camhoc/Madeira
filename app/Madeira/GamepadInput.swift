@@ -64,10 +64,12 @@ final class GamepadInput: @unchecked Sendable {
             ?? ProcessInfo.processInfo.environment["MADEIRA_PAD_EARLY_SLOT"]
         if setting == "0" { return }
         let optedIn = setting == "1"
-        let touch = optedIn && touchControls && Self.touchEnabled
+        // sdl-pad-xinput: an SDL game looks for pads at start; touch controls count as one from then on.
+        let sdlTouch = Self.sessionIsSDLOnXInput
+        let touch = (optedIn || sdlTouch) && touchControls && Self.touchEnabled
         let paired = GCController.controllers().contains { $0.extendedGamepad != nil }
         guard touch || paired else { return }
-        let why = optedIn ? "switch" : "paired-default"
+        let why = optedIn ? "switch" : paired ? "paired-default" : "sdl-touch"
         queue.async { [self] in
             // A HID session took player 1 off XInput: a reserved XInput slot would be a second pad.
             if !optedIn, hidActive, !hidKeepsXInput {
@@ -113,6 +115,18 @@ final class GamepadInput: @unchecked Sendable {
         return true
     }
 
+    /// sdl-pad-xinput: env.MADEIRA_PAD_AUTO_SDL_HID = 1 (the game's own line, madeira.cfg or the process
+    /// environment) gives a game with SDL2.dll / SDL3.dll the generic HID gamepad again, as before.
+    static func padAutoSDLHID() -> Bool {
+        (MadeiraConfig.gameValue("env.MADEIRA_PAD_AUTO_SDL_HID")
+            ?? MadeiraConfig.get("env.MADEIRA_PAD_AUTO_SDL_HID")
+            ?? ProcessInfo.processInfo.environment["MADEIRA_PAD_AUTO_SDL_HID"]) == "1"
+    }
+
+    /// sdl-pad-xinput: this session's automatic choice was XInput for an SDL game; reserveSessionSlot then
+    /// also reserves slot 0 for touch controls, so SDL's first scan finds the pad. Main actor only.
+    @MainActor private static var sessionIsSDLOnXInput = false
+
     /// pad-auto: the install folder of the game this session starts (a library entry's folder, never
     /// a folder that holds several games); set by ContentView before beginPadSession, nil when none.
     static var sessionGameFolder: URL?
@@ -128,19 +142,22 @@ final class GamepadInput: @unchecked Sendable {
     }
 
     /// pad-auto: whether a game folder wants player 1 as a generic HID gamepad, and why (for the log).
-    /// SDL2.dll / SDL3.dll (case-insensitive, up to three folders down) or a Godot 4 game: a .pck next to
-    /// the program, or the pack appended to an .exe, whose pack format version is 2 or more (Godot 3: 1).
-    /// A folder with FNA.dll or MonoGame.Framework.dll keeps XInput for its SDL2.dll (those games read pads
-    /// through SDL's GameController API, which has no mapping for the generic HID gamepad); Godot 4 still wins.
-    /// Those games read pads through SDL's joystick thread, which XInput slot 0 connecting late never
-    /// reaches (Slay the Spire 2 sees nothing on XInput; the generic HID gamepad works).
-    static func autoPadReason(folder: URL) -> String? {
+    /// A leading "!" means XInput, with the reason after it; nil: nothing found, XInput.
+    /// Godot 4 gets the generic HID gamepad: a .pck next to the program, or the pack appended to an .exe,
+    /// whose pack format version is 2 or more (Godot 3: 1). It wins over every other file.
+    /// SDL2.dll / SDL3.dll (case-insensitive, up to three folders down) means XInput: SDL's GameController
+    /// API only takes a pad it has a mapping for. It has one for every XInput pad and none for the generic
+    /// HID gamepad (1209:4D47), so such a game saw no controller (Stardew Valley, build 216). The whole folder
+    /// is read before deciding, so the order the files are listed in doesn't matter. `sdlHID` (padAutoSDLHID)
+    /// is the old choice: generic HID, except next to FNA.dll or MonoGame.Framework.dll.
+    static func autoPadReason(folder: URL, sdlHID: Bool = false) -> String? {
         let fm = FileManager.default
-        var found: String?
+        var godot: String?
+        var sdl: String?
         var seen = 0
         var denied: String?
         func scan(_ dir: URL, _ depth: Int) {
-            guard found == nil, depth <= 3, seen < 4000,
+            guard godot == nil, depth <= 3, seen < 4000,
                   let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
             for name in names {
                 seen += 1
@@ -148,21 +165,23 @@ final class GamepadInput: @unchecked Sendable {
                 let lower = name.lowercased()
                 if lower == "fna.dll" || lower == "monogame.framework.dll" { denied = name }
                 let url = dir.appendingPathComponent(name)
-                if lower == "sdl2.dll" || lower == "sdl3.dll" { found = "\(name) in the game folder"; return }
+                if lower == "sdl2.dll" || lower == "sdl3.dll" { sdl = "\(name) in the game folder"; continue }
                 if depth == 0, lower.hasSuffix(".pck"), godotPackVersion(url, appended: false).map({ $0 >= 2 }) == true {
-                    found = "Godot 4 game (\(name))"; return
+                    godot = "Godot 4 game (\(name))"; return
                 }
                 if depth == 0, lower.hasSuffix(".exe"), godotPackVersion(url, appended: true).map({ $0 >= 2 }) == true {
-                    found = "Godot 4 game (\(name) with its pack inside)"; return
+                    godot = "Godot 4 game (\(name) with its pack inside)"; return
                 }
                 var isDir: ObjCBool = false
                 if depth < 3, fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue { scan(url, depth + 1) }
-                if found != nil { return }
+                if godot != nil { return }
             }
         }
         scan(folder, 0)
-        if let f = found, let d = denied, !f.hasPrefix("Godot") { return "!\(f), but \(d) is there: FNA/MonoGame games keep XInput" }
-        return found
+        if let godot { return godot }
+        guard let sdl else { return nil }
+        if let denied { return "!\(sdl) with \(denied): FNA/MonoGame games keep XInput" }
+        return sdlHID ? sdl : "!\(sdl): SDL has a mapping for an XInput pad and none for the generic one (env.MADEIRA_PAD_AUTO_SDL_HID = 1 goes back)"
     }
 
     /// The Godot pack format version of a .pck file, or of the pack appended to an executable (its last
@@ -208,6 +227,7 @@ final class GamepadInput: @unchecked Sendable {
     /// the first Wine process read MADEIRA_HIDPAD to create the device and its
     /// registry entries. In XInput mode it only unsets that and logs.
     @MainActor func beginPadSession() {
+        Self.sessionIsSDLOnXInput = false
         if ObeliskLinuxSession.shared.isGameSession {
             queue.async { [self] in hidActive = false; hidKeepsXInput = false }
             beginPadOutput(xinput: false, hid: false, value: "linux")
@@ -215,16 +235,18 @@ final class GamepadInput: @unchecked Sendable {
         }
         var mode = Self.configuredPadMode()
         let output = Self.configuredPadOutput()
-        // pad-auto: nothing chosen (or "auto"): a game that reads pads through SDL or Godot 4 gets a
-        // generic HID gamepad, every other game XInput as before. The game's own line, an explicit
+        // pad-auto: nothing chosen (or "auto"): a Godot 4 game gets a generic HID gamepad, every other
+        // game (SDL ones too since sdl-pad-xinput) XInput. The game's own line, an explicit
         // xinput and env.MADEIRA_PAD_AUTO = 0 never reach here as "auto".
         if mode.value == "auto" {
             let folder = Self.sessionGameFolder
-            if let folder, let why = Self.autoPadReason(folder: folder), !why.hasPrefix("!") {
+            let reason = folder.flatMap { Self.autoPadReason(folder: $0, sdlHID: Self.padAutoSDLHID()) }
+            if let why = reason, !why.hasPrefix("!") {
                 LogStore.shared.log("[pad-auto] picked generic HID: \(why) (env.MADEIRA_PAD_MODE = xinput or env.MADEIRA_PAD_AUTO = 0 keeps XInput)")
                 mode = ("generic", "auto")
             } else {
-                let denyWhy = folder.flatMap { Self.autoPadReason(folder: $0) }.map { String($0.dropFirst()) }
+                let denyWhy = reason.map { String($0.dropFirst()) }
+                Self.sessionIsSDLOnXInput = reason != nil && !Self.padAutoSDLHID()
                 LogStore.shared.log("[pad-auto] picked XInput: \(folder == nil ? "no single game folder for this launch" : denyWhy ?? "no SDL2.dll/SDL3.dll and not a Godot 4 game") (env.MADEIRA_PAD_AUTO = 0 turns this off)")
                 mode = ("xinput", "auto")
             }
@@ -324,13 +346,31 @@ final class GamepadInput: @unchecked Sendable {
         (MadeiraConfig.get("env.\(name)") ?? ProcessInfo.processInfo.environment[name]) == "1"
     }
 
-    @MainActor func touch(owner: UUID, control: UUID, value: GamepadSample?) {
+    /// touch-pad-min-hold: seconds a tap on a touch controller button lasts at least
+    /// (env.MADEIRA_TOUCH_PAD_MIN_HOLD_MS; 0 = off). Read per tap, so a game's own line counts.
+    static var touchMinimumHold: Double {
+        TouchPadAction.minimumHold(MadeiraConfig.gameValue("env.MADEIRA_TOUCH_PAD_MIN_HOLD_MS")
+            ?? MadeiraConfig.get("env.MADEIRA_TOUCH_PAD_MIN_HOLD_MS")
+            ?? ProcessInfo.processInfo.environment["MADEIRA_TOUCH_PAD_MIN_HOLD_MS"])
+    }
+
+    /// `after`: seconds to wait before applying it (a quick tap's release). Every press has its own
+    /// owner, so a late release never lets go of a newer press; clearing the holds makes it a no-op.
+    @MainActor func touch(owner: UUID, control: UUID, value: GamepadSample?, after: Double = 0) {
         guard Self.touchEnabled else { return }
-        queue.async { [self] in
-            guard active || value == nil else { return }
-            touchState.update(owner: owner, control: control, value: value)
-            sample()
+        // Everything without a wait keeps the queue's plain order: a release never overtakes a press.
+        if after > 0 {
+            queue.asyncAfter(deadline: .now() + after) { [self] in applyTouch(owner, control, value) }
+        } else {
+            queue.async { [self] in applyTouch(owner, control, value) }
         }
+    }
+
+    /// On `queue`.
+    private func applyTouch(_ owner: UUID, _ control: UUID, _ value: GamepadSample?) {
+        guard active || value == nil else { return }
+        touchState.update(owner: owner, control: control, value: value)
+        sample()
     }
 
     /// Keyboard-and-mouse mode (PadKeyboardMouse): nil keeps XInput. Set on the

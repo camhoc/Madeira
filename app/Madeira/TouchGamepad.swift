@@ -55,6 +55,23 @@ enum TouchPadAction {
     // key and mouse buttons' Latch. Sticks and the 8-way D-pad are directional and never latch.
     // Off: env.MADEIRA_PAD_LATCH = 0 (or env.MADEIRA_BUTTON_LATCH = 0) hides it and ignores saved ones.
     static func latchable(_ name: String) -> Bool { supported(name) && !["LS", "RS", dpad8].contains(name) }
+    // touch-pad-min-hold (Dec 22 2026; the idea, "TouchTapLatch", from upstream Madeira PR 681 by
+    // Muhammad Mugni Hadi): the game reads player 1 as a snapshot, so a tap shorter than the time
+    // between two of its reads was never seen (33 ms apart at 30 fps, more in a slow scene). A quick
+    // tap on a controller button now stays down for this long, like the key buttons' minimum hold.
+    // Sticks follow the finger and are never held.
+    static let defaultMinimumHoldMs = 60.0
+    /// `env.MADEIRA_TOUCH_PAD_MIN_HOLD_MS`: 0 to 500 in milliseconds (0 = off), anything else the default.
+    static func minimumHold(_ raw: String?) -> Double {
+        let ms = raw.flatMap { Double($0.trimmingCharacters(in: .whitespaces)) } ?? defaultMinimumHoldMs
+        return (ms.isFinite && ms >= 0 && ms <= 500 ? ms : defaultMinimumHoldMs) / 1000
+    }
+    /// Seconds a lifted button still has to stay down after being held for `held` seconds.
+    static func remainingHold(_ name: String, held: Double, minimum: Double) -> Double {
+        guard supported(name), !["LS", "RS"].contains(name), held.isFinite else { return 0 }
+        return max(0, minimum - max(0, held))
+    }
+
     /// Fraction of the control's radius the thumb must leave the centre before a direction counts.
     static let dpad8DeadZone = 0.25
     /// D-pad bits clockwise from up: up, up+right, right, down+right, down, down+left, left, up+left.
@@ -152,7 +169,7 @@ struct TouchPadSurface: UIViewRepresentable {
 }
 
 final class TouchPadView: UIView {
-    private struct Finger { var owner: UUID; var start: CGPoint }
+    private struct Finger { var owner: UUID; var start: CGPoint; var beganAt = CACurrentMediaTime() }
     private var fingers: [ObjectIdentifier: Finger] = [:]
     private var control = UUID()
     private var action = ""
@@ -230,16 +247,19 @@ final class TouchPadView: UIView {
             changed?(CGSize(width: x, height: -y), true)
         }
     }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches) }
-    private func finish(_ touches: Set<UITouch>) {
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches, lifted: true) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches, lifted: false) }
+    /// `lifted`: the finger came up by itself, so a short tap keeps its minimum hold; a cancelled one lets go now.
+    private func finish(_ touches: Set<UITouch>, lifted: Bool) {
         if latch {
             for touch in touches { fingers[ObjectIdentifier(touch)] = nil }
             return            // a latched button stays down until the next tap
         }
         for touch in touches {
             guard let finger = fingers.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
-            GamepadInput.shared.touch(owner: finger.owner, control: control, value: nil)
+            let hold = lifted ? TouchPadAction.remainingHold(action, held: CACurrentMediaTime() - finger.beganAt,
+                                                             minimum: GamepadInput.touchMinimumHold) : 0
+            GamepadInput.shared.touch(owner: finger.owner, control: control, value: nil, after: hold)
         }
         if fingers.isEmpty { changed?(.zero, false) }
     }

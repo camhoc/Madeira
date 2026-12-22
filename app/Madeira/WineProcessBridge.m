@@ -2977,6 +2977,15 @@ static void *wine_process_thread(void *arg) {
          * so the next log proves it arrived rather than leaving us to infer it. */
         setenv("FNA3D_FORCE_DRIVER", "D3D11", 0);
 
+        /* sdl-pad-xinput: SDL 2.0.14 and later (and early SDL3) prefer their RAWINPUT joystick
+         * driver on Windows. While it is on, SDL adds no XInput pad (SDL_xinputjoystick.c,
+         * AddXInputDevice returns when RAWINPUT_IsEnabled), and the driver itself takes only
+         * raw input devices named "IG_". Madeira's XInput pads have no such device, so the
+         * game saw no controller (Hades). SDL reads its hints from the
+         * environment; with 0 it uses XInput. overwrite=0: a config line still wins
+         * (env.SDL_JOYSTICK_RAWINPUT = 1 gives SDL its own default back). */
+        setenv("SDL_JOYSTICK_RAWINPUT", "0", 0);
+
         /* OpenGL backend for the winios GL driver (build/win32u-unix/opengl_ios.c):
          *   zink - desktop OpenGL 3.3-4.x: Mesa OSMesa + Zink on MoltenVK, from the
          *          bundle's gl/ folder (build/mesa-ios, build/moltenvk-ios)

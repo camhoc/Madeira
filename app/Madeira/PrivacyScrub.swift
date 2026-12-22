@@ -86,8 +86,8 @@ enum PrivacyScrub {
         // RULE secret-field: key=value, key: value, "key": "value", "key" "value" (Steam's .vdf files), -key=value
         Rule("secret-field", hints: ["pass", "token", "secret", "user", "account", "persona", "display", "steamid", "steam_id",
                                      "appleid", "apple_id", "email", "cookie", "session", "ticket", "apikey", "api_key",
-                                     "authorization", "exchange", "refresh"],
-             #"((?:^|[^A-Za-z0-9])"?[A-Za-z_-]*(?:password|passwd|token|secret|username|user_name|userid|user_id|accountid|account_id|accountname|account_name|personaname|persona_name|displayname|display_name|steamid|steam_id|appleid|apple_id|email|cookie|sessionid|session_id|ticket|apikey|api_key|authorization|exchangecode|exchange_code)"?(?:\s*[=:]\s*"?|"\s+"))(?!(?:\d{1,4}|true|false|yes|no|none|null|nil|ok|unused|empty|<[a-z-]+>)(?=[\s"&,;)]|$))(?:(?<=")[^"\r\n]+|[^\s"&,;)]+)"#,
+                                     "authorization", "exchange", "refresh", "epicuid"],
+             #"((?:^|[^A-Za-z0-9])"?[A-Za-z_-]*(?:password|passwd|token|secret|username|user_name|userid|user_id|epicuid|accountid|account_id|accountname|account_name|personaname|persona_name|displayname|display_name|steamid|steam_id|appleid|apple_id|email|cookie|sessionid|session_id|ticket|apikey|api_key|authorization|exchangecode|exchange_code)"?(?:\s*[=:]\s*"?|"\s+"))(?!(?:\d{1,4}|true|false|yes|no|none|null|nil|ok|unused|empty|<[a-z-]+>)(?=[\s"&,;)]|$))(?:(?<=")[^"\r\n]+|[^\s"&,;)]+)"#,
              "$1<hidden>", caseInsensitive: true),
         // RULE steam-login
         Rule("steam-login", hints: ["logging in user", "logged in as", "signed in as"],

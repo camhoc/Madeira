@@ -341,9 +341,17 @@ enum JITPoolAuto {
             LogStore.shared.log("[jit-pool-auto] \(title): ran out of JIT memory; automatic settings are off (MADEIRA_JIT_POOL_AUTO=0)")
             return false
         }
+        // (pool-fit) A fitted pool that ran out was small by Madeira's own choice (env.MADEIRA_POOL_FIT), not by
+        // iPadOS's: JITPoolFit already put the next starts back on the standard pool, so no lines are written.
+        if JITPoolFit.fittedNow {
+            LogStore.shared.log("[jit-pool-auto] \(title): ran out of JIT memory in a fitted pool (pool-fit); the next start uses the standard pool, no lines added")
+            return false
+        }
         // (auto-fix) The lines were tried for this game and came out again (the next run still failed, or Undo):
         // do not write them back, or the player gets one more failed start and the lines for good.
-        if AutoTune.triedAndOut("jit-pool-auto", windowsPath: windowsPath) {
+        // (auto-fix-keep-further) With env.MADEIRA_AUTO_FIX_KEEP_FURTHER = 1 for the game they are written back once.
+        if AutoTune.triedAndOut("jit-pool-auto", windowsPath: windowsPath),
+           !AutoTune.retryOnce("jit-pool-auto", windowsPath: windowsPath, title: title) {
             LogStore.shared.log("[jit-pool-auto] \(title): ran out of JIT memory; its lines were tried and taken out again, so they are not added back")
             return false
         }

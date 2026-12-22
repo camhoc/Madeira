@@ -1213,7 +1213,12 @@ static void madeira_overlay_xaudio2(NSFileManager *fm, NSString *prefix, BOOL x8
             if ([fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil]) linked++;
         } else {
             NSString *old = [fm destinationOfSymbolicLinkAtPath:dst error:nil];
-            if (old && [old containsString:@"/xaudio2"]) [fm removeItemAtPath:dst error:nil];   /* removed in Settings */
+            /* xaudio2-keep-builtin: Wine's own link ends in "/xaudio2_7.dll", so the "/xaudio2" test below also
+             * takes away the builtin the farm linked a moment ago, and a game that creates XAudio2 2.7 by class id gets
+             * c0000135 and no sound. MADEIRA_XAUDIO2_KEEP_BUILTIN = 1: only a link into Documents/xaudio2* goes. */
+            const char *keep = getenv("MADEIRA_XAUDIO2_KEEP_BUILTIN");
+            BOOL ours = keep && keep[0] == '1' ? [old containsString:@"/Documents/xaudio2"] : [old containsString:@"/xaudio2"];
+            if (old && ours) [fm removeItemAtPath:dst error:nil];   /* removed in Settings */
         }
     }
     if (!linked) return;
@@ -2148,6 +2153,52 @@ static void madeira_link_extra_modules(NSFileManager *fm, NSString *prefix, NSSt
                 "%d old links removed; Wine sees the 184 set\n", (unsigned long)names.count, removed);
 }
 
+/* vulkan-off-icd (Dec 22 2026). Since the Dec 10 Windows-runtime rebuild the default farm's
+ * arm64ec-windows/vulkan-1.dll is Wine's own loader (byte for byte the file in vulkan/arm64ec-windows),
+ * not the "no driver" stand-in of tools/build-stub-dlls.py that the 184 set carried. Every export of
+ * Wine's loader is a forward to winevulkan.dll, and a session without Vulkan links no winevulkan.dll.
+ * So LoadLibrary("vulkan-1.dll") works, GetProcAddress("vkGetInstanceProcAddr") gives NULL
+ * ("module not found for forward 'winevulkan.vkGetInstanceProcAddr' used by ...vulkan-1.dll"), and a
+ * program that trusts the loader, as it can on Windows, calls NULL: Godot 4 through volk (Buckshot
+ * Roulette, harem-colony, PurrCorrectional, Wild Cosmos Demo), Steam's vulkandriverquery64.exe and
+ * steamsysinfo.exe.
+ *
+ * With env.MADEIRA_VULKAN_OFF_ICD = 1 a session WITHOUT Vulkan links the bundle's winevulkan.dll next to
+ * each vulkan-1.dll the farm pass linked. The forwards then resolve, and winevulkan answers as Wine does
+ * on a machine with no Vulkan driver: its init fails (win32u has no MADEIRA_VULKAN_LIBRARY), so
+ * vkCreateInstance returns VK_ERROR_INITIALIZATION_FAILED, the instance extension list is empty and
+ * vkEnumerateInstanceVersion says 1.0 (wine/dlls/winevulkan/loader.c). The program sees "no Vulkan" and
+ * takes its own way out (Godot 4.3+: Direct3D 12). MADEIRA_VULKAN_LIBRARY stays unset: no Vulkan library
+ * is loaded and win32u still lists no Vulkan GPU. The link names the bundle's vulkan folder, so
+ * madeira_setup_vulkan's first loop removes it at the next session start, like a Vulkan session's links.
+ * Unset or 0: no link, as in 229. A session with Vulkan on is not touched. */
+static void madeira_vulkan_off_icd(NSFileManager *fm, NSString *win, NSString *stack, NSArray<NSString *> *dirs)
+{
+    const char *e = getenv("MADEIRA_VULKAN_OFF_ICD");   /* 1 = a session without Vulkan still gets winevulkan.dll, so vulkan-1.dll answers "no driver" */
+    char v[8] = "";
+    NSString *icd = [stack stringByAppendingPathComponent:@"winevulkan.dll"];
+    int linked = 0, loaders = 0;
+
+    if (!e && madeira_cfg_get("env.MADEIRA_VULKAN_OFF_ICD", v, sizeof v)) e = v;
+    if (!(e && e[0] == '1' && !e[1])) return;
+    if (access(icd.fileSystemRepresentation, R_OK) != 0) {
+        dprintf(STDERR_FILENO, "[vulkan] rev=vulkan-off-icd-1 MADEIRA_VULKAN_OFF_ICD = 1, but the bundle has no "
+                "vulkan/arm64ec-windows/winevulkan.dll: nothing linked\n");
+        return;
+    }
+    for (NSString *dir in dirs) {
+        NSString *folder = [win stringByAppendingPathComponent:dir];
+
+        /* Only beside a loader that is there (fileExistsAtPath follows the farm's link): a prefix
+         * without vulkan-1.dll keeps having no Vulkan files at all. */
+        if (![fm fileExistsAtPath:[folder stringByAppendingPathComponent:@"vulkan-1.dll"]]) continue;
+        loaders++;
+        linked += madeira_link_vulkan_file(fm, folder, @"winevulkan.dll", icd);
+    }
+    dprintf(STDERR_FILENO, "[vulkan] rev=vulkan-off-icd-1 Vulkan is off: winevulkan.dll linked beside %d vulkan-1.dll (%d links), "
+            "so the loader answers \"no Vulkan driver\" (MADEIRA_VULKAN_OFF_ICD = 0 turns this off)\n", loaders, linked);
+}
+
 static void madeira_setup_vulkan(NSFileManager *fm, NSString *prefix, NSString *bundle, BOOL use_arm64ec)
 {
     NSString *win = [prefix stringByAppendingPathComponent:@"drive_c/windows"];
@@ -2178,6 +2229,7 @@ static void madeira_setup_vulkan(NSFileManager *fm, NSString *prefix, NSString *
             dprintf(STDERR_FILENO, "[vulkan] d3d12 = vkd3d with vulkan = off: madeira-d3d12 stays this session's D3D12\n");
         if (dxvk)
             dprintf(STDERR_FILENO, "[vulkan] d3d11 = dxvk with vulkan = off: DXMT stays this session's D3D10/11 and DXGI\n");
+        madeira_vulkan_off_icd(fm, win, stack, dirs);   /* vulkan-off-icd */
         return;
     }
     if ((![lib isEqualToString:@"madeira-static-moltenvk"] && access(lib.fileSystemRepresentation, R_OK) != 0) ||
@@ -2187,6 +2239,7 @@ static void madeira_setup_vulkan(NSFileManager *fm, NSString *prefix, NSString *
         dprintf(STDERR_FILENO, "[vulkan] Vulkan stays off: %s or the bundle's vulkan/arm64ec-windows/{winevulkan,vulkan-1}.dll "
                 "is missing%s%s\n", lib.UTF8String, vkd3d ? " (d3d12 = vkd3d ignored: madeira-d3d12 stays)" : "",
                 dxvk ? " (d3d11 = dxvk ignored: DXMT stays)" : "");
+        madeira_vulkan_off_icd(fm, win, stack, dirs);   /* vulkan-off-icd: does nothing when winevulkan.dll is the missing file */
         return;
     }
     setenv("MADEIRA_VULKAN_LIBRARY", lib.UTF8String, 1);   /* read by build/win32u-unix/vulkan_ios.c */
@@ -2976,6 +3029,15 @@ static void *wine_process_thread(void *arg) {
          * audio+video driver names), and env_ios.c logs an [iOS env] INCLUDED line for it
          * so the next log proves it arrived rather than leaving us to infer it. */
         setenv("FNA3D_FORCE_DRIVER", "D3D11", 0);
+
+        /* sdl-pad-xinput: SDL 2.0.14 and later (and early SDL3) prefer their RAWINPUT joystick
+         * driver on Windows. While it is on, SDL adds no XInput pad (SDL_xinputjoystick.c,
+         * AddXInputDevice returns when RAWINPUT_IsEnabled), and the driver itself takes only
+         * raw input devices named "IG_". Madeira's XInput pads have no such device, so the
+         * game saw no controller (Hades). SDL reads its hints from the
+         * environment; with 0 it uses XInput. overwrite=0: a config line still wins
+         * (env.SDL_JOYSTICK_RAWINPUT = 1 gives SDL its own default back). */
+        setenv("SDL_JOYSTICK_RAWINPUT", "0", 0);
 
         /* OpenGL backend for the winios GL driver (build/win32u-unix/opengl_ios.c):
          *   zink - desktop OpenGL 3.3-4.x: Mesa OSMesa + Zink on MoltenVK, from the
@@ -4287,6 +4349,7 @@ static void *wine_process_thread(void *arg) {
         unsetenv("FEX_X87REDUCEDPRECISION");   /* ml1184 */
         unsetenv("MADEIRA_VDCFG_PATH");        /* unity-vdcfg */
         unsetenv("MADEIRA_DINPUT_PAD");        /* ml1240 */
+        unsetenv("MADEIRA_APC_BUSY_QUEUE");    /* a shared launcher's session line (DockInstallers.sharedLauncherInstallers) */
         madeira_bepinex_restore();             /* [bepinex-auto] WINEDLLOVERRIDES as it was before this launch */
         unsetenv("MADEIRA_BEPINEX_AUTO");      /* a game's own off line must not reach the next game */
         unsetenv("MADEIRA_DESKTOP");           /* each launch chooses its own presentation mode */
@@ -4297,6 +4360,7 @@ static void *wine_process_thread(void *arg) {
         unsetenv("MADEIRA_SRV_FGETPATH");
         g_madeira_srv_fgetpath = 0;
         unsetenv("MADEIRA_FEX_AVX"); unsetenv("MADEIRA_FRAMEGEN");   /* ml1184 */
+        unsetenv("MADEIRA_X64_HOOK_ZONE"); unsetenv("MADEIRA_SELF_WRITE"); unsetenv("MADEIRA_SELF_WRITE_PRIVATE");   /* ubisoft-self-write: per game */
         unsetenv("DXMT_ENABLE_NVEXT"); unsetenv("DXMT_WSI_MONITOR_IDENTITY"); unsetenv("DXMT_WSI_MODE_TABLE");
         unsetenv("MADEIRA_GPU_VENDOR"); unsetenv("MADEIRA_GPU_DEVICE"); unsetenv("MADEIRA_GPU_NAME");
         /* madeira-bcd: the server's per-launch switches end with the session */

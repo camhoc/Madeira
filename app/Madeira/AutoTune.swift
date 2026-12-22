@@ -41,6 +41,31 @@ enum AutoTune {
         enabled && state(windowsPath).tried.contains(id)
     }
 
+    /// (auto-fix-keep-further) env.MADEIRA_AUTO_FIX_KEEP_FURTHER = 1, off by default: the game's own config first,
+    /// then this process's environment (game-fixes-auto sets it there for the games it was written for), then
+    /// madeira.cfg. Only "1" turns it on; "0" in the game's own config turns it off for that game.
+    static func keepFurther(_ windowsPath: String) -> Bool {
+        let name = "MADEIRA_AUTO_FIX_KEEP_FURTHER"
+        let value = GameProfile(windowsPath: windowsPath).values["env." + name]
+            ?? getenv(name).map { String(cString: $0) }
+            ?? MadeiraConfig.get("env." + name)
+        return value == "1"
+    }
+
+    /// (auto-fix-keep-further) JITPoolAuto asks this when rule `id` was tried and came out. With the switch on for
+    /// the game, the rule goes back to "not tried" once, so its lines are written again and the next run judges them
+    /// by the new verdict (a game whose lines came out before this fix would otherwise never get them back).
+    /// False: the switch is off, or the one retry was used.
+    static func retryOnce(_ id: String, windowsPath: String, title: String) -> Bool {
+        var s = state(windowsPath)
+        guard enabled, keepFurther(windowsPath), s.trial == nil, s.tried.contains(id), !s.retried.contains(id) else { return false }
+        s.tried.removeAll { $0 == id }
+        s.retried.append(id)
+        save(s, windowsPath)
+        LogStore.shared.log("[auto-fix] rev=keep-further-1 \(title): \(id) came out before; it is tried once more (env.MADEIRA_AUTO_FIX_KEEP_FURTHER = 0 turns this off)")
+        return true
+    }
+
     private static let queue = DispatchQueue(label: "madeira.auto-tune", qos: .utility)
     /// "<offset> <start time>" in one value, so a reader never pairs one run's offset with another's time.
     private static let markKey = "autoTune.runMark"
@@ -168,10 +193,17 @@ enum AutoTune {
                     LogStore.shared.log("[auto-fix] \(trial.rule) for \(title): not judged yet; it applies after Madeira is reopened")
                 } else if let trial = s.trial, started > trial.appliedAt {
                     let rule = rules.first { $0.id == trial.rule }
-                    switch AutoTuneCore.verdict(trial, rule: rule, ending: ending, seconds: seconds, windowShown: windowShown, scan: scan) {
+                    let further = keepFurther(windowsPath)
+                    switch AutoTuneCore.verdict(trial, rule: rule, ending: ending, seconds: seconds, windowShown: windowShown, scan: scan,
+                                                keepFurther: further) {
                     case .keep:
                         s.kept.append(trial.rule); s.trial = nil
-                        LogStore.shared.log("[auto-tune] kept \(trial.rule) for \(title): it played \(Int(seconds)) s and the log lines are gone")
+                        if ending == .crashed {
+                            // (auto-fix-keep-further) Only the new verdict keeps a rule after a run that stopped by itself.
+                            LogStore.shared.log("[auto-tune] rev=keep-further-1 kept \(trial.rule) for \(title): the game stopped by itself after \(Int(seconds)) s, but a window showed and the rule's log lines are gone, so this stop is another problem (env.MADEIRA_AUTO_FIX_KEEP_FURTHER = 0 turns this off)")
+                        } else {
+                            LogStore.shared.log("[auto-tune] kept \(trial.rule) for \(title): it played \(Int(seconds)) s and the log lines are gone")
+                        }
                     case .takeOut(let why):
                         GetHelp.undoAutoTune(windowsPath: windowsPath, title: title, rule: trial.rule)
                         s.tried.append(trial.rule); s.trial = nil

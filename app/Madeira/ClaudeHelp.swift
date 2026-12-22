@@ -145,7 +145,7 @@ enum ClaudeHelp {
     static func earlierRunLog(title: String, current: URL?, in docs: URL) -> URL? {
         let fm = FileManager.default
         func modified(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
-        let now = current.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let now = streamRun ? nil : current.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         let files = (["madeira-log.txt", "madeira-log.prev.txt"].map { docs.appendingPathComponent($0) }
             .filter { fm.fileExists(atPath: $0.path) } + sessionLogs(in: docs))
             .sorted { modified($0) > modified($1) }
@@ -153,12 +153,15 @@ enum ClaudeHelp {
             guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { continue }
             let text = String(decoding: data, as: UTF8.self)
             for run in runs(of: title, in: text.split(separator: "\n", omittingEmptySubsequences: false)) where run.started {
-                let body = run.lines.joined(separator: "\n") + "\n"
-                guard body != now else { continue }
+                if streamRun {
+                    guard !sameRun(run.lines, as: current) else { continue }
+                } else {
+                    guard run.lines.joined(separator: "\n") + "\n" != now else { continue }
+                }
                 let folder = fm.temporaryDirectory.appendingPathComponent("GetHelpRun", isDirectory: true)
                 try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
                 let file = folder.appendingPathComponent("\(safeName(title))'s earlier run.txt")
-                guard (try? body.write(to: file, atomically: true, encoding: .utf8)) != nil else { return nil }
+                guard writeLines(run.lines, to: file) else { return nil }
                 LogStore.shared.log("[get-help] earlier run: \(title) from \(url.lastPathComponent) (\(run.lines.count) lines)")
                 return file
             }
@@ -201,9 +204,58 @@ enum ClaudeHelp {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("GetHelpRun", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("\(url.lastPathComponent), \(safeName(title))'s last run.txt")
-        guard (try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)) != nil else { return nil }
+        guard writeLines(lines, to: file) else { return nil }
         LogStore.shared.log("[get-help] log: \(title)'s last run from \(url.lastPathComponent) (\(lines.count) lines)")
         return file
+    }
+
+    /// (get-help-run-stream) env.MADEIRA_GETHELP_RUN_STREAM = 0 builds a run as one string again.
+    static let streamRun = MadeiraConfig.flag("MADEIRA_GETHELP_RUN_STREAM")
+
+    /// (get-help-run-stream) Writes a run's lines, each followed by a newline, to `file` in
+    /// blocks of about 256 KB: the same bytes as `lines.joined(separator: "\n") + "\n"`, without
+    /// a second copy of the whole run in memory. Two players' build 225 crash reports end in
+    /// writeRun right after a game ended (abort inside the Swift runtime, under that joined string).
+    static func writeLines(_ lines: [Substring], to file: URL) -> Bool {
+        guard streamRun else {
+            return (try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)) != nil
+        }
+        let fm = FileManager.default
+        let part = file.appendingPathExtension("part")
+        try? fm.removeItem(at: part)
+        guard fm.createFile(atPath: part.path, contents: nil), let out = try? FileHandle(forWritingTo: part) else { return false }
+        var block = Data()
+        block.reserveCapacity(300_000)
+        var ok = true
+        for line in lines {
+            block.append(contentsOf: line.utf8)
+            block.append(0x0A)
+            if block.count >= 262_144 {
+                do { try out.write(contentsOf: block) } catch { ok = false; break }
+                block.removeAll(keepingCapacity: true)
+            }
+        }
+        if ok, !block.isEmpty {
+            do { try out.write(contentsOf: block) } catch { ok = false }
+        }
+        try? out.close()
+        guard ok else { try? fm.removeItem(at: part); return false }
+        try? fm.removeItem(at: file)
+        return (try? fm.moveItem(at: part, to: file)) != nil
+    }
+
+    /// (get-help-run-stream) Whether `file` holds exactly `lines`, each followed by a newline,
+    /// compared in place (the file is mapped, no string is built).
+    static func sameRun(_ lines: [Substring], as file: URL?) -> Bool {
+        guard let file, let data = try? Data(contentsOf: file, options: .alwaysMapped) else { return false }
+        var at = data.startIndex
+        for line in lines {
+            let bytes = line.utf8
+            let end = at + bytes.count
+            guard end < data.endIndex, data[end] == 0x0A, data[at..<end].elementsEqual(bytes) else { return false }
+            at = end + 1
+        }
+        return at == data.endIndex
     }
 
     /// The log to read: `title`'s own last run when a game is named (nil when no log has it),

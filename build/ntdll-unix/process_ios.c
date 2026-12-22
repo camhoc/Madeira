@@ -1763,6 +1763,66 @@ static const char *steam_webhelper_extra_flags( const char *env, const WCHAR *im
     return env;
 }
 
+/* child-exe-swap: env.MADEIRA_CHILD_SWAP = "<path end> > <path end>" starts another program of the same game
+ * when the first one is asked for. BeamNG.drive's 32-bit launcher starts BinArm64\BeamNG.drive.arm64.exe on an
+ * ARM64 Windows, with the same arguments it gives Bin64\BeamNG.drive.x64.exe; the settings the game needs here
+ * (MADEIRA_CHILD_ARGS, MADEIRA_CEF_PA_EXES) are written for the x64 one. Both sides are ASCII and matched at a
+ * path component, ASCII case ignored; / stands for \ too. Splits `spec` into its two sides; 0 when it is unset, 0 or malformed. */
+static int child_swap_spec( const char *spec, const char **from, int *from_len, const char **to, int *to_len )
+{
+    const char *gt, *end;
+
+    if (!spec || !(gt = strchr( spec, '>' ))) return 0;
+    while (*spec == ' ') spec++;
+    for (end = gt; end > spec && end[-1] == ' '; end--) {}
+    *from = spec;
+    *from_len = (int)(end - spec);
+    for (gt++; *gt == ' '; gt++) {}
+    for (end = gt + strlen( gt ); end > gt && end[-1] == ' '; end--) {}
+    *to = gt;
+    *to_len = (int)(end - gt);
+    return *from_len > 0 && *to_len > 0 && !memchr( *to, '>', *to_len );
+}
+
+/* Where `name` sits in `str`: at its end (at_end) or the first time, always a whole path component; -1 if not. */
+static int child_swap_find( const WCHAR *str, int len, const char *name, int name_len, int at_end )
+{
+    int i, k;
+
+    if (!str) return -1;
+    for (i = at_end ? len - name_len : 0; i >= 0 && i + name_len <= len; i++)
+    {
+        if (i && str[i - 1] != '\\' && str[i - 1] != '/' && str[i - 1] != '"' && str[i - 1] != ' ') continue;
+        for (k = 0; k < name_len; k++)
+        {
+            WCHAR c = str[i + k];
+            char n = name[k];
+            if (c >= 'A' && c <= 'Z') c += 32;
+            if (c == '/') c = '\\';
+            if (n >= 'A' && n <= 'Z') n += 32;
+            if (n == '/') n = '\\';
+            if (c != (WCHAR)(unsigned char)n) break;
+        }
+        if (k == name_len) return i;
+    }
+    return -1;
+}
+
+/* `str` with the `old_len` characters at `pos` replaced by `to`; malloc'd, NUL-terminated, length in *out_len. */
+static WCHAR *child_swap_replace( const WCHAR *str, int len, int pos, int old_len, const char *to, int to_len, int *out_len )
+{
+    int k, n = len - old_len + to_len;
+    WCHAR *buf = (n + 1) * sizeof(WCHAR) > 0xfffe ? NULL : malloc( (n + 1) * sizeof(WCHAR) );
+
+    if (!buf) return NULL;
+    memcpy( buf, str, pos * sizeof(WCHAR) );
+    for (k = 0; k < to_len; k++) buf[pos + k] = to[k] == '/' ? '\\' : (WCHAR)(unsigned char)to[k];
+    memcpy( buf + pos + to_len, str + pos + old_len, (len - pos - old_len) * sizeof(WCHAR) );
+    buf[n] = 0;
+    *out_len = n;
+    return buf;
+}
+
 /* madeira-bcd: env.MADEIRA_CHILD_ARGS = "<exe name> <arguments>" appends the
  * arguments to the command line of every started process whose image file is
  * <exe name> (any directory, ASCII case ignored). GTA V's PlayGTAV.exe starts
@@ -2873,6 +2933,67 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
                 params->CommandLine.Length = (cl_len + 1 + n) * sizeof(WCHAR);
                 params->CommandLine.MaximumLength = params->CommandLine.Length + sizeof(WCHAR);
                 dprintf( 2, "[steam-cef-flags] env.MADEIRA_STEAM_CEF_FLAGS: appended \"%s\" to steamwebhelper's command line\n", extra );
+            }
+        }
+    }
+
+    /* child-exe-swap: env.MADEIRA_CHILD_SWAP -- see child_swap_spec. Before MADEIRA_CHILD_ARGS, so the
+     * arguments and the per-exe settings are those of the program that really starts. */
+    {
+        const char *from, *to;
+        int from_len, to_len, img_len = params->ImagePathName.Length / sizeof(WCHAR), nt_len = path.Length / sizeof(WCHAR);
+        int cl_len = params->CommandLine.Length / sizeof(WCHAR), img_at, nt_at, cl_at;
+
+        if (child_swap_spec( getenv( "MADEIRA_CHILD_SWAP" ), &from, &from_len, &to, &to_len ) &&   /* "<path end> > <path end>": start the second program when the first is asked for; unset/0: none */
+            (img_at = child_swap_find( params->ImagePathName.Buffer, img_len, from, from_len, 1 )) >= 0 &&
+            (nt_at = child_swap_find( path.Buffer, nt_len, from, from_len, 1 )) >= 0)
+        {
+            int new_img_len = 0, new_nt_len = 0, new_cl_len = 0;
+            WCHAR *new_img = child_swap_replace( params->ImagePathName.Buffer, img_len, img_at, from_len, to, to_len, &new_img_len );
+            WCHAR *new_nt = child_swap_replace( path.Buffer, nt_len, nt_at, from_len, to, to_len, &new_nt_len );
+            WCHAR *new_cl = NULL;
+            NTSTATUS found = STATUS_NO_MEMORY;
+
+            cl_at = child_swap_find( params->CommandLine.Buffer, cl_len, from, from_len, 0 );
+            if (cl_at >= 0)
+                new_cl = child_swap_replace( params->CommandLine.Buffer, cl_len, cl_at, from_len, to, to_len, &new_cl_len );
+            if (new_img && new_nt && (new_cl || cl_at < 0))
+            {
+                FILE_BASIC_INFORMATION basic;
+                OBJECT_ATTRIBUTES swap_attr;
+                UNICODE_STRING swap_path;
+
+                swap_path.Buffer = new_nt;
+                swap_path.Length = new_nt_len * sizeof(WCHAR);
+                swap_path.MaximumLength = swap_path.Length + sizeof(WCHAR);
+                InitializeObjectAttributes( &swap_attr, &swap_path, OBJ_CASE_INSENSITIVE, 0, 0 );
+                found = NtQueryAttributesFile( &swap_attr, &basic );
+            }
+            if (found)
+            {
+                dprintf( 2, "[child-swap] %.*s kept: %.*s cannot be started (%08x)\n",
+                         from_len, from, to_len, to, (unsigned int)found );
+                free( new_img );
+                free( new_nt );
+                free( new_cl );
+            }
+            else   /* the three buffers leak once per start, as below */
+            {
+                params->ImagePathName.Buffer = new_img;
+                params->ImagePathName.Length = new_img_len * sizeof(WCHAR);
+                params->ImagePathName.MaximumLength = params->ImagePathName.Length + sizeof(WCHAR);
+                path.Buffer = new_nt;
+                path.Length = new_nt_len * sizeof(WCHAR);
+                path.MaximumLength = path.Length + sizeof(WCHAR);
+                if (new_cl)
+                {
+                    params->CommandLine.Buffer = new_cl;
+                    params->CommandLine.Length = new_cl_len * sizeof(WCHAR);
+                    params->CommandLine.MaximumLength = params->CommandLine.Length + sizeof(WCHAR);
+                }
+                machine = 0;   /* a machine asked for belonged to the other program: take the new file's */
+                dprintf( 2, "[child-swap] env.MADEIRA_CHILD_SWAP: starting %.*s instead of %.*s (= 0 turns it off)\n",
+                         to_len, to, from_len, from );
             }
         }
     }

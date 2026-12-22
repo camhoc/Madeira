@@ -631,8 +631,11 @@ struct LibraryEntry: Codable, Identifiable {
     /// no gap (NO GAP FITS size=0x20000000, c0000017) and UnityPlayer.dll writes to address 0 (Unity issue
     /// 14288). Unity's own -systemallocator argument makes it allocate through malloc instead; Husk PR 193
     /// measured 16 regions (4 GB) -> 4 (1 GB) at the same memory use. A launch argument only: no game file
-    /// changes. On by itself for Cozy Grove and Touhou Fumo Racing on a map under 32 GB; a game's own
-    /// env.MADEIRA_UNITY_SYSTEM_ALLOCATOR = 1 turns it on for another Unity game (any map), = 0 turns it off.
+    /// changes. On by itself for Cozy Grove, Touhou Fumo Racing and Sex Empire on a map that ends below 512 GB, and for
+    /// CarX Drift Racing Online and Make Way on every map;
+    /// a game's own env.MADEIRA_UNITY_SYSTEM_ALLOCATOR = 1 turns it on for another Unity game (any map), = 0 off.
+    /// unity-short-map (build 231): the 454 GB map (no extended VA, ends 0x7180000000) runs out as well: Sex
+    /// Empire on 221 got four regions, then NO GAP FITS size=0x20010000 (largest gap 73-164 MB in five runs).
     var unityUsesSystemAllocator: (on: Bool, note: String) {
         guard !isBatch, servicesScript == nil, desktop != true,
               let url = Self.hostURL(ofWindowsPath: launchWindowsPath),
@@ -646,9 +649,15 @@ struct LibraryEntry: Codable, Identifiable {
             return (on, "\(key) = \(own) (this game's config)")
         }
         let exe = url.lastPathComponent.lowercased()
-        guard ["cozygrove.exe", "touhoufumoracing.exe"].contains(exe) else { return (false, "") }
+        // The 512 GB map runs out as well: 17 regions (8.7 GB) leave no 25 MB hole for Steam's own library
+        // (CarX on 221: "SteamAPI_Init(): Sys_LoadModule failed to load ... steamclient64.dll", c0000017;
+        // Make Way on 225: the same refusal after 15 regions). These two get the argument on every map.
+        if ["drift racing online.exe", "make way.exe"].contains(exe) {
+            return (true, "Unity's heaps leave no room for steamclient64.dll")
+        }
+        guard ["cozygrove.exe", "touhoufumoracing.exe", "sex empire - episode 1.exe"].contains(exe) else { return (false, "") }
         var low: UInt64 = 0, high: UInt64 = 0
-        guard jit_task_map_range(&low, &high), high > 0, high < 0x800000000 else { return (false, "") }
+        guard jit_task_map_range(&low, &high), high > 0, high < 0x8000000000 else { return (false, "") }
         return (true, String(format: "address map ends at 0x%llx", high))
     }
     /// Arguments for the launch being prepared only (an Epic game's one-use sign-in
@@ -1962,6 +1971,18 @@ final class LibraryModel: ObservableObject {
         let url = drive.appendingPathComponent(relative).resolvingSymlinksInPath().standardizedFileURL
         guard relativeToDrive(url) != nil, programExtensions.contains(url.pathExtension.lowercased()),
               FileManager.default.fileExists(atPath: url.path) else {
+            // (play-drive-message) A game on a drive that did not open, or a program file that is
+            // gone, got the words for a wrong file type. Say what is wrong.
+            // env.MADEIRA_PLAY_DRIVE_MESSAGE = 0 keeps the old words for every case.
+            if MadeiraConfig.flag("MADEIRA_PLAY_DRIVE_MESSAGE"),
+               programExtensions.contains((relative as NSString).pathExtension.lowercased()) {
+                if let name = ExternalDrives.driveName(library: relative), !ExternalDrives.isConnected(name) {
+                    throw LibraryError.message(String(format: L("%@ isn't connected, or Madeira couldn't open it. Connect it, then close Madeira and open it again."), name))
+                }
+                if relativeToDrive(url) != nil {
+                    throw LibraryError.message(String(format: L("%@ wasn't found. It may have been moved or deleted."), (relative as NSString).lastPathComponent))
+                }
+            }
             throw LibraryError.message(L("Choose an executable (.exe, .bat or .cmd) inside drive_c."))
         }
         return url
@@ -6927,7 +6948,7 @@ struct LibraryMetrics: View {
                 lastCount = ObeliskLinuxSession.sessionShownFrames(); lastTime = Date(); UIDevice.current.isBatteryMonitoringEnabled = true
                 applyGPUMeter()
             }
-            .onDisappear { UIDevice.current.isBatteryMonitoringEnabled = false; madeira_gpu_meter_enable(0) }
+            .onDisappear { UIDevice.current.isBatteryMonitoringEnabled = false; madeira_gpu_meter_enable(SessionSummary.gpuMeterWanted ? 1 : 0) }   // (summary-speed) the session summary may still read it
             .onChange(of: model.overlayFields) { _, _ in applyGPUMeter() }
             .onReceive(ticks) { now in
                 tick += 1
@@ -6967,7 +6988,8 @@ struct LibraryMetrics: View {
     }
     /// ml1174: command buffers get a GPU-time handler only while GPU is shown.
     private func applyGPUMeter() {
-        madeira_gpu_meter_enable(model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession ? 1 : 0)
+        // (summary-speed) on as well while the session summary reads it
+        madeira_gpu_meter_enable((model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession) || SessionSummary.gpuMeterWanted ? 1 : 0)
         lastGPUBusy = madeira_gpu_meter_busy_seconds(); lastGPUBuffers = madeira_gpu_meter_cmdbufs(); gpu = -1
     }
     private var parts: [String] {

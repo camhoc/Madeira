@@ -4461,8 +4461,30 @@ static BOOL ios_mode_at_index( UINT index, int *w, int *h )
     return FALSE;
 }
 
+/* vmode-depths (Dec 22 2026): MADEIRA_VMODE_DEPTHS=1 lists every size at 16 and 8
+ * bits per pixel after the 32-bit list, as Wine's own mode lists do
+ * (add_virtual_modes: depths 8, 16 and the current one) and as Windows shows
+ * them to old programs. The list above is 32-bit only, so a Direct3D 8 game
+ * that asks wined3d for the modes of a 16-bit format gets none: GTA III and
+ * GTA: Vice City then stop with "Cannot find 640x480 video mode". The 32-bit
+ * entries keep their indexes; a mode change already ignores the depth and
+ * CURRENT stays 32-bit. Unset or 0: the list as before. */
+static int ios_vmode_depths_enabled(void)
+{
+    static int on = -1;
+    if (on < 0)
+    {
+        const char *e = getenv( "MADEIRA_VMODE_DEPTHS" );
+        on = e && !strcmp( e, "1" );
+        if (on) dprintf( 2, "[vmode] vmode-depths rev=1: 16-bit and 8-bit copies of every size are listed after the 32-bit modes (MADEIRA_VMODE_DEPTHS=0 lists 32-bit only)\n" );
+    }
+    return on;
+}
+
 static BOOL ios_virtual_enum_display_settings( DWORD index, DEVMODEW *devmode, DWORD flags )
 {
+    static const DWORD ios_vmode_depths[] = { 32, 16, 8 };
+    DWORD depth = 32;
     int sw, sh;
 
     ios_screen_size( &sw, &sh );
@@ -4493,6 +4515,21 @@ static BOOL ios_virtual_enum_display_settings( DWORD index, DEVMODEW *devmode, D
     {
         int mw, mh;
 
+        if (ios_vmode_depths_enabled())
+        {
+            /* One pass of the size list per depth: index = pass * sizes + size. */
+            UINT sizes = 0, pass;
+
+            while (ios_mode_at_index( sizes, &mw, &mh )) sizes++;
+            pass = sizes ? index / sizes : ARRAY_SIZE(ios_vmode_depths);
+            if (pass >= ARRAY_SIZE(ios_vmode_depths))
+            {
+                RtlSetLastWin32Error( ERROR_NO_MORE_FILES );
+                return FALSE;
+            }
+            index %= sizes;
+            depth = ios_vmode_depths[pass];
+        }
         if (!ios_mode_at_index( index, &mw, &mh ))
         {
             RtlSetLastWin32Error( ERROR_NO_MORE_FILES );
@@ -4500,6 +4537,7 @@ static BOOL ios_virtual_enum_display_settings( DWORD index, DEVMODEW *devmode, D
         }
         devmode->dmPelsWidth = mw;
         devmode->dmPelsHeight = mh;
+        devmode->dmBitsPerPel = depth;
     }
     return TRUE;
 }

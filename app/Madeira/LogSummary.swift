@@ -67,6 +67,11 @@ enum LogSummary {
     }
 
     /// Everything the summary says, gathered in one pass over the log.
+    struct MessageBox: Equatable {
+        var title: String
+        var text: String
+    }
+
     struct Facts {
         var sawSession = false
         var firstTime: String?
@@ -100,6 +105,8 @@ enum LogSummary {
         var exhaustedWant: UInt64 = 0
         var tailGrants: [UInt64] = []
         var dock: [String: String] = [:]
+        /// (error-box-report) Message boxes a program showed (a dialog with only text and buttons): title and text.
+        var messageBoxes: [MessageBox] = []
 
         var game: String? {
             if let steamGame { return steamGame }
@@ -149,6 +156,47 @@ enum LogSummary {
         private var pidProcess: [String: Int] = [:]
         private var pendingSpawn: [String: Int] = [:]   // requester thread -> process index
         private var harmlessSeen = Set<String>()
+        // (error-box-report) the dialog being read from [win-name] lines: its title, text, and what its controls are.
+        private var boxTitle: String?
+        private var boxText = ""
+        private var boxHasButton = false
+        private var boxLinesLeft = 0
+
+        /// (error-box-report) Reads `[win-name] #n hwnd=... class='C' text="T" rev=...` (win32u driver_ios.c).
+        /// A dialog (class #32770) followed only by Static and Button controls is a message box; any other
+        /// control (an edit field, a list) means a settings or sign-in window, which is not reported.
+        /// Logs older than the class fix carry class='' on every line, so nothing is read from them.
+        private mutating func feedWindowName(_ line: String) {
+            guard let c = line.range(of: " class='"),
+                  let t = line.range(of: "' text=\"", range: c.upperBound..<line.endIndex),
+                  let e = line.range(of: "\" rev=", options: .backwards), t.upperBound <= e.lowerBound else { return }
+            let cls = String(line[c.upperBound..<t.lowerBound])
+            let text = String(line[t.upperBound..<e.lowerBound]).trimmingCharacters(in: .whitespaces)
+            if cls == "#32770" {
+                boxTitle = text; boxText = ""; boxHasButton = false; boxLinesLeft = 24
+                return
+            }
+            guard let title = boxTitle, boxLinesLeft > 0 else { return }
+            boxLinesLeft -= 1
+            let before = LogSummary.MessageBox(title: title, text: boxText)
+            switch cls {
+            case "Static": if text.count > boxText.count { boxText = text }
+            case "Button": boxHasButton = true
+            case "Edit", "ComboBox", "ComboBoxEx32", "ListBox", "SysListView32", "SysTreeView32", "SysTabControl32",
+                 "msctls_progress32", "msctls_trackbar32", "RichEdit20W", "RichEdit20A", "RICHEDIT50W", "ScrollBar":
+                facts.messageBoxes.removeAll { $0 == before }
+                boxTitle = nil
+                return
+            default: return
+            }
+            guard boxHasButton, !boxText.isEmpty else { return }
+            let now = LogSummary.MessageBox(title: title, text: boxText)
+            if now != before { facts.messageBoxes.removeAll { $0 == before } }
+            if !facts.messageBoxes.contains(now) {
+                facts.messageBoxes.append(now)
+                if facts.messageBoxes.count > 3 { facts.messageBoxes.removeFirst() }
+            }
+        }
 
         mutating func feed(_ raw: String) {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
@@ -158,6 +206,7 @@ enum LogSummary {
                 facts.lastTime = time
             }
             if line.contains("Running full Wine sequence") { facts.sawSession = true }
+            if line.hasPrefix("[win-name] ") || line.contains("] [win-name] ") { feedWindowName(line) }
             if let r = line.range(of: "[WineProc] Target exe: ") {
                 facts.sawSession = true
                 // "C:\Program Files\...\Game.exe (bundle=...)": the path has spaces, so the
@@ -333,6 +382,10 @@ enum LogSummary {
         }
         problems += f.unhandled.map { "Unhandled exception: \($0)" }
         if let words = dockWords(f.dock) { problems.append("Madeira Dock: \(words)") }
+        for box in f.messageBoxes.suffix(2) {   // (error-box-report)
+            problems.append("A program showed its own message box" + (box.title.isEmpty ? "" : " \"\(box.title)\"")
+                            + ": \"\(box.text)\". If the game stopped there, this is the reason the game itself gave.")
+        }
         out.append("")
         out.append(problems.isEmpty ? "Problems found: none of the known signs." : "Problems found:")
         out += problems.map { "  ! " + $0 }

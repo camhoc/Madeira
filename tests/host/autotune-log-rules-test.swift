@@ -95,6 +95,31 @@ if let mono = loaded.rules.first(where: { $0.id == "unity-mono-swap-loop" }) {
           "trial: played and lines gone -> kept")
 }
 
+// (auto-fix-keep-further) A rule Madeira applies by itself stays after a stop when its sign is gone and a window showed.
+if let pool = builtIn.rules.first(where: { $0.id == "jit-pool-auto" }) {
+    let t = AutoTuneCore.State.Trial(rule: pool.id, appliedAt: Date())
+    let gone = scan(["err:module:map_image_into_view failed to set 60000020 protection on L\"sonic_generations.exe\" section .text, noexec filesystem?"], builtIn.rules)
+    let back = scan(["[jit-pool] EXHAUSTED (image 0x71e6de0000+0x18bb000): want=0x18c0000 bump=0x182d0000/0x1e320000 tail_resv=0x400c000 freelist=1"], builtIn.rules)
+    let out = AutoTuneCore.Verdict.takeOut("the game still stopped by itself")
+    check(AutoTuneCore.verdict(t, rule: pool, ending: .crashed, seconds: 126, windowShown: true, scan: gone) == out,
+          "keep-further off: a stop takes the lines out, as before")
+    check(AutoTuneCore.verdict(t, rule: pool, ending: .crashed, seconds: 126, windowShown: true, scan: gone, keepFurther: true) == .keep,
+          "keep-further on: stopped, window shown, sign gone -> kept")
+    check(AutoTuneCore.verdict(t, rule: pool, ending: .crashed, seconds: 6, windowShown: false, scan: gone, keepFurther: true) == out,
+          "keep-further on: no window -> taken out")
+    check(AutoTuneCore.verdict(t, rule: pool, ending: .crashed, seconds: 126, windowShown: true, scan: back, keepFurther: true) == out,
+          "keep-further on: the pool ran out again -> taken out")
+    check(AutoTuneCore.verdict(t, rule: pool, ending: .crashed, seconds: 126, windowShown: true, scan: nil, keepFurther: true) == out,
+          "keep-further on: log not read -> taken out")
+    check(AutoTuneCore.verdict(t, rule: pool, ending: .killed, seconds: 0, windowShown: false, scan: gone, keepFurther: true)
+            == .takeOut("Madeira closed again while the game ran"), "keep-further on: Madeira closed -> taken out, as before")
+    var manual = pool; manual.auto = nil
+    check(AutoTuneCore.verdict(t, rule: manual, ending: .crashed, seconds: 126, windowShown: true, scan: gone, keepFurther: true) == out,
+          "keep-further on: a rule the player tapped is judged as before")
+    let old = try? JSONDecoder().decode(AutoTuneCore.State.self, from: Data(#"{"tried":["jit-pool-auto"],"kept":[]}"#.utf8))
+    check(old?.tried == ["jit-pool-auto"] && old?.retried == [], "an older state file reads with an empty retried list")
+}
+
 check(AutoTuneCore.firstSentence("A fix. Then more.") == "A fix." && AutoTuneCore.firstSentence(nil) == nil, "firstSentence")
 
 // Real logs (optional): which rules each one shows.

@@ -64,11 +64,27 @@ static unsigned int pukey_find_layout( const unsigned char *text, size_t len, si
     return found;
 }
 
-/* mb 32 -> limit 0x03ffffff (slot shift 25), 16 -> 0x01ffffff (shift 24). */
+/* pukey-binned3-auto: 16, 32, 64, 128, 256 or 512 MiB per slot. */
+static int pukey_slot_ok( long long mb )
+{
+    return mb >= 16 && mb <= 512 && !(mb & (mb - 1));
+}
+
+/* The slot size for a launch that names none. 512 is what every run with frames had
+ * (a player's edited exe: "[jumbo#1] ... size=0x600000000 (24576 MB) ... st=0x0", 216-225).
+ * task_max is TASK_VM_INFO.max_address: 512 GB maps end at 0x8000000000; a 454 GB, 63 GB or
+ * 17 GB map has no 24 GB hole beside the rest, so it gets 32 (1536 MiB in all). */
+static unsigned int pukey_auto_slot( unsigned long long task_max )
+{
+    return task_max >= 0x7c00000000ull ? 512 : 32;
+}
+
+/* Limit = 2 * slot - 1: 512 -> 0x3fffffff, 32 -> 0x03ffffff, 16 -> 0x01ffffff. Only the
+ * operand's top byte differs from the original 0x7fffffff. */
 static void pukey_set_layout( unsigned char *first, unsigned int mb )
 {
     unsigned int i;
     for (i = 0; i < PUKEY_LIMIT_COUNT; i++)
-        first[pukey_limit_delta[i] + 3] = mb == 32 ? 0x03 : 0x01;
+        first[pukey_limit_delta[i] + 3] = (unsigned char)(((mb << 21) - 1) >> 24);
 }
 #endif

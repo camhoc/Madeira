@@ -29,7 +29,7 @@ det = src[start:src.index("\n    }\n", start)]
 check("found by DXSETUP.exe or Steam's CommonRedist DirectX key",
       'file == "dxsetup.exe"' in det and 'key.contains("\\\\commonredist\\\\directx")' in det)
 check("the plan passes the switch",
-      'let skipDirectX = flag("MADEIRA_INSTALL_SKIP_DIRECTX")' in src and "skipDotNet: skipDotNet, skipDirectX: skipDirectX) })" in src)
+      'let skipDirectX = flag("MADEIRA_INSTALL_SKIP_DIRECTX")' in src and "skipDotNet: skipDotNet, skipDirectX: skipDirectX" in src)
 check("documented with the other switches", "/// - `MADEIRA_INSTALL_SKIP_DIRECTX`" in src)
 check("catalog lists it, on by default", 'key: "env.MADEIRA_INSTALL_SKIP_DIRECTX", title: "", kind: .bool, defaultValue: "1"' in cat)
 check("the Swift test covers it", "skipDirectX: true) == \"Wine's own DirectX is used\"" in swift_test)

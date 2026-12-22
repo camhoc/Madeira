@@ -12,7 +12,7 @@ check('static func sessionLogs(in docs: URL) -> [URL]' in helper and 'appendingP
       'Documents/logs is listed, newest first')
 check('.sorted { modified($0) > modified($1) }) + sessionLogs(in: docs)' in helper,
       "the game's last run is also looked for in Documents/logs")
-check('static func earlierRunLog(title: String, current: URL?, in docs: URL) -> URL?' in helper and 'guard body != now else { continue }' in helper
+check('static func earlierRunLog(title: String, current: URL?, in docs: URL) -> URL?' in helper and 'guard !sameRun(run.lines, as: current) else { continue }' in helper
       and 'where run.started' in helper, "the earlier run is another run of this game that reached Wine, never the current one")
 check('("earlier-run.txt", earlier)' in view and 'ClaudeHelp.earlierRunLog(title: title, current: run, in: docs)' in view,
       'the upload zip carries earlier-run.txt (cut and scrubbed like the others)')

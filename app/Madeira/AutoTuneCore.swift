@@ -1459,6 +1459,8 @@ enum AutoTuneCore {
         /// (auto-fix) The rule the last failed run fitted. A rule is offered when the next failed run fits it again
         /// ("died the same way twice"); a run that played clears it.
         var seen: String?
+        /// (auto-fix-keep-further) Rules that came out and were written back once (AutoTune.retryOnce): never twice.
+        var retried: [String] = []
 
         struct Trial: Codable, Equatable {
             var rule: String
@@ -1485,6 +1487,7 @@ enum AutoTuneCore {
             tried = (try? c.decodeIfPresent([String].self, forKey: .tried)) ?? []
             kept = (try? c.decodeIfPresent([String].self, forKey: .kept)) ?? []
             seen = try? c.decodeIfPresent(String.self, forKey: .seen)
+            retried = (try? c.decodeIfPresent([String].self, forKey: .retried)) ?? []
         }
     }
 
@@ -1503,10 +1506,19 @@ enum AutoTuneCore {
     static let unclearRuns = 3
 
     /// Judges a trial by the run that just ended (one that started after the Apply).
-    static func verdict(_ trial: State.Trial, rule: Rule?, ending: Ending, seconds: Double, windowShown: Bool, scan: Scan?) -> Verdict {
+    /// (auto-fix-keep-further) `keepFurther`: for a rule Madeira applies by itself (`auto`), a run that stopped by
+    /// itself still keeps the lines when the log was read, the rule's sign is gone from it and a window showed: the
+    /// lines got the game past the wall they are for, and what stopped it now is another wall. Before, any stop took
+    /// them out, the old wall came back at the next start, and the lines were never written again
+    /// (SONIC X SHADOW GENERATIONS, build 221: 126 s and a window with the lines, 6 s and no window ever after).
+    /// Without a window, or with no log read, nothing changes. Off (the default argument): as before.
+    static func verdict(_ trial: State.Trial, rule: Rule?, ending: Ending, seconds: Double, windowShown: Bool, scan: Scan?,
+                        keepFurther: Bool = false) -> Verdict {
         guard let rule else { return .takeOut("the rule is not in this build's table any more") }
         switch ending {
-        case .crashed: return .takeOut("the game still stopped by itself")
+        case .crashed:
+            if keepFurther, rule.auto == true, windowShown, let scan, !scan.showsSign(rule) { return .keep }
+            return .takeOut("the game still stopped by itself")
         case .killed: return .takeOut("Madeira closed again while the game ran")
         case .played: break
         }

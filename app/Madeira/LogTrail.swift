@@ -582,7 +582,10 @@ enum LogTrail {
         if let mb = pool.sizeMB { line += " | JIT pool \(mb) MB, \(pool.used >> 20) MB used" + (pool.exhausted > 0 ? ", ran out \(pool.exhausted)x" : "") }
         line += " | \(String(format: "%.0f", total)) s in all: \(steps)"
         if let error { line += " | last error: \(error)" }
-        LogStore.shared.log(line, level: why == "it closed by itself" && code.hasPrefix("exit code 0") ? .info : .error)
+        // (quit-not-error) The player's own Quit game with exit code 0 is a normal end too. It was
+        // logged as an error, so every normal quit sent an "errors" report.
+        let normalEnd = (why == "it closed by itself" || (why == "Quit game" && wineDone)) && code.hasPrefix("exit code 0")
+        LogStore.shared.log(line, level: normalEnd ? .info : .error)
         // (get-help) The game stopped by itself: a Windows error, an exit code other than 0, or no
         // window at all. Not when the player quit or stopped it (reason).
         // (stopped-smart) GetHelpCenter.verdict: also quiet for helper programs, installers and a game's own exit.

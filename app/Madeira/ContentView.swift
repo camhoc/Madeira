@@ -1702,7 +1702,7 @@ struct ContentView: View {
                     sessionBody
                         .navigationBarHidden(true)
                 } else if library.enabled {
-                    LibraryView(play: launchLibraryEntry, enableJIT: enableJIT,
+                    LibraryView(play: { launchLibraryEntry($0) }, enableJIT: enableJIT,
                                 startDock: { startDock($0, compactPool: $1) })
                 } else {
                     developerBody
@@ -2979,6 +2979,11 @@ struct ContentView: View {
         guard let hold = SteamOwnedLibrary.shared.cloudHold(appID) else { return true }
         library.cloudRetry = retry
         if hold == .stale { cloudWait(appID); return false }
+        // The game's own check is running: Play waits for it a short while, then asks.
+        if hold == .syncing, SteamOwnedLibrary.shared.cloudCheckOnly(appID) {
+            LogStore.shared.log("[steam-cloud] app=\(appID) before-play: waiting for the running check")
+            cloudWait(appID, patience: 20); return false
+        }
         LogStore.shared.log("[steam-cloud] app=\(appID) before-play: held \(hold)")
         library.cloudNotice = cloudNotice(appID, name: name, hold: hold)
         return false
@@ -3000,11 +3005,11 @@ struct ContentView: View {
     }
 
     /// Syncs the game's saves, then starts it; if the saves are still not settled, asks again.
-    private func cloudWait(_ appID: Int) {
+    private func cloudWait(_ appID: Int, patience: Int = 120) {
         guard SteamOwnedLibrary.shared.cloudWaitingFor == nil else { return }
         let name = MadeiraDock.games(drive: MadeiraDock.drive).first { $0.id == appID }?.name ?? "This game"
         Task { @MainActor in
-            let hold = await SteamOwnedLibrary.shared.settleCloud(appID)
+            let hold = await SteamOwnedLibrary.shared.settleCloud(appID, patience: patience)
             if let hold {
                 library.cloudNotice = cloudNotice(appID, name: name, hold: hold)
             } else {
@@ -3089,12 +3094,19 @@ struct ContentView: View {
     /// Play in the library (Library.swift): checks that a session can start,
     /// applies the entry's launch profile and runs the same full sequence as the
     /// developer interface's buttons.
-    private func launchLibraryEntry(_ entry: LibraryEntry) {
+    /// `again`: the same Play going on after the Steam install check (no second "play" step).
+    private func launchLibraryEntry(_ entry: LibraryEntry, again: Bool = false) {
         guard !ObeliskLinuxSession.shared.requiresRestart else {
             library.restartNotice = "Restart Madeira before switching from Linux to Wine iOS."
             return
         }
-        LogTrail.play(entry)   // madeira-log-trail: the start steps count from here
+        // (play-once) The install check ends by calling this function again for the same Play.
+        // LogTrail.play then ran twice: two "[step] ... play" lines, and LogRuns closed the first
+        // run record as "did not start", so every such log listed a run that never existed.
+        // env.MADEIRA_PLAY_ONCE = 0 counts it twice again.
+        if !again || !MadeiraConfig.flag("MADEIRA_PLAY_ONCE") {
+            LogTrail.play(entry)   // madeira-log-trail: the start steps count from here
+        }
         // madeira-bcd: a game seen for the first time starts with Madeira's recommended
         // settings (GameRecommendationsApply.swift).
         var entry = entry
@@ -3174,9 +3186,9 @@ struct ContentView: View {
                             + "In the game's page, choose Repair installed files (or Steam's Verify integrity of game files), then play again. Press Play again to start it anyway."
                     case .notChecked(let why):
                         LogStore.shared.log("[install-check] app=\(appID) not checked: \(why)")
-                        launchLibraryEntry(checked)
+                        launchLibraryEntry(checked, again: true)
                     case .fine:
-                        launchLibraryEntry(checked)
+                        launchLibraryEntry(checked, again: true)
                     }
                 }
                 return
@@ -3704,6 +3716,21 @@ struct ContentView: View {
                mb >= 256, mb <= 1152 {
                 poolSizeMB = mb
                 logStore.log("JIT pool overridden to \(mb)MB via \(gamePool != nil ? "the game's settings" : "madeira.cfg") pool")
+            }
+            // (pool-fit) env.MADEIRA_POOL_FIT = 1 in a game's own config: a pool sized to what this game used in
+            // its last runs (JITPoolFit, JITPoolMeter.swift), because the whole pool counts against the memory
+            // limit whether it is used or not. Off by default. A pool line, pool-low and Dock's compact pool keep
+            // their own size; a start without a library entry is not measured.
+            do {
+                let fitOn = MadeiraConfig.flag("MADEIRA_POOL_FIT", fallback: false)
+                let poolLow = (MadeiraConfig.gameValue("pool-low") ?? MadeiraConfig.get("pool-low") ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+                let fitKey = profile.flatMap { $0.desktop == true ? nil
+                    : JITPoolFit.key(windowsPath: $0.windowsPath, steamAppID: $0.steamAppID, dock: dockLaunch.dock) }
+                JITPoolFit.say = { [logStore] in logStore.log($0) }
+                let fit = JITPoolFit.begin(key: fitKey, standard: 896, ownSize: poolSizeMB != 896 || poolLow, enabled: fitOn)
+                if let line = fit.log { logStore.log(line) }
+                if fitOn, poolSizeMB == 896, !poolLow { poolSizeMB = fit.poolMB }
             }
             // ml694: W^X A/B switch. Documents/madeira-wx.txt containing "0"
             // disables page demotion for the SAME binary, so the on/off
@@ -4584,6 +4611,14 @@ struct ContentView: View {
                 }
             } else {
                 unsetenv("MADEIRA_MADSYNC_SESSION")
+            }
+            // A game whose install script runs a shared launcher's installer (Ubisoft Connect) runs that
+            // launcher in its session, so it gets the launcher's lines (DockInstallers.sharedLauncherInstallers);
+            // a start without one clears them. madeira.cfg's and the game's own lines are exported later and win.
+            for name in DockInstallers.sharedLauncherSessionNames where DockInstallers.launcherSessionEnv[name] == nil { unsetenv(name) }
+            for (name, value) in DockInstallers.launcherSessionEnv.sorted(by: { $0.key < $1.key }) {
+                setenv(name, value, 1)
+                logStore.log("[dock-installers] the game's install script runs a shared launcher: \(name)=\(value) for this session")
             }
             // A Dock session starts 64-bit (explorer, then the host), but the programs it starts
             // later are often 32-bit: one-time installers and the 32-bit games Valve's client

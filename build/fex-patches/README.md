@@ -68,3 +68,7 @@ patches onto it (or drop a patch the new pin already covers).
 0069 fex-memmove-exit-thunk (build-time, no switch; source and credit: pending-prs/fex-memmove-exit-thunk/README.md)
 
 0070 fex-apple-features (off by default; source and credit: pending-prs/fex-apple-features/README.md)
+
+0071 fex-flush-direction (off by default; source and credit: pending-prs/fex-flush-direction/README.md)
+
+0072 fex-store-before-flags (off by default; source and credit: pending-prs/fex-store-before-flags/README.md)

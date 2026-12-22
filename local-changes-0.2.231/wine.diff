@@ -408,6 +408,55 @@ index 06f3487dad2..fb32c42d67b 100644
      dsb = malloc(sizeof(*dsb));
      if (dsb == NULL) {
          WARN("out of memory\n");
+diff --git a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
+index 1c807c9adef..b531fc87cdb 100644
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -598,6 +598,28 @@ static void crash_mark( unsigned long long addr )
+     if (m) crash_used[m - crash_mods] = 1;
+ }
+ 
++/* (crash-code-bytes) The program's own instructions around an address, only when a loaded module holds it: a log can then
++ * tell which pointer was null without the game's files. Code bytes only, never data. Off with MADEIRA_CRASH_REPORT = 0. */
++static void crash_code( const char *what, ULONG_PTR addr, unsigned int before, unsigned int after )
++{
++    static unsigned char bytes[96];
++    const struct crash_mod *m = crash_find_module( crash_mods, crash_nmods, addr );
++    unsigned int i, len = before + after;
++
++    if (!m || len > sizeof(bytes) || addr - m->base < before || m->size - (addr - m->base) < after) return;
++    if (!crash_read( (void *)(addr - before), bytes, len, NULL )) return;
++    crash_begin();
++    crash_str( &crash_text, what );
++    crash_addr( &crash_text, crash_mods, crash_nmods, addr, sizeof(void *) * 2 );
++    crash_str( &crash_text, ":" );
++    for (i = 0; i < len; i++)
++    {
++        crash_str( &crash_text, i == before ? " | " : i % 8 ? "" : " " );
++        crash_hex( &crash_text, bytes[i], 2 );
++    }
++    crash_flush();
++}
++
+ static void crash_report( EXCEPTION_POINTERS *ep )
+ {
+     const int dg = sizeof(void *) * 2;
+@@ -702,6 +724,15 @@ static void crash_report( EXCEPTION_POINTERS *ep )
+         crash_flush();
+     }
+ 
++    crash_code( "code ", ip, 64, 32 );
++    for (i = 0, shown = 0; i < slots && shown < 4; i++)   /* the calls that led here: the bytes before each return address */
++    {
++        const struct crash_mod *m = crash_find_module( crash_mods, count, crash_stack[i] );
++        if (!m || m == crash_find_module( crash_mods, count, (ULONG_PTR)crash_report )) continue;
++        crash_code( "code before ", crash_stack[i], 48, 16 );
++        shown++;
++    }
++
+     crash_begin();
+     crash_str( &crash_text, "backtrace (frame chain; meaningless in code without frame pointers): " );
+     crash_addr( &crash_text, crash_mods, count, ip, dg );
 diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
 index 7b0f0a6a39a..9aef089a6fe 100644
 --- a/dlls/kernelbase/file.c
@@ -913,7 +962,7 @@ index 80f4b465214..6ba5c9d0f01 100644
                  if (SUCCEEDED(hr))
                  {
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
-index 38be4e2f650..42b760c37cc 100644
+index 38be4e2f650..cc7b0cf64be 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
 @@ -1405,6 +1405,45 @@ static BOOL arm64ec_iat_is_exported_x64( HMODULE module, const IMAGE_THUNK_DATA
@@ -971,6 +1020,290 @@ index 38be4e2f650..42b760c37cc 100644
  
      if (status)
      {
+@@ -1697,6 +1738,31 @@ static BOOL is_dll_native_subsystem( LDR_DATA_TABLE_ENTRY *mod, const IMAGE_NT_H
+     return TRUE;
+ }
+ 
++#if defined(__aarch64__) && !defined(__arm64ec__)
++/***********************************************************************
++ *           madeira_arm64_tls_sync
++ *
++ * arm64-tls-index-sync: env.MADEIRA_ARM64_TLS_SYNC = 1 gives a native ARM64
++ * program the TLS index sync ARM64EC has below. Its images run from a JIT-pool
++ * copy too, made before alloc_tls_slot, so without it the compiler's TLS reads
++ * use slot 0 for every DLL. Off by default.
++ */
++static BOOL madeira_arm64_tls_sync(void)
++{
++    static int on = -1;
++
++    if (on == -1)
++    {
++        UNICODE_STRING nm, val;
++        WCHAR buf[8];
++        RtlInitUnicodeString( &nm, L"MADEIRA_ARM64_TLS_SYNC" );
++        val.Buffer = buf; val.Length = 0; val.MaximumLength = sizeof(buf);
++        on = !RtlQueryEnvironmentVariable_U( NULL, &nm, &val ) && val.Length == sizeof(WCHAR) && buf[0] == '1';
++    }
++    return on;
++}
++#endif
++
+ /*************************************************************************
+  *		alloc_tls_slot
+  *
+@@ -1804,6 +1870,18 @@ static BOOL alloc_tls_slot( LDR_DATA_TABLE_ENTRY *mod )
+         if (i < 24) ERR( "[tls-jit-sync] module=%s slot=%lu copied=%lu\n",
+                          debugstr_w(mod->BaseDllName.Buffer), i, params.synced );
+     }
++#elif defined(__aarch64__)
++    if (madeira_arm64_tls_sync())
++    {
++        /* BeamNG.drive.arm64.exe: draco.dll (slot 5) read index 0 from its pool
++         * copy, took the program's TLS block for its own, believed a function
++         * static was initialised and dereferenced NULL in its DllMain. */
++        struct ios_sync_pe_write_params params = { (void *)dir->AddressOfIndex, sizeof(DWORD), 0 };
++        NTSTATUS sync = WINE_UNIX_CALL( unix_ios_sync_pe_write, &params );
++        if (sync || i < 24)
++            ERR( "[tls-jit-sync] arm64 module=%s slot=%lu copied=%lu status=%lx (env.MADEIRA_ARM64_TLS_SYNC=0 turns it off)\n",
++                 debugstr_w(mod->BaseDllName.Buffer), i, params.synced, sync );
++    }
+ #endif
+     tls_dirs[i] = *dir;
+     {
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+index e73550589e8..6b5c922e75c 100644
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -4927,6 +4927,7 @@ static void ios_cmd_scan_root( const char *what, const WCHAR *dos_dir, USHORT di
+ static LONG ios_xp_mode;   /* 0 not read, 1 off, 2 on; set with ios_cmd_mode */
+ static TEB *ios_xp_main_teb;
+ static LONG ios_xp_exit_done, ios_xp_busy, ios_xp_raise_n, ios_xp_nc_done, ios_xp_brand_done;
++static LONG ios_xp_hint_trace;   /* madeira [ow2-quit-trace] rev=ow2-quit-trace-1: env MADEIRA_EC_EXIT_HINT_TRACE = 1 */
+ /* the snapshot buffer: allocated only when the probe is on (no .bss when it is off) */
+ #define IOS_XP_SNAP_N 65536
+ static ULONG64 *ios_xp_snap;
+@@ -5039,6 +5040,14 @@ static void ios_xp_read_switch( WCHAR *env )
+         }
+         ios_xp_snap = mem;
+     }
++    RtlInitUnicodeString( &var, L"MADEIRA_EC_EXIT_HINT_TRACE" );
++    value.Length = 0;
++    value.MaximumLength = 2 * sizeof(WCHAR);
++    if (!RtlQueryEnvironmentVariable_U( env, &var, &value ) && value.Length == sizeof(WCHAR) && buffer[0] == '1')
++    {
++        ios_xp_hint_trace = 1;
++        ERR( "[ow2-quit-trace] rev=ow2-quit-trace-1 on (MADEIRA_EC_EXIT_HINT_TRACE=0 turns it off)\n" );
++    }
+     RtlInitUnicodeString( &var, L"MADEIRA_EC_EXIT_PROBE_AV" );
+     value.Length = 0;
+     value.MaximumLength = sizeof(buffer);
+@@ -5165,12 +5174,44 @@ static void ios_xp_leave(void)
+     InterlockedExchange( &ios_xp_busy, 0 );
+ }
+ 
++/* madeira [ow2-quit-trace] rev=ow2-quit-trace-1 (LOG ONLY, off by default; env MADEIRA_EC_EXIT_HINT_TRACE = 1).
++ * Overwatch 2 quits by itself through CrashMailer_64.exe. In its 0.2.201 and 0.2.205 logs the main thread makes no
++ * information query for 11 s, then its only SystemProcessorPerformanceInformation query of the run, 665 and 642 ms
++ * before CrashMailer starts: the crash report's first step. The snapshot taken at the exit holds only blocks run after
++ * the decision; this one, taken at that query, holds the blocks before it, and the return addresses on the stack. */
++static void ios_xp_quit_trace( const char *why )
++{
++    char w[96];
++    ULONG_PTR sp = (ULONG_PTR)&w & ~(ULONG_PTR)7;
++    ULONG i, shown = 0;
++
++    if (!ios_xp_enter()) return;
++    ERR( "[ow2-quit-trace] %s on thread %04lx: code addresses on its stack, innermost first\n", why, ios_cmd_tid() );
++    for (i = 0; i < 4096 && shown < 64; i++)
++    {
++        ULONG64 v = 0;
++        ULONG_PTR rip;
++        struct ios_cmd_mod *m;
++
++        if (sp + i * 8 >= (ULONG_PTR)NtCurrentTeb()->Tib.StackBase) break;
++        if (ios_cmd_read( sp + i * 8, &v, 8 ) != 8) break;
++        rip = (ULONG_PTR)xlate_ios_jit_rev( (void *)(ULONG_PTR)v );
++        if (!(m = ios_cmd_module( rip )) || !ios_cmd_in_exec( m, rip )) continue;
++        ERR( "[ow2-quit-trace] [sp+%#lx]=%I64x %s\n", i * 8, v, ios_cmd_where( (ULONG_PTR)v, w, sizeof(w) ) );
++        ios_cmd_hexline( "quit-trace code ret-64", rip - 64, 64 );
++        shown++;
++    }
++    ios_xp_blocks( "quit trace", NtCurrentTeb() );
++    ios_xp_leave();
++}
++
+ /* An exit-path hint (an SystemProcessorPerformanceInformation query, the winbrand.dll load): one line each, the
+  * first time only, and no snapshot. Overlays, CPU monitors and branding code cause these long before an exit. */
+ static void ios_xp_exit_hint( LONG *latch, const char *why )
+ {
+     if (ios_xp_mode != 2 || *latch || InterlockedExchange( latch, 1 )) return;
+     ERR( "[crashmailer-exit-probe] exit-path hint (log only): %s, on thread %04lx\n", why, ios_cmd_tid() );
++    if (ios_xp_hint_trace && latch == &ios_xp_sppi_done) ios_xp_quit_trace( why );
+ }
+ 
+ /* The real exit (NtTerminateProcess): the main thread's block snapshot, once. A busy printer does not use up
+@@ -6377,6 +6418,52 @@ static void ios_seh_xlate_note( PEXCEPTION_ROUTINE orig, PEXCEPTION_ROUTINE fina
+ }
+ 
+ 
++/* exc-text-full (LOG ONLY): the one-line dump below keeps the first 223 (wide: 110)
++ * characters, and Unreal's fatal text has its error code and source file after
++ * that ("...[Line: 1030] .hr failed . at ..WindowsD3D12Vi"). When the first
++ * part reads like an error, print the rest, up to 2000 characters. Addresses
++ * are read in small pieces so an unreadable page only ends the text. */
++static void ios_exc_dump_rest( const char *what, ULONG_PTR addr, SIZE_T pos, SIZE_T len, int wide, const char *first )
++{
++    static const char * const words[] = { "rror", "ailed", "atal", "ssert", "rash", "xception" };
++    unsigned int k, part;
++
++    for (k = 0; k < ARRAY_SIZE(words); k++) if (strstr( first, words[k] )) break;
++    if (k == ARRAY_SIZE(words)) return;
++    if (len > 2000) len = 2000;
++
++    for (part = 2; pos < len; part++)
++    {
++        WCHAR wbuf[64];
++        char buf[128], out[129];
++        SIZE_T got = 0, n = len - pos, i;
++        NTSTATUS status;
++
++        if (wide)
++        {
++            if (n > ARRAY_SIZE(wbuf)) n = ARRAY_SIZE(wbuf);
++            status = NtReadVirtualMemory( GetCurrentProcess(), (char *)addr + pos * sizeof(WCHAR), wbuf, n * sizeof(WCHAR), &got );
++            got /= sizeof(WCHAR);
++        }
++        else
++        {
++            if (n > sizeof(buf)) n = sizeof(buf);
++            status = NtReadVirtualMemory( GetCurrentProcess(), (char *)addr + pos, buf, n, &got );
++        }
++        if (status || !got) return;
++        for (i = 0; i < got; i++)
++        {
++            unsigned int c = wide ? wbuf[i] : (unsigned char)buf[i];
++            if (!c) break;
++            out[i] = (c >= 32 && c < 127) ? (char)c : '.';
++        }
++        out[i] = 0;
++        if (i) ERR( "[exc] ml812   %s (part %u): \"%s\"\n", what, part, out );
++        if (i < got) return;
++        pos += got;
++    }
++}
++
+ /**********************************************************************
+  *           call_seh_handlers
+  *
+@@ -6434,6 +6521,8 @@ static int ios_exc_dump_str( const char *what, ULONG_PTR addr, SIZE_T len, int w
+         out[i] = 0;
+     }
+     ERR( "[exc] ml812   %s: \"%s\"\n", what, out );
++    if (i && i == (wide ? min( len, 110 ) : min( len, sizeof(out) - 1 )) && i < len)
++        ios_exc_dump_rest( what, addr, i, len, wide, out );
+     return strstr( out, "LowLevelFatalError" ) != NULL;
+ }
+ 
+diff --git a/dlls/ntdll/time.c b/dlls/ntdll/time.c
+index f86ced8e466..ddae583b076 100644
+--- a/dlls/ntdll/time.c
++++ b/dlls/ntdll/time.c
+@@ -408,6 +408,77 @@ static inline ULONGLONG qpc_to_ticks( ULONGLONG c )
+     return (c / qpc_freq) * TICKSPERSEC + (c % qpc_freq) * TICKSPERSEC / qpc_freq;
+ }
+ 
++/* madeira qpc-spin-relief (rev=qpc-spin-relief-1), opt-in per game:
++ * env.MADEIRA_QPC_SPIN_RELIEF = N (20..2000, microseconds; unset or 0 = off, nothing changes).
++ *
++ * Some games wait for the next frame, or for the GPU, by reading the clock in a
++ * closed loop. [xp-api-qpc] shows it as millions of reads a second on one thread
++ * with every gap under 1 us: State of Decay 2 ~10.8 M/s (build 187 log, that
++ * thread 0.98 core of the process's 2.46), DARK SOULS III ~19 M/s (216, 0.95 of
++ * 1.42), ASTLIBRA Revision ~7.8 M/s (225, 0.27 of 0.54), Slay the Spire 2
++ * ~2.7 M/s (89, 0.33 of 1.45). On Windows that costs a spare desktop core; on
++ * a phone it is one of the two fast cores and part of the heat budget.
++ *
++ * With the switch on, a thread that has read the clock with every gap under
++ * 1 us for QPC_RELIEF_RUN_US without a break sleeps N us inside the read and
++ * then returns the time after the sleep, so the game sees a correct clock and
++ * polls every N us instead of every ~0.1 us. The first read after real work
++ * (a gap of 1 us or more) ends the run and reads are immediate again.
++ * A deadline the game spins up to is overshot by at most N us plus the wake
++ * latency. Reads on other threads are not touched. 64-bit ARM64EC/ARM64 ntdll
++ * only (a 32-bit game's clock reads do not come through here).
++ *
++ * The switch is read the first time any thread reaches the run length, so a
++ * process that never spins never reads it. One line when it first acts:
++ *   [qpc-relief] rev=qpc-spin-relief-1 on: N us naps ... */
++#define QPC_RELIEF_RUN_US 300
++struct qpc_relief { DWORD tid, pad; ULONGLONG run_start; };
++static struct qpc_relief qpc_relief_tab[256];   /* same tid hash as ios_xp_nt.qpc; a collision only restarts a run */
++static LONG qpc_relief_us = -1;                 /* -1 not read yet, 0 off, else the nap in us */
++static LONG qpc_relief_said;
++
++static LONG qpc_relief_read_switch(void)
++{
++    UNICODE_STRING name = RTL_CONSTANT_STRING( L"MADEIRA_QPC_SPIN_RELIEF" );
++    WCHAR buf[8];
++    UNICODE_STRING value = { 0, sizeof(buf) - sizeof(WCHAR), buf };
++    LONG us = 0;
++    unsigned int i, n;
++
++    if (!RtlQueryEnvironmentVariable_U( NULL, &name, &value ))
++    {
++        n = value.Length / sizeof(WCHAR);
++        for (i = 0; i < n && buf[i] >= '0' && buf[i] <= '9'; i++) us = us * 10 + (buf[i] - '0');
++        if (i != n || !n) us = 0;               /* not a plain number: off */
++        else if (us && us < 20) us = 20;
++        else if (us > 2000) us = 2000;
++    }
++    InterlockedCompareExchange( &qpc_relief_us, us, -1 );
++    return ReadNoFence( &qpc_relief_us );
++}
++
++/* Called with the gap d (ticks) since this thread's previous read; returns the
++ * counter to report: c itself, or a later reading taken after a nap. */
++static ULONGLONG qpc_relief_step( DWORD tid, ULONGLONG c, ULONGLONG d, ULONGLONG tick_us )
++{
++    struct qpc_relief *r = &qpc_relief_tab[(tid >> 2) & 255];
++    LARGE_INTEGER nap;
++    LONG us;
++
++    if (r->tid != tid || d >= tick_us) { r->tid = tid; r->run_start = c; return c; }
++    if (c - r->run_start < tick_us * QPC_RELIEF_RUN_US) return c;
++    us = ReadNoFence( &qpc_relief_us );
++    if (us < 0) us = qpc_relief_read_switch();
++    if (us <= 0) { r->run_start = c; return c; }   /* off: look again a run later, costs one compare per read */
++    if (!InterlockedExchange( &qpc_relief_said, 1 ))
++        ERR( "[qpc-relief] rev=qpc-spin-relief-1 on: %d us naps for a thread that reads the clock in a closed loop "
++             "(first: thread %04x after %u us of reads under 1 us apart; MADEIRA_QPC_SPIN_RELIEF)\n",
++             (int)us, (unsigned int)tid, QPC_RELIEF_RUN_US );
++    nap.QuadPart = -(LONGLONG)us * 10;
++    NtDelayExecution( FALSE, &nap );
++    return qpc_read_cntvct();
++}
++
+ BOOL WINAPI DECLSPEC_HOTPATCH RtlQueryPerformanceCounter( LARGE_INTEGER *counter )
+ {
+     ULONGLONG c;
+@@ -444,8 +515,15 @@ BOOL WINAPI DECLSPEC_HOTPATCH RtlQueryPerformanceCounter( LARGE_INTEGER *counter
+         if (q->tid != tid) { q->tid = tid; q->last = c; q->calls = 0; memset( q->hist, 0, sizeof(q->hist) ); }
+         else
+         {
+-            ULONGLONG d = c - q->last;
++            ULONGLONG d = c - q->last, c2;
+             q->hist[d < t1 ? 0 : d < t10 ? 1 : d < t100 ? 2 : d < t1000 ? 3 : 4]++;
++            /* qpc-spin-relief: after a nap the reported time is the time after it, and the
++             * next gap is measured from there, so the run goes on while the loop does */
++            if (ReadNoFence( &qpc_relief_us ) && (c2 = qpc_relief_step( tid, c, d, t1 )) != c)
++            {
++                c = c2;
++                counter->QuadPart = (LONGLONG)qpc_to_ticks( c ) + qpc_offset;
++            }
+             q->last = c;
+         }
+         q->calls++;
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
 index 06dfa2a9eec..a479bf7bfb1 100644
 --- a/dlls/ntdll/unix/file.c
@@ -1013,7 +1346,7 @@ index 06dfa2a9eec..a479bf7bfb1 100644
          if (buffer)
          {
 diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
-index 7aca0b76b97..1e166b9814d 100644
+index 7aca0b76b97..76a52c823f1 100644
 --- a/dlls/ntdll/unix/sync.c
 +++ b/dlls/ntdll/unix/sync.c
 @@ -3563,11 +3563,42 @@ NTSTATUS WINAPI NtSignalAndWaitForSingleObject( HANDLE signal, HANDLE wait,
@@ -1105,6 +1438,49 @@ index 7aca0b76b97..1e166b9814d 100644
  
          for (;;)
          {
+@@ -5133,10 +5189,14 @@ void ios_orphan_check( const unsigned long long *live_stamps, int nstamps )
+     static int stamped_count, stamped_next;
+     static int guest_lock_logs;
+     unsigned long long checked[64];
+-    int i, j, k, nchecked = 0;
++    int i, j, k, nchecked = 0, safe_read;
+     /* The existing rollback switch still disables all orphan releases. */
+     const char *mode = getenv( "MADEIRA_LOCK_ORPHAN" );
+     if (mode && !strcmp( mode, "0" )) return;
++    {
++        const char *safe = getenv( "MADEIRA_ORPHAN_SAFE_READ" );
++        safe_read = (safe && !strcmp( safe, "1" ));
++    }
+     for (k = 0; k < nstamps; k++)
+     {
+         if (!live_stamps[k]) continue;
+@@ -5161,6 +5221,26 @@ void ios_orphan_check( const unsigned long long *live_stamps, int nstamps )
+         for (j = 0; j < IOS_ALERT_WAITER_MAX; j++)
+             if (ios_alert_waiters[j].addr == a) nsame++;
+         if (nsame < 3) continue;
++        /* (orphan-safe-read) msync succeeds on a page that is mapped but not
++         * readable, and the plain read then stopped the whole app (player
++         * report, build 225: SIGBUS in ios_orphan_check on the pool warmer
++         * thread). Read the word through Mach, which fails without a fault.
++         * Off by default (a test row turns it on for Age of Empires II: Definitive Edition);
++         * env.MADEIRA_ORPHAN_SAFE_READ = 1 reads it through Mach, unset or 0 reads it the old way. */
++        if (safe_read)
++        {
++            if (!ios_alert_waiter_read( &word, (const void *)(ULONG_PTR)lock, sizeof(word) ))
++            {
++                static int unreadable_logs;
++                if (unreadable_logs < 4)
++                {
++                    unreadable_logs++;
++                    dprintf( 2, "[orphan-check] rev=orphan-safe-read-1 lock %#llx is not readable, skipped\n", lock );
++                }
++                continue;
++            }
++        }
++        else
+         {
+             char *page = (char *)((ULONG_PTR)lock & ~0x3fffULL);
+             if (msync( page, 0x4000, MS_ASYNC )) continue;
 diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
 index ee9e55b88ef..4656351cde7 100644
 --- a/dlls/ntdll/unix/system.c

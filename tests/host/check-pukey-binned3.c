@@ -52,6 +52,14 @@ int main(int argc, char **argv)
     memcpy(t + base + 0x10000 - 1, t + base - 1, PUKEY_SPAN + 1); /* two copies: found twice, caller refuses */
     assert(pukey_find_layout(t, len, &where) == 2);
     memset(t + base + 0x10000 - 1, 0, PUKEY_SPAN + 1);
+    /* pukey-binned3-auto: sizes and the pick per address map */
+    assert(pukey_slot_ok(16) && pukey_slot_ok(32) && pukey_slot_ok(256) && pukey_slot_ok(512));
+    assert(!pukey_slot_ok(0) && !pukey_slot_ok(8) && !pukey_slot_ok(48) && !pukey_slot_ok(1024) && !pukey_slot_ok(-1));
+    assert(pukey_auto_slot(0x8000000000ull) == 512 && 512u * PUKEY_CLASS_COUNT == 24576u);
+    assert(pukey_auto_slot(0x7180000000ull) == 32 && pukey_auto_slot(0xfc0000000ull) == 32);
+    assert(pukey_auto_slot(0x458000000ull) == 32 && pukey_auto_slot(0) == 32);
+    { unsigned char c[0x6000]; unsigned mb;
+      for (mb = 16; mb <= 512; mb *= 2) { memcpy(c, t + base - 1, PUKEY_SPAN + 1); check_set(c, 1, mb); } }
     check_set(t, base, 16);
     assert(pukey_find_layout(t, len, &where) == 0);      /* already changed: no match, no double patch */
     puts("PASS synthetic");

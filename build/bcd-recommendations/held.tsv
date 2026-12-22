@@ -89,8 +89,8 @@ enshrouded	Enshrouded	incomplete	Madeira does not read: env.MADEIRA_POOL_MARGIN_
 eslabong	Eslabong	skip	named in skip-ids.txt
 f1-2020	F1 2020	incomplete	Madeira does not read: env.MADEIRA_PAUSE_IN_BACKGROUND
 fallout-4	Fallout 4	incomplete	Madeira does not read: env.MADEIRA_SPAWN_SWAP
-far-cry-3	Far Cry 3	incomplete	Madeira does not read: env.MADEIRA_DOCK_SCRIPT_REGISTRY, env.MADEIRA_FEX_ARENA_REAP, env.MADEIRA_FEX_CALLRET_RESERVE_KB, env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_KILL_REAP, env.MADEIRA_POOL_CODE_FOREGROUND, env.MADEIRA_SELF_WRITE, env.MADEIRA_WOA_RECHECK, pool-split-retry
-far-cry-4	Far Cry 4	incomplete	Madeira does not read: env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_GL_EMPTY_EXTENSIONS, env.MADEIRA_KILL_REAP, env.MADEIRA_POOL_CODE_FOREGROUND, env.MADEIRA_SELF_WRITE, env.MADEIRA_WOA_RECHECK, env.MADEIRA_X64_HOOK_ZONE, pool-split-retry
+far-cry-3	Far Cry 3	incomplete	Madeira does not read: env.MADEIRA_DOCK_SCRIPT_REGISTRY, env.MADEIRA_FEX_ARENA_REAP, env.MADEIRA_FEX_CALLRET_RESERVE_KB, env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_KILL_REAP, env.MADEIRA_POOL_CODE_FOREGROUND, env.MADEIRA_WOA_RECHECK, pool-split-retry
+far-cry-4	Far Cry 4	incomplete	Madeira does not read: env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_GL_EMPTY_EXTENSIONS, env.MADEIRA_KILL_REAP, env.MADEIRA_POOL_CODE_FOREGROUND, env.MADEIRA_WOA_RECHECK, pool-split-retry
 far-cry-primal	Far Cry Primal	skip	named in skip-ids.txt
 farming-simulator-22-epic	Farming Simulator 22 (Epic)	incomplete	Madeira does not read: env.BCD_EPIC_HOST_START
 fernbus-simulator	Fernbus Simulator	untried	BCD's notes: Not tried
@@ -121,7 +121,6 @@ half-life-2	Half-Life 2	incomplete	Madeira does not read: env.MADEIRA_GUARD_NEIG
 half-life-2-deathmatch	Half-Life 2: Deathmatch	untried	BCD's notes: Not tried
 half-sword-demo	Half Sword Demo	untried	BCD's notes: Not tried
 haste	Haste	skip	named in skip-ids.txt
-hearts-of-iron-iv	Hearts of Iron IV	untried	BCD's notes: Not tried
 hellblade-senuas-sacrifice	Hellblade: Senua's Sacrifice	incomplete	Madeira does not read: present-lum
 hello-neighbor	Hello Neighbor	incomplete	Madeira does not read: env.MADEIRA_FEX_SHA
 hitman-2016	HITMAN (2016)	incomplete	Madeira does not read: oversize-reserve-virtual
@@ -263,10 +262,10 @@ the-witcher-enhanced-edition	The Witcher: Enhanced Edition	incomplete	Madeira do
 the-wolf-among-us-remastered	The Wolf Among Us Remastered	untried	BCD's notes: Not tried
 thief-deadly-shadows	Thief: Deadly Shadows	untried	BCD's notes: Not tried
 tiny-tinas-wonderlands	Tiny Tina's Wonderlands	incomplete	Madeira does not read: d3d12-pipeline-library
-trackmania	Trackmania	incomplete	Madeira does not read: env.MADEIRA_SELF_WRITE_PRIVATE, env.MADEIRA_X64_HOOK_ZONE, pool-split-retry
+trackmania	Trackmania	incomplete	Madeira does not read: pool-split-retry
 turbodismount2	Turbo Dismount 2	untried	BCD's notes: Not tried
 turing-complete	Turing Complete	incomplete	Madeira does not read: env.MADEIRA_FEX_EXEC_RECHECK
-ubisoft-connect	Ubisoft Connect	incomplete	Madeira does not read: env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_SELF_WRITE, env.MADEIRA_WOA_RECHECK
+ubisoft-connect	Ubisoft Connect	incomplete	Madeira does not read: env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_WOA_RECHECK
 ultimate-marvel-vs-capcom-3	ULTIMATE MARVEL VS. CAPCOM 3	untried	BCD's notes: Not tried
 ultra-street-fighter-iv	Ultra Street Fighter IV	untried	BCD's notes: Not tried
 underkeep	Underkeep	untried	BCD's notes: Not tried
@@ -276,7 +275,7 @@ vampire-crawlers	Vampire Crawlers	skip	named in skip-ids.txt
 vrchat	VRChat	skip	named in skip-ids.txt
 warcraft-2-bne	Warcraft II: Battle.net Edition	untried	BCD's notes: Not yet run
 warriors-orochi-3-ultimate	WARRIORS OROCHI 3 Ultimate Definitive Edition	incomplete	Madeira does not read: env.MADEIRA_D3D11_LOCAL_SHARE
-watch-dogs	Watch Dogs	incomplete	Madeira does not read: env.MADEIRA_SELF_WRITE, env.MADEIRA_X64_HOOK_ZONE
+watch-dogs	Watch Dogs	untried	BCD's notes: Not tried
 we-steal-from-old-people	We Steal From Old People: The Game	skip	named in skip-ids.txt
 what-lies-in-the-multiverse	What Lies in the Multiverse	incomplete	Madeira does not read: env.MADEIRA_MFC32
 windbound-epic	Windbound (Epic Games Store copy)	incomplete	Madeira does not read: env.BCD_EPIC_HOST_START

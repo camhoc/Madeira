@@ -1795,6 +1795,28 @@ static UINT32 ios_audio_lead_ms(void)
     return (UINT32)cached;
 }
 
+/* audio-short-ring: how soon a wake-up the client did not answer is repeated.
+ *
+ * A client that never queues more than two periods (Microsoft's own XAudio2 2.7, SDL's WASAPI
+ * backend) has no room when the loop wakes it 1 ms after its last write, and was then not woken
+ * again for 10 ms: one period per ~11 ms while the device plays one per 10 ms, so its 20 ms ran
+ * dry over and over (Final Fantasy XIII, Resident Evil 6: gaps in every 10 s window). With
+ * MADEIRA_AUDIO_RETRY_MS = 1..9 the wake-up is repeated after that many ms, for about 24 ms, and
+ * only then does the loop fall back to the 10 ms beat for a client that is paused. Unset, 0 or
+ * anything else: 10 ms, two tries, as before. */
+static UINT32 ios_audio_retry_ms(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        const char *e = getenv("MADEIRA_AUDIO_RETRY_MS");
+        int v = e ? atoi(e) : 0;
+        cached = (v >= 1 && v <= 9) ? v : 10;
+        if (cached != 10)
+            fprintf(stderr, "[ios_audio] short-ring rev=audio-short-ring-1 on: unanswered wake-ups repeat after %d ms\n", cached);
+    }
+    return (UINT32)cached;
+}
+
 static uint64_t ns_to_mach(uint64_t ns) {
     if (!g_timebase.denom) mach_timebase_info(&g_timebase);
     return ns * g_timebase.denom / g_timebase.numer;
@@ -1828,6 +1850,9 @@ static NTSTATUS ios_timer_loop(void *args) {
     uint64_t rep_ns = 0, rep_wr = 0, rep_short = 0, rep_clamped = 0;
     uint32_t rep_cbs = 0, rep_short_cbs = 0, wakes = 0, unanswered = 0;
     uint64_t pad_min = UINT64_MAX, pad_max = 0, late_max_ns = 0;
+    const uint32_t retry_ms = ios_audio_retry_ms();
+    const uint64_t retry_ns = (uint64_t)retry_ms * 1000000;
+    const uint32_t give_up = retry_ms < 10 ? 24 / retry_ms + 1 : 2;   /* tries before the 10 ms beat */
 
     if (!s) return STATUS_SUCCESS;
     atomic_store_explicit(&s->timer_running, 1, memory_order_release);
@@ -1867,7 +1892,7 @@ static NTSTATUS ios_timer_loop(void *args) {
 
         if (pad < lead) {
             if (wr != sig_wr) unanswered = 0;
-            if (wr != sig_wr || now - sig_ns >= 10000000) {
+            if (wr != sig_wr || now - sig_ns >= retry_ns) {
                 if (wr == sig_wr) unanswered++;
                 NtSetEvent(s->event, NULL);
                 sig_wr = wr;
@@ -1875,9 +1900,10 @@ static NTSTATUS ios_timer_loop(void *args) {
                 wakes++;
             }
             /* Look again for the client's answer in 1 ms; a client that left two
-             * wake-ups unanswered (paused, starved) is looked at on the 10 ms beat
-             * until it writes again, not 1000 times a second. */
-            sleep_ns = unanswered >= 2 ? 10000000 : 1000000;
+             * wake-ups unanswered (paused, starved; more with MADEIRA_AUDIO_RETRY_MS)
+             * is looked at on the 10 ms beat until it writes again, not 1000 times a
+             * second. */
+            sleep_ns = unanswered >= give_up ? 10000000 : 1000000;
         } else {
             sleep_ns = (pad - lead) * 1000000000ull / rate;   /* until the lead is used up */
             if (sleep_ns < 1000000) sleep_ns = 1000000;

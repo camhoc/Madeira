@@ -288,7 +288,9 @@ enum StikJITHelper {
     private static func takeShortMapWowHold() {
         guard !shortMapWowHoldTaken else { return }
         unsetenv("WINE_IOS_SHORT_MAP_WOW_HOLD")
-        let v = (MadeiraConfig.gameValue("env.MADEIRA_SHORT_MAP_WOW_SLOT") ?? MadeiraConfig.get("env.MADEIRA_SHORT_MAP_WOW_SLOT") ?? "")
+        // short-map-slot-arena: the last source is the environment, where TestDefaults.applyForGame puts the fixes written for this game.
+        let v = (MadeiraConfig.gameValue("env.MADEIRA_SHORT_MAP_WOW_SLOT") ?? MadeiraConfig.get("env.MADEIRA_SHORT_MAP_WOW_SLOT")
+                 ?? getenv("MADEIRA_SHORT_MAP_WOW_SLOT").map { String(cString: $0) } ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard v == "1", !scHoldTaken else { return }
         let sc = (MadeiraConfig.gameValue("env.MADEIRA_SC_PA_POOLS") ?? MadeiraConfig.get("env.MADEIRA_SC_PA_POOLS") ?? "")
@@ -614,6 +616,8 @@ enum StikJITHelper {
         // is already mapped, which removes the collision without naming an RX
         // address ourselves. Failure is still never fatal -- we log and continue
         // exactly as before, and MADEIRA_NO_EXE_WINDOW=1 skips it.
+        let firstPoolRequest = shortWindowPossible   // [exe-window-short]
+        shortWindowPossible = false
         let exeWinBase: vm_address_t = 0x140000000
         // ml1037: 128MB, not 256MB. The census on the iPhone 18 Pro read
         //   0x12067c000+505MB | [window 256MB] | 0x150000000+500MB | 0x16fa24000+261MB
@@ -704,6 +708,12 @@ enum StikJITHelper {
                 let occN = Int(madeira_early_win_occ_n)
                 if occN == 0 {
                     LogStore.shared.log("[win-occupants] at image load: none recorded (the window claim did not fail then, or the scan found nothing)")
+                }
+                // [exe-window-short] the whole 128MB is lost, but its start is often still free: keep
+                // [0x140000000, first occupant) for the game's own fixed-base program.
+                if ProcessInfo.processInfo.environment["MADEIRA_EXE_WINDOW_SHORT"] == "1" {   // 1: hold the free start of a window that something else sits in (default: hold nothing)
+                    holdShortExeWindow(base: exeWinBase, end: exeWinBase + exeWinSize, occupantFound: pkr == KERN_SUCCESS,
+                                       occupant: pa, firstRequest: firstPoolRequest)
                 }
                 for i in 0..<min(occN, 6) {
                     let o = withUnsafePointer(to: &occ) { $0.withMemoryRebound(to: madeira_win_occ.self, capacity: 6) { $0[i] } }
@@ -1802,6 +1812,47 @@ enum StikJITHelper {
             text += String(format: " and [0x%lx,0x%lx) (%luMB, the main thread's stack)", h.off, h.end, (h.end - h.off) >> 20)
         }
         return text + " are never handed out"
+    }
+
+    /// [exe-window-short] what holdShortExeWindow decides, from the first mapping at or above `base`:
+    /// how much of [base, end) is free below it (whole 16KB pages, 1MB or more; else 0).
+    static func shortExeWindow(base: UInt, end: UInt, occupantFound: Bool, occupant: UInt) -> UInt {
+        guard occupantFound, occupant > base else { return 0 }
+        let size = (min(occupant, end) - base) & ~UInt(0x3fff)
+        return size >= 1 << 20 ? size : 0
+    }
+
+    /// The first pool request of this app run is still to come. ntdll reads WINE_IOS_EXE_WINDOW once per app run
+    /// (ios_exe_win_init), so a hold made for a later start would never be released.
+    private static var shortWindowPossible = true
+
+    /// [exe-window-short] env.MADEIRA_EXE_WINDOW_SHORT = 1. When something sits inside [0x140000000, +128MB) at
+    /// start, nothing was held, and dockhost.exe (relocatable, preferred base 0x140000000) took the address first; a
+    /// game program with its relocations stripped then failed with "failed to create main module ... c0000018"
+    /// (Hard Reset Redux on 0.2.221, a 16KB malloc page at 0x147d00000 or 0x141d00000). Hold the free part below
+    /// the first mapping instead: ntdll releases it to a fixed-base program that fits. `windowHeld` stays false, so
+    /// the pool is placed exactly as before.
+    private static func holdShortExeWindow(base: vm_address_t, end: vm_address_t, occupantFound: Bool, occupant: vm_address_t,
+                                           firstRequest: Bool) {
+        guard firstRequest else {
+            LogStore.shared.log("[exe-window-short] not the first start since Madeira opened: no short window (close Madeira and start this game first)")
+            return
+        }
+        let size = shortExeWindow(base: UInt(base), end: UInt(end), occupantFound: occupantFound, occupant: UInt(occupant))
+        guard size > 0 else {
+            LogStore.shared.log("[exe-window-short] nothing free at 0x140000000: no short window (closing and reopening Madeira may move it)")
+            return
+        }
+        var a = base
+        let kr = vm_allocate(mach_task_self_, &a, vm_size_t(size), 0 /* VM_FLAGS_FIXED */)
+        guard kr == KERN_SUCCESS else {
+            LogStore.shared.log("[exe-window-short] could not hold \(size >> 10)KB at 0x140000000 (kr=\(kr))", level: .error)
+            return
+        }
+        _ = vm_protect(mach_task_self_, a, vm_size_t(size), 0, VM_PROT_NONE)
+        setenv("WINE_IOS_EXE_WINDOW", String(format: "%lx:%lx", Int(base), Int(size)), 1)
+        LogStore.shared.log("[exe-window-short] rev=exe-window-short-1 holding [0x140000000,+\(size >> 10)KB) for a fixed-base program that fits "
+            + "(env.MADEIRA_EXE_WINDOW_SHORT = 0 turns this off)", level: .success)
     }
 
     /// madeira-bcd split pool: the second debugger region. It is the largest free

@@ -90,6 +90,21 @@ check(names and names == pl, 'TestDefaults.perLaunch = WineProcessBridge per_lau
 clash = sorted(k[4:] for k in tds if k[4:] in pl)
 check(not clash, 'no test default on a per-launch name' + (f': {clash}' if clash else ''))
 
+# roblox-installer-handoff: a player opens RobloxStudioInstaller.exe, which starts Studio and exits; that session needs Studio's fixes
+# and must go on with Studio.
+_rb = 'RobloxStudioInstaller.exe'
+check(all(on_for('env.' + k, e) for k in ('MADEIRA_UCRT_ATTACH_ORDER', 'MADEIRA_ILLEGAL_OWNER', 'MADEIRA_IMAGE_PATCH_TRACE') for e in (_rb, 'RobloxStudioBeta.exe')),
+      'roblox-installer-handoff: per-game rows cover the installer and Studio')
+_mg = {m[0]: (m[1], m[2].split()) for m in re.findall(r'\("(MADEIRA_[A-Z0-9_]+)", "([^"]*)", "([^"]*)"\)', td[td.index('static let moreGames'):td.index('static func autoWanted')])}
+_wc = _mg.get('MADEIRA_WAIT_CHILDREN', ('', []))   # one row per name (first wins): shared with unity-short-map (exe:EOSBootstrapper.exe)
+check(_wc[0] == '1' and [g for g in _wc[1] if 'roblox' in g.lower()] == ['exe:' + _rb],
+      'roblox-installer-handoff: of Roblox\'s programs only the installer keeps the session for its child')
+check('exe:EOSBootstrapper.exe' in _wc[1], 'unity-short-map: Epic\'s starter keeps the session for its child (same MADEIRA_WAIT_CHILDREN row)')
+check(all('exe:' + _rb in _mg.get(k, ('', []))[1] for k in ('MADEIRA_ICMP_CTX_FIX', 'MADEIRA_GUEST_LOG_LIMIT')) and 'MADEIRA_GUEST_LOG' not in _mg,
+      'roblox-installer-handoff: network fix and longer error log in the installer session; every log line never for players')
+check(all('key: "env.' + k + '"' in (app / 'ConfigCatalog.generated.swift').read_text(encoding='utf-8') for k in _mg),
+      'every moreGames switch is in the catalog (autoWanted skips one that is not)')
+
 stamp = root / 'build/tools/set-test-build-stamp.sh'
 check(stamp.exists() and os.access(stamp, os.X_OK), 'stamp script build/tools/set-test-build-stamp.sh')
 with tempfile.TemporaryDirectory() as d:
@@ -125,6 +140,9 @@ enum MadeiraConfig {
     }
 }
 enum ConfigCatalog { static let generated: [ConfigOption] = [] }
+// (fix-lines-to-log) stand-in: Madeira's log, written to stderr here so the existing stderr checks still see the lines.
+final class LogStore { static let shared = LogStore()
+    func log(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) } }
 '''
 main = r'''
 import Foundation
@@ -214,6 +232,21 @@ TestDefaults.applyForGame(exe: "BeamNG.drive.x64.exe", steamAppID: nil, isTest: 
 print("auto=" + [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9].joined(separator: ","))
 print("autoNames=" + TestDefaults.autoWanted(ao).map(\.name).joined(separator: " "))
 print("autoOn=\(TestDefaults.autoOn(name: "MADEIRA_AF_FIX", value: "1", exe: "", steamAppID: 42, auto: true, options: ao)),\(TestDefaults.autoOn(name: "MADEIRA_AF_FIX", value: "1", exe: "", steamAppID: 42, auto: false, options: ao)),\(TestDefaults.autoOn(name: "MADEIRA_AF_TRACE", value: "1", exe: "Game.exe", steamAppID: nil, auto: true, options: ao))")
+// roblox-installer-handoff
+let rk = ["MADEIRA_UCRT_ATTACH_ORDER", "MADEIRA_ICMP_CTX_FIX", "MADEIRA_WAIT_CHILDREN", "MADEIRA_GUEST_LOG", "MADEIRA_GUEST_LOG_LIMIT"]
+let ro = rk.map { ConfigOption(key: "env." + $0, title: "", kind: .text, defaultValue: "", category: "", note: "", choices: [], sources: [],
+                               testDefault: $0 == rk[0] ? "1" : $0 == rk[3] ? "all" : "", testGames: $0 == rk[0] || $0 == rk[3] ? "exe:RobloxStudioBeta.exe exe:RobloxStudioInstaller.exe" : "") }
+func gr() -> String { rk.map { getenv($0).map { String(cString: $0) } ?? "-" }.joined(separator: "/") }
+var rs: [String] = []
+TestDefaults.applyForGame(exe: "C:/x/RobloxStudioInstaller.exe", steamAppID: nil, isTest: false, enabled: true, auto: true, options: ro); rs.append(gr())
+TestDefaults.applyForGame(exe: "RobloxStudioBeta.exe", steamAppID: nil, isTest: false, enabled: true, auto: true, options: ro); rs.append(gr())
+TestDefaults.applyForGame(exe: "other.exe", steamAppID: nil, isTest: false, enabled: true, auto: true, options: ro); rs.append(gr())
+MadeiraConfig.cfg = ["env.MADEIRA_WAIT_CHILDREN": "0"]
+TestDefaults.applyForGame(exe: "RobloxStudioInstaller.exe", steamAppID: nil, isTest: false, enabled: true, auto: true, options: ro); rs.append(gr())
+MadeiraConfig.cfg = [:]
+TestDefaults.applyForGame(exe: "RobloxStudioInstaller.exe", steamAppID: nil, isTest: false, enabled: true, auto: false, options: ro); rs.append(gr())
+TestDefaults.applyForGame(exe: "RobloxStudioInstaller.exe", steamAppID: nil, isTest: true, enabled: true, auto: true, options: ro); rs.append(gr())
+print("roblox=" + rs.joined(separator: ","))
 print("fixesAuto=" + TestDefaults.fixesLine(build: "223", isTest: false, enabled: true, options: ao, cfgLine: { _ in nil }, current: { _ in nil }, auto: true))
 '''
 swiftc = shutil.which('swiftc')
@@ -267,6 +300,8 @@ else:
             check(out.get('autoOn') == 'true,false,false', f'game-fixes-auto: autoOn (game page hides those switches): {out.get("autoOn")}')
             check(out.get('fixesAuto') == '[fixes] build 223 stamp=0: 1 on, 3 off; off: MADEIRA_AARCH64_D3DCOMPILER, MADEIRA_AF_TRACE, MADEIRA_HIDE_WINE_EXPORTS (1 of the on are per-game traces)',
                   f'[fixes] line, public build with game-fixes-auto: {out.get("fixesAuto")}')
+            check(out.get('roblox') == '1/1/1/-/2000,1/1/-/-/2000,-/-/-/-/-,1/1/-/-/2000,-/-/-/-/-,1/1/1/all/2000',
+                  f'roblox-installer-handoff: installer, Studio, another game, config 0, auto off, test build: {out.get("roblox")}')
             check('[game-fixes-auto] for this game ON: MADEIRA_AF_FIX=1' in run.stderr, '[game-fixes-auto] log line')
             check('[test-defaults] public build' in run.stderr and '[test-defaults] test build: 6 queued fixes ON' in run.stderr,
                   '[test-defaults] log lines')

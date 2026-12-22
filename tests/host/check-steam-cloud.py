@@ -73,6 +73,18 @@ require('urls(for: .documentDirectory' in owned and '"Steam Cloud Backups"' in o
 require('$0.kind == .cloudOnly' in owned[owned.index('func resolveCloud'):owned.index('private func download(')],
         "keeping this device's side leaves a missing save missing instead of uploading nothing")
 
+begun = upload.index('.cloudClientBeginFileUpload')
+stored = upload.index('SteamCloudUploadBlock.alreadyStored(result: reply.eresult, blocks: answer.blocks.count)')
+require('SteamSignIn.flag("MADEIRA_STEAM_CLOUD_DEDUPE", default: true)' in owned
+        and begun < stored < upload.index('SteamCloudTransfer.send(file') < upload.index('.cloudClientCommitFileUpload')
+        and 'if Self.cloudDedupe, SteamCloudUploadBlock.alreadyStored' in upload,
+        'a save whose content Steam already stores is counted before anything is sent or committed')
+require('blocks == 0 && [0, 1, 29].contains(result)' in cloud,
+        'only an answer with no blocks and no other refusal counts as already stored')
+require('SteamSignIn.flag("MADEIRA_STEAM_CLOUD_RESUME", default: true)' in owned
+        and 'cloudCutOff' in owned[owned.index('func checkCloud('):owned.index('private func upload(_ appID: Int')],
+        'a check cut off by a game start is not kept as a failure')
+
 # ------------------------------------------------------------------ Swift
 main = r'''
 import Foundation

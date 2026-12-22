@@ -922,6 +922,43 @@ static unsigned int ios_request_desktop_window( struct user_thread_info *thread_
  * MADEIRA_CHILD_DESKTOP=0 turns this off. Logs [child-desktop]. */
 static HDESK ios_child_desktop_reopen( char *why, size_t why_size );
 
+/* child-desktop-class: whether the fixup below really registers the desktop
+ * class in this process. Its register_desktop_class() call returns at the
+ * atom the session cached in the shared builtin_classes[] and registers
+ * nothing, so the retry failed in every log that has the [child-desktop] line
+ * (Unreal's Game.exe -> Game-Win64-Shipping.exe: no window, CreateSwapChain
+ * DXGI_ERROR_INVALID_CALL).
+ * MADEIRA_CHILD_DESKTOP_CLASS: 1 = every process, 0 = none; unset = Unreal
+ * Engine programs (*-Shipping.exe) and the games named here. */
+extern void register_desktop_class_child(void);
+
+static BOOL ios_child_desktop_class_wanted(void)
+{
+    static const char * const games[] = { "fifa.exe", "graveyard keeper.exe" };
+    static const char shipping[] = "-shipping.exe";
+    const char *env = getenv( "MADEIRA_CHILD_DESKTOP_CLASS" );
+    PEB *peb = RtlGetCurrentPeb();
+    const WCHAR *path, *base;
+    unsigned int i, len, end;
+    char name[128];
+
+    if (env && env[0]) return !(env[0] == '0' && !env[1]);
+    if (!peb || !peb->ProcessParameters || !(path = peb->ProcessParameters->ImagePathName.Buffer)) return FALSE;
+
+    end = peb->ProcessParameters->ImagePathName.Length / sizeof(WCHAR);
+    for (i = 0, base = path; i < end && path[i]; i++)
+        if (path[i] == '\\' || path[i] == '/') base = path + i + 1;
+    len = path + i - base;
+    if (!len || len >= sizeof(name)) return FALSE;
+    for (i = 0; i < len; i++)
+        name[i] = base[i] >= 'A' && base[i] <= 'Z' ? base[i] + 32 : base[i] < 0x80 ? base[i] : '?';
+    name[len] = 0;
+
+    if (len >= sizeof(shipping) && !strcmp( name + len - (sizeof(shipping) - 1), shipping )) return TRUE;
+    for (i = 0; i < ARRAY_SIZE(games); i++) if (!strcmp( name, games[i] )) return TRUE;
+    return FALSE;
+}
+
 static BOOL ios_child_desktop_fixup( struct user_thread_info *thread_info, BOOL force,
                                      unsigned int first_status )
 {
@@ -960,8 +997,8 @@ static BOOL ios_child_desktop_fixup( struct user_thread_info *thread_info, BOOL 
         done[done_count].peb = peb;
         done_count++;
     }
-    register_desktop_class();
-    registered = TRUE;
+    if ((registered = ios_child_desktop_class_wanted())) register_desktop_class_child();
+    else register_desktop_class();
 
     desk_before = NtUserGetThreadDesktop( GetCurrentThreadId() );
     status = ios_request_desktop_window( thread_info, force );
@@ -1010,7 +1047,8 @@ static BOOL ios_child_desktop_fixup( struct user_thread_info *thread_info, BOOL 
         ERR_(win)( "[child-desktop] pid=%04x peb=%p tid=%04x: no desktop window (status %#x, "
                    "thread desktop %p)%s; %s -> top_window=%#x msg_window=%#x\n",
                    (int)pid, peb, (int)GetCurrentThreadId(), first_status, desk_before,
-                   registered ? "; registered the desktop/message classes for this process" : "",
+                   registered ? "; registered the desktop/message classes for this process" :
+                                "; desktop class not registered (env.MADEIRA_CHILD_DESKTOP_CLASS = 1 does it)",
                    how, (unsigned int)HandleToULong( thread_info->top_window ),
                    (unsigned int)HandleToULong( thread_info->msg_window ) );
     }

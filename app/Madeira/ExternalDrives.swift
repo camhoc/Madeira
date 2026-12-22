@@ -213,19 +213,24 @@ final class ExternalDrives: ObservableObject {
             if let root = mounted[folder.id], (try? Self.validateRoot(root, identity: folder.libraryID)) != nil { continue }
             onMain { self.mounted.removeValue(forKey: folder.id)?.stopAccessingSecurityScopedResource() }
             LogStore.shared.log("[external] \(folder.name): opening")          // external-mount-wait: shows where a stuck open stops
+            var openStep = "saved bookmark"   // (play-drive-message) which part of the open failed, for the log line below
             do {
                 var stale = false
                 let url = try URL(resolvingBookmarkData: folder.bookmark, bookmarkDataIsStale: &stale)
+                openStep = "access"
                 guard url.startAccessingSecurityScopedResource() else { throw ExternalStorageError.unavailable }
                 do {
+                    openStep = "folder check"
                     try Self.validateRoot(url, identity: folder.libraryID)
+                    openStep = "link"
                     try link(folder, to: url, owned: true)
+                    openStep = "bookmark refresh"
                     if stale { next[i].bookmark = try url.bookmarkData() }
                     onMain { self.mounted[folder.id] = url }
                     LogStore.shared.log("[external] \(folder.name): opened")
                 } catch { url.stopAccessingSecurityScopedResource(); throw error }
             } catch {
-                LogStore.shared.log("[external] \(folder.name) unavailable: \(error.localizedDescription)")
+                LogStore.shared.log("[external] \(folder.name) unavailable: \(error.localizedDescription) (failed at: \(openStep))")
                 unlink(folder)
             }
         }

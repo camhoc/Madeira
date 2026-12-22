@@ -337,6 +337,71 @@ const WCHAR *ios_atom_arg( const WCHAR *ptr )
     return (const WCHAR *)atom;
 }
 
+/* wndproc-pe (rev=wndproc-pe-1): give a program its window procedures as MODULE addresses.
+ *
+ * A native (ARM64EC) DLL runs from its JIT-pool copy, so every pointer to its own code that it hands to win32u -- user32's built-in class
+ * procedures, or a class a native DLL registers -- is a pool address, and GetWindowLongPtr(GWLP_WNDPROC), GetClassLongPtr(GCLP_WNDPROC)
+ * and GetClassInfoEx handed that pool address on to the program.  On Windows the value always lies inside a loaded module.  Black Ops III
+ * looks the returned pointer up in the module list shortly before it ends itself.
+ *
+ * With MADEIRA_WNDPROC_PE=1 the pool address is turned into the module address it was copied from on the way out, and turned back into the
+ * stored pool pointer on the way in (SetWindowLongPtr, RegisterClassEx, CallWindowProc), so A/W pairing and superclassing are unchanged.
+ * Only built-in procedures and procedures a class was registered with are converted: comctl32 compares a subclassed window's procedure
+ * with its own (pool) function pointer, and that value must stay as it is.  64-bit programs only.  Off by default. */
+extern uint64_t ios_jit_reverse_translate( uint64_t addr, uint64_t *module_base );
+extern void *ios_jit_translate_addr_for_owner( void *addr, void *owner_peb );
+static BYTE ios_winproc_is_class[MAX_WINPROCS];   /* registered as a class procedure */
+
+static int ios_wndproc_pe_enabled(void)
+{
+    static int enabled = -1;
+
+    if (enabled < 0)
+    {
+        const char *env = getenv( "MADEIRA_WNDPROC_PE" );
+        enabled = env && !strcmp( env, "1" );
+        if (enabled) fprintf( stderr, "[wndproc-pe] rev=wndproc-pe-1 on\n" );
+    }
+    return enabled && !ios_wow_base();
+}
+
+/* a procedure on its way out to the program; index is its slot in winproc_array */
+static WNDPROC ios_wndproc_to_module( WNDPROC proc, UINT index )
+{
+    static unsigned int reported;
+    uint64_t module = 0, addr;
+
+    if (!((ULONG_PTR)proc >> 32) || !ios_wndproc_pe_enabled()) return proc;   /* 0xffffNNNN handles stay handles */
+    if (index >= NTUSER_NB_PROCS && !ios_winproc_is_class[index]) return proc;
+    addr = ios_jit_reverse_translate( (ULONG_PTR)proc, &module );
+    if (!addr || !module) return proc;
+    if (__atomic_load_n( &reported, __ATOMIC_RELAXED ) < 32 &&
+        __atomic_fetch_add( &reported, 1, __ATOMIC_RELAXED ) < 32)
+        fprintf( stderr, "[wndproc-pe] peb=%p index=%u pool %p -> module %#lx+%#lx\n", (void *)NtCurrentTeb()->Peb, index,
+                 (void *)proc, (unsigned long)module, (unsigned long)(addr - module) );
+    return (WNDPROC)(ULONG_PTR)addr;
+}
+
+/* a procedure coming in from the program: a module address we handed out goes back to the stored pointer */
+static WNDPROC ios_wndproc_from_module( WNDPROC func )
+{
+    struct ios_client_procs *entry;
+    const WINDOWPROC *builtin;
+    WNDPROC pool;
+    UINT i;
+
+    if (!((ULONG_PTR)func >> 32) || !ios_wndproc_pe_enabled()) return func;
+    pool = ios_jit_translate_addr_for_owner( (void *)func, NtCurrentTeb()->Peb );
+    if (pool == func) return func;
+    entry = ios_client_procs_for_peb();
+    builtin = entry ? entry->procs : winproc_array;
+    for (i = 0; i < NTUSER_NB_PROCS; i++)
+        if (builtin[i].procA == pool || builtin[i].procW == pool) return pool;
+    for ( ; i < winproc_used; i++)
+        if (ios_winproc_is_class[i] && (winproc_array[i].procA == pool || winproc_array[i].procW == pool)) return pool;
+    return func;
+}
+
 /* return the window proc for a given handle, or NULL for an invalid handle,
  * or WINPROC_PROC16 for a handle to a 16-bit proc. */
 static WINDOWPROC *get_winproc_ptr( WNDPROC handle )
@@ -358,6 +423,7 @@ static inline WINDOWPROC *alloc_winproc_ptr( WNDPROC func, BOOL ansi )
     /* check if the function is already a win proc */
     if (!func) return NULL;
     if ((proc = get_winproc_ptr( func ))) return proc;
+    func = ios_wndproc_from_module( func );
 
     pthread_mutex_lock( &winproc_lock );
 
@@ -442,6 +508,7 @@ WNDPROC get_winproc( WNDPROC proc, BOOL ansi )
         if (ansi) { if (ptr->procA) ret = ptr->procA; }
         else      { if (ptr->procW) ret = ptr->procW; }
     }
+    if (raw && raw != WINPROC_PROC16) ret = ios_wndproc_to_module( ret, raw - winproc_array );
     ios_wndproc_trace( proc, ansi, raw, ptr, ret );
     return ret;
 }
@@ -454,6 +521,7 @@ void get_winproc_params( struct win_proc_params *params, BOOL fixup_ansi_dst )
 
     if (!proc)
     {
+        params->func = ios_wndproc_from_module( params->func );
         params->procW = params->procA = NULL;
     }
     else if (proc == WINPROC_PROC16)
@@ -869,6 +937,8 @@ ATOM WINAPI NtUserRegisterClassExWOW( const WNDCLASSEXW *wc, UNICODE_STRING *nam
     /* Madeira: the CALLING pseudo-process's image (RtlGetCurrentPeb answers per thread, env_ios.c) */
     if (!(instance = wc->hInstance)) instance = NtCurrentTeb()->Peb->ImageBaseAddress;
     wndproc = alloc_winproc( wc->lpfnWndProc, ansi );
+    if (wndproc == MAKE_WNDPROC(LOWORD(wndproc)) && LOWORD(wndproc) < MAX_WINPROCS)
+        ios_winproc_is_class[LOWORD(wndproc)] = 1;   /* wndproc-pe */
 
     TRACE( "name=%s hinst=%p style=0x%x clExtr=0x%x winExtr=0x%x\n",
            debugstr_us(name), instance, wc->style, wc->cbClsExtra, wc->cbWndExtra );
@@ -1468,4 +1538,25 @@ void register_desktop_class(void)
 {
     register_builtin( NTUSER_WNDPROC_DESKTOP );
     register_builtin( NTUSER_WNDPROC_MESSAGE );
+}
+
+/***********************************************************************
+ *           register_desktop_class_child
+ *
+ * iOS-Madeira (child-desktop-class): register_desktop_class() for a later
+ * pseudo-process.  builtin_classes[] is shared by every pseudo-process, so
+ * after init_user the plain call returns at the cached atom and asks the
+ * server for nothing: the child keeps having no desktop class, and creating
+ * the desktop window in it fails in grab_class (STATUS_INVALID_HANDLE).
+ * ios_builtin_force skips the cached-atom check, as register_builtin_classes
+ * does.  A duplicate is refused by the server, which register_builtin
+ * tolerates.
+ */
+void register_desktop_class_child(void)
+{
+    int prev = ios_builtin_force;
+
+    ios_builtin_force = 1;
+    register_desktop_class();
+    ios_builtin_force = prev;
 }

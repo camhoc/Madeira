@@ -559,6 +559,11 @@ enum MadeiraDock {
             case 28: return "Steam could not find the game's executable."
             // Steam's CreateProcess for the game failed: Madeira could not load the program.
             case 29: return "Steam started this game's program, but Madeira could not load it (Steam reports an invalid platform). Export the log: it names the reason."
+            // Player logs (Sonic X Shadow Generations, Persona 5 Royal, BioShock): the game's program
+            // did not fit into Madeira's memory (c0000017), and Steam then reported 46.
+            // env.MADEIRA_STEAM_46_WORDS = 0 (madeira.cfg) gives the old text back: no words for 46.
+            case 46: return MadeiraConfig.flag("MADEIRA_STEAM_46_WORDS", fallback: false)
+                ? "Steam started this game's program, but it could not be loaded. Export the log: it names the reason." : nil
             case 22, 23, 24: return "Steam could not read this game's configuration. Try again."
             case 25: return "Steam says this game is not released yet."
             case 26: return "Steam says this game is not available in your region."

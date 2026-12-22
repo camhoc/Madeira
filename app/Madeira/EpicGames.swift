@@ -378,6 +378,9 @@ struct EpicGameSheet: View {
                             }
                         }
                     }
+                    if !epic.ownedDLC(appName).isEmpty {
+                        Section("Owned DLC") { EpicDLCRows(app: appName) }
+                    }
                     Section {
                         if let freeSpace { LabeledContent("Free space on this device", value: ByteCountFormatter.string(fromByteCount: freeSpace, countStyle: .file)) }
                         Text("Games download directly from Epic with your account into C:\\Program Files\\Epic Games. On iOS 26 and later the download continues in the background, with its progress shown by iOS. On earlier iOS, keep Madeira open while it downloads: in the background iOS allows only a short time, then the download pauses and continues when you return. A download also pauses while a game is running.")
@@ -447,6 +450,32 @@ struct EpicGameSheet: View {
 
 // MARK: - Game details
 
+/// The DLC with files of its own that the account owns for a game: a switch each, on unless
+/// turned off. Nothing when there is none.
+struct EpicDLCRows: View {
+    let app: String
+    @ObservedObject private var epic = EpicLibrary.shared
+
+    var body: some View {
+        let items = epic.ownedDLC(app)
+        ForEach(items) { item in
+            let on = Binding(get: { !epic.dlcOff.contains(item.appName) }, set: { epic.setDLC(item.appName, on: $0) })
+            Toggle(isOn: on) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: item.title)
+                    if epic.installed[app]?.dlc?[item.appName] != nil {
+                        Text("Installed").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }.padToggle("epic-dlc-\(item.appName)", on)
+        }
+        if !items.isEmpty {
+            Text("DLC you own downloads with the game and its updates. Turning one off keeps files that are already here.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// The Epic Games section of an Epic game's Game details page.
 struct EpicEntrySection: View {
     @Binding var entry: LibraryEntry
@@ -490,6 +519,7 @@ struct EpicEntrySection: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            if record != nil { EpicDLCRows(app: app) }
             if entry.showsEngineChoice {
                 // ADR-0036: the engine is chosen per game, as Obelisk does on macOS.
                 Picker("Engine", selection: Binding(get: { entry.effectiveEngine },

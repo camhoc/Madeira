@@ -351,9 +351,9 @@ void winios_dump_window_tree(void)
         int j, n;
 
         cls[0] = 0;
-        if (NtUserGetClassName( hwnd, FALSE, &us ) > 0)
+        if ((n = NtUserGetClassName( hwnd, FALSE, &us )) > 0)   /* win-name-class: the call returns the length and leaves us.Length alone */
         {
-            for (j = 0; j < us.Length / (int)sizeof(WCHAR) && j < 63; j++)
+            for (j = 0; j < n && j < 63; j++)
                 cls[j] = (clsW[j] >= 32 && clsW[j] < 127) ? (char)clsW[j] : '?';
             cls[j] = 0;
         }
@@ -390,9 +390,10 @@ void winios_dump_window_tree(void)
                     DWORD kstyle;
 
                     kcls[0] = 0;
-                    if (NtUserGetClassName( kids[k], FALSE, &kus ) > 0)
+                    int kn;
+                    if ((kn = NtUserGetClassName( kids[k], FALSE, &kus )) > 0)   /* win-name-class */
                     {
-                        for (j = 0; j < kus.Length / (int)sizeof(WCHAR) && j < 31; j++)
+                        for (j = 0; j < kn && j < 31; j++)
                             kcls[j] = (kclsW[j] >= 32 && kclsW[j] < 127) ? (char)kclsW[j] : '?';
                         kcls[j] = 0;
                     }
@@ -1597,9 +1598,9 @@ static void winios_drv_window_pos_changed( HWND hwnd, HWND insert_after, HWND ow
                 UNICODE_STRING us = { 0, sizeof(clsW), clsW };
                 int j, tn;
                 cls[0] = 0;
-                if (NtUserGetClassName( hwnd, FALSE, &us ) > 0)
+                if ((tn = NtUserGetClassName( hwnd, FALSE, &us )) > 0)   /* win-name-class: us.Length is never set by the call */
                 {
-                    for (j = 0; j < us.Length / (int)sizeof(WCHAR) && j < 63; j++)
+                    for (j = 0; j < tn && j < 63; j++)
                         cls[j] = (clsW[j] >= 32 && clsW[j] < 127) ? (char)clsW[j] : '?';
                     cls[j] = 0;
                 }
@@ -1608,7 +1609,7 @@ static void winios_drv_window_pos_changed( HWND hwnd, HWND insert_after, HWND ow
                     txt[j] = (txtW[j] >= 32 && txtW[j] < 127) ? (char)txtW[j] : '?';
                 txt[j] = 0;
                 if (cls[0] || txt[0])
-                    dprintf( 2, "[win-name] #%u hwnd=%p class='%s' text=\"%s\" rev=ml853\n", n, hwnd, cls, txt );
+                    dprintf( 2, "[win-name] #%u hwnd=%p class='%s' text=\"%s\" rev=ml853c\n", n, hwnd, cls, txt );
             }
         }
     }

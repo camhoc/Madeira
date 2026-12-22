@@ -169,7 +169,7 @@ enum TestDefaults {
                 setForGame.insert(w.name)
                 on.append("\(w.name)=\(w.value)")
             }
-            if !on.isEmpty { say("[test-defaults] test build: for this game ON: " + on.joined(separator: " ")) }
+            if !on.isEmpty { sayGame("[test-defaults] test build: for this game ON: " + on.joined(separator: " ")) }
         }
         // (game-fixes-auto) every build: the fixes written for this game.
         guard auto() else { return }
@@ -186,7 +186,7 @@ enum TestDefaults {
             on.append("\(w.name)=\(w.value)")
         }
         if !on.isEmpty {
-            say("[game-fixes-auto] for this game ON: " + on.joined(separator: " ")
+            sayGame("[game-fixes-auto] for this game ON: " + on.joined(separator: " ")
                 + " (env.NAME = 0 in the game's own config turns one off; env.MADEIRA_GAME_FIXES_AUTO = 0 turns this off)")
         }
     }
@@ -214,13 +214,38 @@ enum TestDefaults {
     static let moreGames: [(name: String, value: String, games: String)] = [
         ("MADEIRA_DXMT_DYN_KEEP_MB", "256", "exe:fifa.exe exe:fut12go.exe"),                                // FIFA 12
         ("MADEIRA_EC_NATIVE_NOWRITE", "1", "exe:hades2.exe steam:1145350"),                                   // Hades II mods
-        ("MADEIRA_ICMP_CTX_FIX", "1", "exe:RobloxStudioBeta.exe exe:RobloxPlayerBeta.exe"),                   // Roblox
+        ("MADEIRA_ICMP_CTX_FIX", "1", "exe:RobloxStudioBeta.exe exe:RobloxPlayerBeta.exe exe:RobloxStudioInstaller.exe"),   // Roblox
+        // roblox-installer-handoff: the installer starts Studio and exits; the session must go on with Studio.
+        // + unity-short-map: Epic's starter exits after ~1 s (Graveyard Keeper). ONE row per name: the first row wins.
+        ("MADEIRA_WAIT_CHILDREN", "1", "exe:RobloxStudioInstaller.exe exe:EOSBootstrapper.exe"),
+        // Log only: more of Studio's own error lines than the default 64. Every line (MADEIRA_GUEST_LOG = all) only in test builds.
+        ("MADEIRA_GUEST_LOG_LIMIT", "2000", "exe:RobloxStudioInstaller.exe exe:RobloxStudioBeta.exe"),
         ("MADEIRA_SYSTEM_DPI_96", "1", "exe:portal2.exe steam:620"),                                          // Portal 2
         ("MADEIRA_FEX_SMC_CROSSPAGE", "1", "steam:108600 steam:641990 steam:1313140"),                        // Zomboid, Escapists 2, Cult of the Lamb
         ("MADEIRA_WEBVIEW2_NO_SANDBOX", "1", "exe:Battle.net.exe exe:Overwatch.exe exe:Overwatch_loader.exe steam:2357570"),
         ("MADEIRA_AARCH64_D3DCOMPILER", "1", "exe:BeamNG.drive.x64.exe steam:284160"),                        // BeamNG (publicOff)
         ("MADEIRA_CS2_VOLATILE_STRIP", "1", "exe:cs2.exe steam:730"),                                         // Counter-Strike 2 (publicOff)
+        // (video-auto-games) Movies. Unreal games: "LogWmfMedia: Failed to load mfplay.dll" turned every Windows movie off.
+        ("MADEIRA_OPTIN_DLLS", "mfplay", unrealMovies),
+        ("MADEIRA_WG_64BIT", "1", unrealMovies + " " + unityMovies),
+        ("MADEIRA_WG_VIDEO_FORMAT", "argb32", unityMovies),
+        ("MADEIRA_D3D11_NO_VIDEO_DEVICE", "1", unityMovies),
     ]
+
+    /// (video-auto-games) Unreal games whose player logs show mfplay.dll missing. Off for one game: env.MADEIRA_OPTIN_DLLS = 0
+    /// and env.MADEIRA_WG_64BIT = 0 in its own config.
+    static let unrealMovies = "exe:OAR-Win64-Shipping.exe steam:2551020 exe:NightfallClient-Win64-Shipping.exe steam:1430190 "     // One-armed robber, Killing Floor 3
+        + "exe:RSDragonwilds-Win64-Shipping.exe steam:1374490 exe:StateOfDecay2-Win64-Shipping.exe steam:495420 "                 // Dragonwilds, State of Decay 2
+        + "exe:Polaris-Win64-Shipping.exe steam:1778820 exe:Denshattack_Proto-Win64-Shipping.exe steam:2524850 "                  // TEKKEN 8, Denshattack!
+        + "exe:RaccoonCh1-Win64-Shipping.exe steam:2504480 steam:2402790 exe:PenDriverPro-Win64-Shipping.exe steam:1458140 "      // Indigo Park, Thereafter, Pacific Drive
+        + "exe:SandFall-Win64-Shipping.exe steam:1903340 exe:FSD-Win64-Shipping.exe steam:548430 "                                // Clair Obscur, Deep Rock Galactic
+        + "exe:AC2-Win64-Shipping.exe steam:805550 exe:FFRS-Win64-Shipping.exe steam:3259780 "                                    // Assetto Corsa Competizione, FF Resonance
+        + "exe:Grip-Win64-Shipping.exe steam:396900 steam:1912410 exe:SAOFB-Win64-Shipping.exe steam:626690 "                     // GRIP, Minecraft Dungeons II, SAO Fatal Bullet
+        + "steam:2453060 exe:MotorSlice-Win64-Shipping.exe exe:OAC-Win64-Shipping.exe steam:1977530 steam:1721470"               // Dreamcore, MotorSlice, One-armed cook, Poppy Playtime
+
+    /// (video-auto-games) Unity 64-bit games that log "WindowsVideoMedia error 0xc00d36bb": the recipe tested on Silksong and
+    /// The Planet Crafter. Off for one game: env.MADEIRA_WG_64BIT = 0 in its own config.
+    static let unityMovies = "exe:oriwotw.exe steam:1057090 steam:1313140 exe:FTK.exe"
 
     /// (NAME, value, games) of every fix this turns on for its own games: catalog per-game rows that are not traces,
     /// then moreGames (only switches the catalog knows, first row of a name wins).
@@ -284,10 +309,19 @@ enum TestDefaults {
     /// them. gameLines = the game's own config, which wins over everything.
     static func logFixesForGame(_ gameLines: [String: String]) {
         let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "?"
-        say(fixesLine(build: build, isTest: isTestBuild, enabled: enabled, options: ConfigCatalog.generated,
+        sayGame(fixesLine(build: build, isTest: isTestBuild, enabled: enabled, options: ConfigCatalog.generated,
                                       cfgLine: { gameLines[$0] ?? MadeiraConfig.get($0) },
                                       current: { getenv($0).map { String(cString: $0) } }, atLaunch: true))
     }
 
     private static func say(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
+
+    /// (fix-lines-to-log) At a game's launch LogStore is up, so these lines go into Madeira's log (the game's own log and
+    /// every upload). Written only to stderr before, they were in none of about 500 player logs from 225 and 229, so no
+    /// log could show which per-game fixes a launch had on. App-start lines (apply, logFixes) stay on stderr: LogStore is
+    /// not up then. env.MADEIRA_FIX_LINES_TO_LOG = 0: stderr only, as before.
+    private static func sayGame(_ s: String) {
+        guard MadeiraConfig.get("env.MADEIRA_FIX_LINES_TO_LOG") != "0" else { say(s); return }
+        LogStore.shared.log(s)
+    }
 }

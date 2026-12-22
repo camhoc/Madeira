@@ -15,14 +15,23 @@
       "localizedDescription": "Windows games on iPhone and iPad. Nightly test build; source code for each build: github.com/camhoc/Madeira/releases",
       "iconURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8772E",
-      "version": "0.2.225",
-      "buildVersion": "225",
+      "version": "0.2.229",
+      "buildVersion": "229",
       "versionDate": "2026-12-21",
-      "versionDescription": "Madeira Nightly 0.2.225\n\nOn by default:\n- The FPS overlay shows the real memory limit.\n- Digimon Story Time Stranger gets recommended settings.\n- Rocket League (Steam and Epic) gets recommended settings with more memory room (swap).\n\nOff:\n- Wine 12.0-rc2 video and web fixes (16 upstream Wine fixes), turned on in Digimon Story Time Stranger's recommended settings (MADEIRA_WINE12_FIXES, selection by emrah1818)\n",
-      "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.225-og/Madeira.Nightly.225.og.ipa",
-      "size": 365300883,
+      "versionDescription": "Madeira Nightly 0.2.229\n\nOn by default:\n- Settings > Madeira Dock > Steam client: pick the January 2026 (still the default), September 2026 or November 2026 Steam client, then tap Switch (MADEIRA_DOCK_CLIENT_CHOICE)\n- 39 more games get recommended settings, only the games that had no list before (Reset to Recommended on the game's page) (MADEIRA_PORTED_LISTS, lists by bouza)\n- A game set to Wine Linux starts on Wine iOS by itself, with the reason shown, when the device has the small memory map or the game's anti-cheat is off (MADEIRA_LINUX_AUTO_WINDOWS)\n- Game lists updated: NieR:Automata, GTA V Enhanced, TEKKEN 8, Forza Horizon 5, SpaceEngine and Pacific Drive\n\nOff:\n- 32-bit Direct3D 8 games: run on DXMT's Direct3D 9 with env.MADEIRA_D3D8 = d3d9 in the game's config (MADEIRA_D3D8, by bouza)\n- 32-bit DirectDraw games: run on cnc-ddraw with env.MADEIRA_DDRAW = cnc in the game's config (MADEIRA_DDRAW, by bouza)\n- Resident Evil 4 (2005): upload only the vertices a draw reads, with env.DXMT_D9_VB_RANGE = 1 in the game's config (DXMT_D9_VB_RANGE, by bouza)\n- Fallout New Vegas: sound crash fix, with env.MADEIRA_DSOUND_FREE_QUARANTINE = 1 in the game's config (MADEIRA_DSOUND_FREE_QUARANTINE)\n",
+      "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.229-og/Madeira.Nightly.229.og.ipa",
+      "size": 366330653,
       "minOSVersion": "18.0",
       "versions": [
+        {
+          "version": "0.2.229",
+          "buildVersion": "229",
+          "date": "2026-12-21",
+          "localizedDescription": "Madeira Nightly 0.2.229\n\nOn by default:\n- Settings > Madeira Dock > Steam client: pick the January 2026 (still the default), September 2026 or November 2026 Steam client, then tap Switch (MADEIRA_DOCK_CLIENT_CHOICE)\n- 39 more games get recommended settings, only the games that had no list before (Reset to Recommended on the game's page) (MADEIRA_PORTED_LISTS, lists by bouza)\n- A game set to Wine Linux starts on Wine iOS by itself, with the reason shown, when the device has the small memory map or the game's anti-cheat is off (MADEIRA_LINUX_AUTO_WINDOWS)\n- Game lists updated: NieR:Automata, GTA V Enhanced, TEKKEN 8, Forza Horizon 5, SpaceEngine and Pacific Drive\n\nOff:\n- 32-bit Direct3D 8 games: run on DXMT's Direct3D 9 with env.MADEIRA_D3D8 = d3d9 in the game's config (MADEIRA_D3D8, by bouza)\n- 32-bit DirectDraw games: run on cnc-ddraw with env.MADEIRA_DDRAW = cnc in the game's config (MADEIRA_DDRAW, by bouza)\n- Resident Evil 4 (2005): upload only the vertices a draw reads, with env.DXMT_D9_VB_RANGE = 1 in the game's config (DXMT_D9_VB_RANGE, by bouza)\n- Fallout New Vegas: sound crash fix, with env.MADEIRA_DSOUND_FREE_QUARANTINE = 1 in the game's config (MADEIRA_DSOUND_FREE_QUARANTINE)\n",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.229-og/Madeira.Nightly.229.og.ipa",
+          "size": 366330653,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.2.225",
           "buildVersion": "225",
@@ -149,6 +158,17 @@
     }
   ],
   "news": [
+    {
+      "title": "Madeira Nightly 0.2.229",
+      "identifier": "nightly-0.2.229",
+      "caption": "Steam client picker, 39 more game lists, and Direct3D 8 and DirectDraw options for older games.",
+      "date": "2026-12-21",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.229-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
     {
       "title": "Madeira Nightly 0.2.225",
       "identifier": "nightly-0.2.225",

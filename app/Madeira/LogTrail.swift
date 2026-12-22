@@ -97,6 +97,8 @@ enum LogTrail {
             madeira_swap_overlay_stats(&file, &donated, &pool, &guarded)
             let jit = JITPoolMeter.current
             var text = " | mem-split: donor \(donated)/\(pool) MB (\(guarded) guarded), swap file \(file) MB"
+            // swap-disk-overlay: what the file really occupies on storage, beside the address space above.
+            if MadeiraConfig.flag("MADEIRA_SWAP_DISK_OVERLAY") { text += ", swap disk \(madeira_swap_disk_mb()) MB" }
             if let mb = jit.sizeMB { text += ", JIT pool \(jit.used >> 20)/\(mb) MB" }
             return text
         }

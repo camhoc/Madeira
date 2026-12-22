@@ -4,28 +4,9 @@ diff --git a/FEX b/FEX
 @@ -1 +1 @@
 -Subproject commit a43e0b919bf0d44ce4e5e30fee50b436db56da0a
 +Subproject commit a43e0b919bf0d44ce4e5e30fee50b436db56da0a-dirty
-diff --git a/build/bcd-recommendations/held.tsv b/build/bcd-recommendations/held.tsv
-index 73cfc6ae..8d0e98ac 100644
---- a/build/bcd-recommendations/held.tsv
-+++ b/build/bcd-recommendations/held.tsv
-@@ -89,7 +89,7 @@ enshrouded	Enshrouded	incomplete	Madeira does not read: env.MADEIRA_POOL_MARGIN_
- eslabong	Eslabong	skip	named in skip-ids.txt
- f1-2020	F1 2020	incomplete	Madeira does not read: env.MADEIRA_PAUSE_IN_BACKGROUND
- fallout-4	Fallout 4	incomplete	Madeira does not read: env.MADEIRA_SPAWN_SWAP
--far-cry-3	Far Cry 3	incomplete	Madeira does not read: env.MADEIRA_DOCK_SCRIPT_REGISTRY, env.MADEIRA_FEX_ARENA_REAP, env.MADEIRA_FEX_CALLRET_RESERVE_KB, env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_KILL_REAP, env.MADEIRA_POOL_CODE_FOREGROUND, env.MADEIRA_SELF_WRITE, env.MADEIRA_WOA_RECHECK, pool-split-retry
-+far-cry-3	Far Cry 3	incomplete	Madeira does not read: env.MADEIRA_DOCK_SCRIPT_REGISTRY, env.MADEIRA_FEX_ARENA_REAP, env.MADEIRA_FEX_CALLRET_RESERVE_KB, env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_KILL_REAP, env.MADEIRA_OVERLAPPED_SYSTEM_APC, env.MADEIRA_POOL_CODE_FOREGROUND, env.MADEIRA_SELF_WRITE, env.MADEIRA_WOA_RECHECK, pool-split-retry
- far-cry-4	Far Cry 4	incomplete	Madeira does not read: env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_GL_EMPTY_EXTENSIONS, env.MADEIRA_KILL_REAP, env.MADEIRA_POOL_CODE_FOREGROUND, env.MADEIRA_SELF_WRITE, env.MADEIRA_WOA_RECHECK, env.MADEIRA_X64_HOOK_ZONE, pool-split-retry
- far-cry-primal	Far Cry Primal	skip	named in skip-ids.txt
- farming-simulator-22-epic	Farming Simulator 22 (Epic)	incomplete	Madeira does not read: env.BCD_EPIC_HOST_START
-@@ -263,7 +263,7 @@ the-witcher-enhanced-edition	The Witcher: Enhanced Edition	incomplete	Madeira do
- the-wolf-among-us-remastered	The Wolf Among Us Remastered	untried	BCD's notes: Not tried
- thief-deadly-shadows	Thief: Deadly Shadows	untried	BCD's notes: Not tried
- tiny-tinas-wonderlands	Tiny Tina's Wonderlands	incomplete	Madeira does not read: d3d12-pipeline-library
--trackmania	Trackmania	incomplete	Madeira does not read: env.MADEIRA_SELF_WRITE_PRIVATE, env.MADEIRA_X64_HOOK_ZONE, pool-split-retry
-+trackmania	Trackmania	incomplete	Madeira does not read: env.MADEIRA_OVERLAPPED_SYSTEM_APC, env.MADEIRA_SELF_WRITE_PRIVATE, env.MADEIRA_X64_HOOK_ZONE, pool-split-retry
- turbodismount2	Turbo Dismount 2	untried	BCD's notes: Not tried
- turing-complete	Turing Complete	incomplete	Madeira does not read: env.MADEIRA_FEX_EXEC_RECHECK
- ubisoft-connect	Ubisoft Connect	incomplete	Madeira does not read: env.MADEIRA_FEX_SPLIT_LOCK, env.MADEIRA_SELF_WRITE, env.MADEIRA_WOA_RECHECK
+diff --git a/app/Madeira/aarch64-windows/explorer.exe b/app/Madeira/aarch64-windows/explorer.exe
+index 2188c3f2..8c3eef98 100755
+Binary files a/app/Madeira/aarch64-windows/explorer.exe and b/app/Madeira/aarch64-windows/explorer.exe differ
 diff --git a/build/gnutls-ios/build.sh b/build/gnutls-ios/build.sh
 index 78a74e8f..3fafc4fd 100755
 --- a/build/gnutls-ios/build.sh

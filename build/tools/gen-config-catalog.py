@@ -992,6 +992,8 @@ OVERLAY = {
                 "note": "[pad-latch] On (default): controller buttons (A, B, LB, RT, D-pad arrows, Start...) offer 'Latch (tap on, tap off)': one tap holds the button, the next lets go. Sticks never latch. 0: not offered; saved ones act as plain buttons."},
     "env.MADEIRA_TOUCH_DPAD8": {"category": "Windows, display & input", "title": "Touch controls: 8-way D-pad", "kind": "bool", "default": "1",
                 "note": "[touch-dpad8] On (default): the Controller list offers '8-way', one round D-pad that also presses diagonals (two D-pad buttons at once) and lets the thumb roll between directions. 0: not offered; saved ones still work."},
+    "env.MADEIRA_TOUCH_RAPID": {"category": "Windows, display & input", "title": "Touch controls: Rapid fire on key and mouse buttons", "kind": "bool", "default": "1",
+                "note": "[ctl-rapid] On (default): key and mouse buttons offer 'Rapid fire (hold repeats)' with a presses-a-second slider (2-15): holding the button presses it again and again; with Latch, a tap starts and the next stops. 0: not offered; saved ones act as plain buttons."},
     "env.MADEIRA_BUTTON_DRAG": {"category": "Windows, display & input", "title": "Touch controls: drag with a held button", "kind": "bool", "default": "0",
                 "note": "[ctl-button-drag] Off by default. 1: key and mouse buttons offer 'Drag moves the mouse': hold L or R and slide to drag with it pressed."},
     "env.MADEIRA_BUTTON_SIZE_TOOLS": {"category": "Windows, display & input", "title": "Touch controls: typed size, same size as, duplicate", "kind": "bool", "default": "0",
@@ -2053,6 +2055,8 @@ TEST_DEFAULTS = {
     "env.MADEIRA_IMPORT_APPDIR": ("1", "risky: loader: look for a missing import in the program folder too (wine-import-appdir)", "steam:698780 exe:ddlc.exe"),
     # wine-sleep-kernel-apc: on only for the games it was written for
     "env.MADEIRA_SLEEP_KERNEL_APC": ("1", "risky: sleep: run queued I/O completions during a plain sleep (wine-sleep-kernel-apc)", "steam:220240 exe:fc3updatersteam.exe steam:298110 exe:farcry4.exe steam:2225070 exe:trackmania.exe"),
+    # wine-overlapped-system-apc: on only for the games it was written for
+    "env.MADEIRA_OVERLAPPED_SYSTEM_APC": ("1", "risky: overlapped I/O: polls let system completions run (wine-overlapped-system-apc)", "steam:220240 exe:fc3updatersteam.exe steam:2225070 exe:trackmania.exe exe:farcry3.exe exe:farcry3_d3d11.exe"),
     # wine-rpc-assoc-rebind: on only for the games it was written for
     "env.MADEIRA_RPC_ASSOC_REBIND": ("1", "risky: rPC: bind again when a restarted server refuses the old group (wine-rpc-assoc-rebind)", "steam:50130 exe:mafia2.exe"),
     # wine-enumfonts-facename: on only for the games it was written for
@@ -2065,6 +2069,16 @@ TEST_DEFAULTS = {
     "env.DXMT_LAYER_FORMAT_SAFE": ("1", "risky: dXMT: never hand the screen layer a pixel format it refuses (dxmt-layer-format-safe)", "exe:war3.exe"),
     # dxmt-buffer-rtv-empty: on only for the games it was written for
     "env.MADEIRA_BUFFER_RTV_EMPTY": ("1", "risky: direct3D 11: answer a render target view on a buffer with no view (dxmt-buffer-rtv-empty)", "exe:bf3.exe"),
+    # wine-hlsl-point-name: on only for the games it was written for
+    "env.MADEIRA_HLSL_POINT_NAME": ("1", "risky: shader compiler: the word point may be a name (wine-hlsl-point-name)", "steam:4500 steam:20510 steam:41700 exe:xrengine.exe"),
+    # wine-hlsl-keyword-names: on only for the games it was written for
+    "env.MADEIRA_HLSL_KEYWORD_NAMES": ("1", "risky: shader compiler: six more words may be names (wine-hlsl-keyword-names)", "steam:4500 steam:20510 steam:41700 exe:xrengine.exe"),
+    # wine-hlsl-register-target: on only for the games it was written for
+    "env.MADEIRA_HLSL_REGISTER_TARGET": ("1", "risky: shader compiler: honour register(ps, c0) style reservations (wine-hlsl-register-target)", "steam:4500 steam:20510 steam:41700 exe:xrengine.exe"),
+    # wine-hlsl-sm1-texld: on only for the games it was written for
+    "env.MADEIRA_HLSL_SM1_TEXLD": ("1", "risky: shader compiler: retry a failed ps_1_x texld compile as ps_2_0 (wine-hlsl-sm1-texld)", "steam:4500 steam:20510 steam:41700 exe:xrengine.exe"),
+    # wine-wow64-token-null-sid: on only for the games it was written for
+    "env.MADEIRA_WOW64_TOKEN_NULL_SID": ("1", "risky: 32-bit programs: answer a token query that has no SID (wine-wow64-token-null-sid)", "steam:4000 exe:gmod.exe"),
     # per game: traces
     "env.DXMT_D11_TEX_TRACE": ("1", "safe", "exe:t6sp.exe exe:t6mp.exe exe:t6zm.exe steam:202970 steam:202990 steam:212910"),
     "env.MADEIRA_NEEDLE_SCAN": ("1", "safe", _BO3),
@@ -2212,6 +2226,8 @@ OVERLAY['env.MADEIRA_DNS_REFUSE_CRASH'] = {'category': 'Wine libraries', 'title'
 OVERLAY['env.MADEIRA_IMPORT_APPDIR'] = {'category': 'Wine core (ntdll)', 'title': 'Loader: look for a missing import in the program folder too', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: A DLL that a module imports and the loader does not find is searched once more in the application folder. The [import-miss] log line (8 a process) is written with or without the switch.'}
 # (wine-sleep-kernel-apc) wine tree
 OVERLAY['env.MADEIRA_SLEEP_KERNEL_APC'] = {'category': 'Wine core (ntdll)', 'title': 'Sleep: run queued I/O completions during a plain sleep', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: A non-alertable sleep waits in the server so a queued I/O completion runs during it, as on Windows.'}
+# (wine-overlapped-system-apc) wine tree
+OVERLAY['env.MADEIRA_OVERLAPPED_SYSTEM_APC'] = {'category': 'Wine core (ntdll)', 'title': 'Overlapped I/O: polls let system completions run', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: A program that polls an overlapped operation without waiting lets the pending system completion run, so the poll can ever succeed.'}
 # (wine-rpc-assoc-rebind) wine tree
 OVERLAY['env.MADEIRA_RPC_ASSOC_REBIND'] = {'category': 'Wine libraries', 'title': 'RPC: bind again when a restarted server refuses the old group', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: When a restarted RPC server refuses a bind because of a stale association group id (1727), the client clears the id and binds once more. Goes with dock-ceg-scm-restart.'}
 # (wine-shell32-navpane-null) wine tree
@@ -2226,6 +2242,26 @@ OVERLAY['env.DXMT_UPDATE_SUBRESOURCE_STAGING'] = {'category': 'Direct3D 9/10/11 
 OVERLAY['env.DXMT_LAYER_FORMAT_SAFE'] = {'category': 'Direct3D 9/10/11 (DXMT)', 'title': 'DXMT: never hand the screen layer a pixel format it refuses', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: A back buffer format the Metal layer does not accept (a 16-bit R5G6B5 Direct3D 9 back buffer) is presented into a BGRA8 layer instead of ending the app with CAMetalLayerInvalid. Log line [layer-format].'}
 # (dxmt-buffer-rtv-empty) dxmt tree
 OVERLAY['env.MADEIRA_BUFFER_RTV_EMPTY'] = {'category': 'Direct3D 9/10/11 (DXMT)', 'title': 'Direct3D 11: answer a render target view on a buffer with no view', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: CreateRenderTargetView on a buffer answers S_OK with no view (what DXVK did from 2018 to 2026) instead of E_INVALIDARG, which stops Frostbite 2 games with a DirectX error box. Every failed view is logged as [rtv-fail] with or without the switch.'}
+# (wine-hlsl-point-name) wine tree
+OVERLAY['env.MADEIRA_HLSL_POINT_NAME'] = {'category': 'Wine libraries', 'title': 'Shader compiler: the word point may be a name', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: In HLSL compiled at run time, the word point is a name unless a type follows it, as Direct3D 9 shaders use it; before it was a syntax error.'}
+# (wine-hlsl-keyword-names) wine tree
+OVERLAY['env.MADEIRA_HLSL_KEYWORD_NAMES'] = {'category': 'Wine libraries', 'title': 'Shader compiler: six more words may be names', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: In HLSL compiled at run time, centroid, line, lineadj, linear, triangle and triangleadj are names unless a type follows them.'}
+# (wine-hlsl-register-target) wine tree
+OVERLAY['env.MADEIRA_HLSL_REGISTER_TARGET'] = {'category': 'Wine libraries', 'title': 'Shader compiler: honour register(ps, c0) style reservations', 'kind': 'bool', 'default': '0', 'note': "Off by default. 1: A register reservation that names a shader target applies only when compiling for that shader type and is ignored for another, as Direct3D's compiler does; before it was a compile error."}
+# (wine-hlsl-sm1-texld) wine tree
+OVERLAY['env.MADEIRA_HLSL_SM1_TEXLD'] = {'category': 'Wine libraries', 'title': 'Shader compiler: retry a failed ps_1_x texld compile as ps_2_0', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: A ps_1_1 to ps_1_4 pixel shader whose compile fails on the texld instruction is compiled once more as ps_2_0; a failed retry keeps the first error. Log line [hlsl-sm1-fallback].'}
+# (wine-wow64-token-null-sid) wine tree
+OVERLAY['env.MADEIRA_WOW64_TOKEN_NULL_SID'] = {'category': 'Wine core', 'title': '32-bit programs: answer a token query that has no SID', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: A 32-bit program that asks for a token SID that does not exist (the AppContainer SID of a normal token) gets an empty answer instead of a crash inside wow64.dll.'}
+# (wine-msgbox-timeout) wine tree
+OVERLAY['env.MADEIRA_MSGBOX_TIMEOUT'] = {'category': 'Windows, display & input', 'title': 'MessageBoxTimeout closes its box when the time is up', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: MessageBoxTimeoutA/W honour their timeout: the box closes by itself and returns 32000, as on Windows. Unset: the box stays until it is answered, as before.'}
+# (dxmt-mtl-tex-fail) dxmt tree
+OVERLAY['env.DXMT_MTL_TEX_FAIL'] = {'category': 'Direct3D 9/10/11 (DXMT)', 'title': 'DXMT: refuse a texture size no Apple GPU accepts', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: A texture larger than 32768 (or 2048 deep / 2048 layers) is refused before Metal sees it; Metal ends the whole app (SIGABRT) on such a size. Log line [mtl-tex-fail].'}
+# (wine-dinput-cdecl-callbacks) wine tree
+OVERLAY['env.MADEIRA_DINPUT_CDECL_CALLBACKS'] = {'category': 'Windows, display & input', 'title': 'DirectInput: survive a game callback that cleans the stack the wrong way', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: 32-bit only. Every call DirectInput makes into the game goes through a small frame that restores the stack, so a cdecl callback (Telltale 32-bit games) no longer makes the game jump into data. Unset: direct calls, as before. No effect in 64-bit games.'}
+# (wine-desktop-movable-icons) wine tree
+OVERLAY['env.MADEIRA_DESKTOP_MOVABLE_ICONS'] = {'category': 'Windows, display & input', 'title': 'Windows desktop: drag shortcut icons and keep their places', 'kind': 'bool', 'default': '1', 'note': 'On by default. Shortcut icons on the Windows desktop can be dragged; they snap to a grid and their places are kept between sessions (registry, per shortcut name). A double tap still opens the shortcut. ON by default (app feature); 0 gives the fixed layout as before.'}
+# (wine-vulkan-fps-cap) wine tree
+OVERLAY['env.MADEIRA_VK_FPS_CAP'] = {'category': 'Windows, display & input', 'title': 'Frame-rate limit also holds Windows Vulkan games', 'kind': 'bool', 'default': '1', 'note': "On by default. The in-game menu's 60 / 40 / 30 FPS limit and the fixed frame cap now hold a game that draws with Vulkan (through MoltenVK or KosmicKrisp); before, only DirectX games through DXMT were held. ON by default (app feature); 0 leaves Vulkan games unlimited as before. Log line [winios-vk] the frame-rate limit holds Vulkan presents."}
 OVERLAY['env.MADEIRA_FEX_EXEC_TRACK'] = {'category': 'x86 emulation (FEX)', 'title': 'FEX: re-check executable memory when a fetch is refused', 'kind': 'bool', 'default': '0', 'note': "[exec-track] Off by default. 1 in a game's own config (written for Black Ops III)."}
 OVERLAY['env.MADEIRA_VK_BC_DECODE'] = {'category': 'Vulkan routes', 'title': 'Vulkan: decode BC textures on GPUs without BC', 'kind': 'bool', 'default': '1', 'note': '[vk-bc-emul] On by default, as in builds 185-198; only acts on a GPU without BC sampling. 0: off.'}
 OVERLAY['env.MADEIRA_VK_BC_SHADOW_MB'] = {'category': 'Vulkan routes', 'title': 'Vulkan BC decode: memory cap (MB)', 'kind': 'text', 'default': '', 'note': '[vk-bc-emul] Cap for the decoded copies, in MB. Empty: built-in cap.'}

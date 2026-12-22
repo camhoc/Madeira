@@ -67,6 +67,8 @@ void madeira_gpu_meter_enable(int on);
 /// MB served from the donor pool, the pool's registered size, takes the guard refused.
 void madeira_swap_overlay_stats(unsigned long long *file_mb, unsigned long long *donor_mb, unsigned long long *donor_pool_mb,
                                 unsigned long long *donor_guarded);
+/// swap-disk-overlay: MB the swap file really occupies on storage (st_blocks), 0 with the tier off (virtual_ios.c).
+unsigned long long madeira_swap_disk_mb(void);
 double madeira_gpu_meter_busy_seconds(void);
 uint64_t madeira_gpu_meter_cmdbufs(void);
 // ml1098: ask the D3D12 runtime to capture the next N frames (winemetal_unix.c)

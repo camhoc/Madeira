@@ -435,3 +435,10 @@ in `build/vulkan-ios/README.md`.
 
 - `build/ntdll-unix/pukey_binned3.h` and its use in `virtual_ios.c`: ported from Horoshik/Madeira-Pukey commit 81ee053 (GPL-3.0 fork of Madeira; the files keep their LGPL-2.1-or-later notice). Credit: Horoshik. Original finding: Coratol-Rirris (willfaust/Madeira issue 667).
 - RG32 atomic rule in DXMT (`build/dxmt-patches/0016`): our own code; the idea is from VertXcorporation's patch of December 2026.
+
+## Code from Porthole (GPL-3.0-or-later)
+
+The Frame generation gates in `dxmt/src/winemetal/unix/winemetal_unix.c` (the drawable gate, the screen-rate gate and the
+slow-game limits) follow patches 0135 to 0138 of Porthole (https://github.com/tylerkaska112/Porthole, commit 99ec315),
+Copyright 2026 The Porthole authors, licensed GPL-3.0-or-later like Madeira itself. The credit is also in the source
+comment, and the code was modified for Madeira. Frame generation stays off unless a game's own setting turns it on (`env.MADEIRA_FRAMEGEN`).

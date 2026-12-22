@@ -145,7 +145,7 @@ final class DepotDownloader {
             guard let gid = depot.manifestID(app.branch) else { continue }
             let key: Data
             do {
-                key = try await depotKey(depotID: depot.depotID, appID: app.appID)
+                key = try await dlcAwareDepotKey(depot, app: app)
             } catch SteamError.depotKeyNotFound(let refused) where depot.dlcAppID != nil {
                 // Owned DLC Steam still refuses a key for is left out; the game installs without it.
                 licenseSkipped.append(refused)
@@ -162,7 +162,8 @@ final class DepotDownloader {
                 throw SteamError.depotKeyNotFound(refused)
             }
             if session.steamID != 0 { accountID = session.steamID }
-            let contentAppID = !app.freeToDownload ? (depot.fromApp ?? app.appID) : app.appID
+            // A depot from a DLC's own product info is the DLC's content (addDepotsInDLC).
+            let contentAppID = depot.ownerApp ?? (!app.freeToDownload ? (depot.fromApp ?? app.appID) : app.appID)
             // A beta's own manifest is requested under its branch name.
             let manifest = try await fetchManifest(depotID: depot.depotID, appID: contentAppID,
                                                    manifestGID: gid, key: key, hosts: hosts,
@@ -1104,6 +1105,21 @@ final class DepotDownloader {
     }
 
     // MARK: - Depot Key
+
+    /// The key of a depot the install takes: a depot from a DLC's own product
+    /// info (`ownerApp`) is asked for under the DLC, then under the game when
+    /// Steam refuses that; every other depot under the game.
+    private func dlcAwareDepotKey(_ depot: SteamAppInfo.DepotInfo, app: SteamAppInfo) async throws -> Data {
+        guard let owner = depot.ownerApp, owner != app.appID else {
+            return try await depotKey(depotID: depot.depotID, appID: app.appID)
+        }
+        do {
+            return try await depotKey(depotID: depot.depotID, appID: owner)
+        } catch SteamError.depotKeyNotFound(_) {
+            SteamLog.event("[steam-dlc] key app=\(app.appID) depot=\(depot.depotID) owner=\(owner) refused=1 retry=game")
+            return try await depotKey(depotID: depot.depotID, appID: app.appID)
+        }
+    }
 
     private func depotKey(depotID: UInt32, appID: UInt32) async throws -> Data {
         if let cached = depotKeys[depotID] { return cached }

@@ -138,10 +138,22 @@ struct SteamOwnedDLC: Codable, Identifiable, Hashable, Sendable {
 
     /// The owned DLC of a game: owned DLC apps whose parent is the game, or
     /// which the game lists or its depots name; by name, at most 1024.
-    static func list(for game: SteamAppInfo, owned: [UInt32: SteamAppInfo]) -> [SteamOwnedDLC] {
+    /// A DLC whose files Steam keeps in its own product info (the game has
+    /// `depots.hasdepotsindlc`) counts those depots too (`ownDepots`,
+    /// env.MADEIRA_STEAM_DLC_OWN_DEPOTS): before 230 Phantom Liberty read
+    /// "No download" and could not be added to an installed Cyberpunk 2077.
+    static func list(for game: SteamAppInfo, owned: [UInt32: SteamAppInfo],
+                     ownDepots: Bool = SteamOwnedLibrary.dlcOwnDepots) -> [SteamOwnedDLC] {
         let known = Set(game.knownDLC)
         let ids = owned.values.filter { $0.type == .dlc && ($0.parentID == game.appID || known.contains($0.appID)) }
             .map(\.appID).filter { $0 != game.appID }
+        var game = game
+        if ownDepots {
+            for id in ids.sorted() {
+                guard let dlc = owned[id], !game.depots.contains(where: { $0.dlcAppID == id }) else { continue }
+                game.addDepotsInDLC(dlc)
+            }
+        }
         func total(_ depots: [SteamAppInfo.DepotInfo], _ bytes: (SteamAppInfo.DepotInfo) -> UInt64) -> UInt64 {
             depots.reduce(0) { sum, depot in
                 let (next, overflow) = sum.addingReportingOverflow(bytes(depot))
@@ -297,6 +309,11 @@ final class SteamOwnedLibrary: ObservableObject {
     /// Owned DLC is listed and downloaded with its game (SteamDLC); off with
     /// `env.MADEIRA_STEAM_DLC = 0`, when downloads take no DLC as before.
     static var dlcEnabled: Bool { SteamSignIn.flag("MADEIRA_STEAM_DLC", default: true) }
+    /// A DLC's files that Steam keeps in the DLC's own product info
+    /// (`depots.hasdepotsindlc`, Cyberpunk 2077's Phantom Liberty) are listed
+    /// and downloaded with the game (SteamOwnedDLC.list, run, addDepotsInDLC).
+    /// `env.MADEIRA_STEAM_DLC_OWN_DEPOTS = 0`: only the game's own depots count, as 229.
+    nonisolated static var dlcOwnDepots: Bool { MadeiraConfig.flag("MADEIRA_STEAM_DLC_OWN_DEPOTS") }
     /// On by default. env.MADEIRA_STEAM_CDN_ROTATE = 0 restores ordering the
     /// content servers by failure count first: one failure sends a server behind
     /// every server with none, so downloads narrow to the servers that have not
@@ -1823,13 +1840,34 @@ final class SteamOwnedLibrary: ObservableObject {
             // package often lists the DLC app but not its depots (New Vegas's
             // Courier's Stash). Steam still refuses a key for anything not owned.
             let ownedApps = Self.dlcEnabled ? Set((game(appID)?.dlc ?? []).map { UInt32($0.id) }) : []
-            let dlcDepots = Set(info.depots.filter { $0.dlcAppID.map { ownedApps.contains($0) } ?? false }.map(\.depotID))
             // The version the player picked (SteamBranch); a beta code is checked with Steam again.
             let branch = SteamBranch.chosen(appID)
             if let fallback = SteamBranch.defaultBranch(appID), fallback == branch {
                 SteamLog.event("[steam-branch] app=\(appID) default=\(branch)")
             }
             try await fetcher.applyBranch(&info, branch: branch, code: SteamBranch.code(appID))
+            // Owned DLC whose files are in its own product info, not the game's
+            // (hasdepotsindlc: Phantom Liberty): read now and added to the
+            // selection. A DLC turned off is not read. A failed read leaves the
+            // DLC out; the game installs without it.
+            if Self.dlcOwnDepots {
+                let read = ownedApps.subtracting(info.dlcOff)
+                    .filter { id in !info.depots.contains(where: { $0.dlcAppID == id }) }.sorted().prefix(256)
+                if !read.isEmpty {
+                    var added = 0
+                    do {
+                        for dlc in try await fetcher.fetchAppInfos(appIDs: Array(read)) where read.contains(dlc.appID) {
+                            added += info.addDepotsInDLC(dlc)
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        SteamLog.event("[steam-dlc] own-depots app=\(appID) read-failed=\(type(of: error))")
+                    }
+                    SteamLog.event("[steam-dlc] own-depots app=\(appID) hasdepotsindlc=\(info.hasDepotsInDLC ? 1 : 0) dlc-read=\(read.count) added=\(added)")
+                }
+            }
+            let dlcDepots = Set(info.depots.filter { $0.dlcAppID.map { ownedApps.contains($0) } ?? false }.map(\.depotID))
             let steamApps = try ExternalDrives.nativeURL(library, write: true)
             let common = try ExternalDrives.nativeURL(library + "/common", write: true)
             _ = try ExternalDrives.nativeURL(library + "/common/" + SteamInstallFiles.safeFolderName(info.installDir.isEmpty ? "app_\(appID)" : info.installDir), write: true)

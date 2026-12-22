@@ -70,7 +70,7 @@ require('SteamGameSheet(appID: selection.id) { entry in' in games and 'open(entr
         'Open presents the Game details page after the download sheet closes')
 run_body = owned_source[owned_source.index('    private func run(_ appID: Int) async {'):]
 run_body = run_body[:run_body.index('\n    }\n')]
-require(run_body.index('try await downloader.install(') < run_body.index('LibraryModel.shared.upsertSteam(') < run_body.index('} catch {'),
+require(run_body.index('try await downloader.install(') < run_body.index('LibraryModel.shared.upsertSteam(') < run_body.index('\n        } catch {'),   # run()'s own catch, not the one around the DLC read
         'a finished download (record written) gets its library entry; a failed or paused one does not')
 require('LibraryModel.shared.removeSteam(appID: game.id)' in owned_source[owned_source.index('func uninstall(_ game: DockGame)'):],
         "Uninstall removes the game's library entry with its files")

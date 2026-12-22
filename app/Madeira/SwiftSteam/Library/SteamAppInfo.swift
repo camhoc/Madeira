@@ -55,6 +55,9 @@ struct SteamAppInfo {
     /// The branch an install takes (SteamBranch, Game details › Steam ›
     /// Version): "public" unless the player picked a beta.
     var branch = SteamAppInfo.publicBranch
+    /// `depots.hasdepotsindlc "1"`: some DLC of this app keep their files in
+    /// their own product info, not in this app's depots (addDepotsInDLC).
+    var hasDepotsInDLC = false
 
     static let publicBranch = "public"
 
@@ -153,6 +156,12 @@ struct SteamAppInfo {
         /// `depotfromapp`: the depot belongs to another app, and Valve's client
         /// installs it as that app ("required app N").
         var fromApp: UInt32? = nil
+        /// The DLC app whose own product info lists this depot (the game has
+        /// `depots.hasdepotsindlc`: Cyberpunk 2077's Phantom Liberty). Its key,
+        /// manifest code and content-server authorization are asked for under
+        /// that app; the install record still names it under the game, with
+        /// its `dlcappid`, as Valve's client writes it. Nil for the app's own depots.
+        var ownerApp: UInt32? = nil
 
         /// Check if depot is for the specified OS
         func supports(os: String) -> Bool {
@@ -308,6 +317,30 @@ struct SteamAppInfo {
         return installDepots(os: os, arch: arch, language: language, ownedDLC: own).filter { $0.dlcAppID == dlcID }
     }
 
+    /// Adds the depots a DLC keeps in its own product info to this app's, as
+    /// Valve's client does for a game with `depots.hasdepotsindlc` (Cyberpunk
+    /// 2077's Phantom Liberty, 2138330): each one names the DLC (`dlcappid`,
+    /// so installDepots takes it only when owned and not turned off) and its
+    /// owner app (`ownerApp`, for the key and manifest requests). A depot this
+    /// app already lists, a shared redistributable and a depot taken from
+    /// another app (`depotfromapp`, usually this game's own) are left out.
+    /// Metadata only: Steam still decides access when the key is asked for.
+    /// Returns how many depots were added.
+    @discardableResult
+    mutating func addDepotsInDLC(_ dlc: SteamAppInfo) -> Int {
+        guard dlc.appID != appID else { return 0 }
+        var known = Set(depots.map(\.depotID))
+        var added = 0
+        for var depot in dlc.depots.sorted(by: { $0.depotID < $1.depotID }).prefix(256)
+        where !depot.isSharedInstall && depot.fromApp == nil && depot.depotID != appID && known.insert(depot.depotID).inserted {
+            if depot.dlcAppID == nil || depot.dlcAppID == appID { depot.dlcAppID = dlc.appID }
+            depot.ownerApp = dlc.appID
+            depots.append(depot)
+            added += 1
+        }
+        return added
+    }
+
     /// The DLC this app knows: the ones it lists and the ones its depots name,
     /// without itself; at most 1024.
     var knownDLC: [UInt32] {
@@ -421,6 +454,7 @@ struct SteamAppInfo {
         // Depots section
         if let depots = appInfo["depots"] as? [String: Any] {
             info.depots = parseDepots(depots, appID: appID)
+            info.hasDepotsInDLC = (depots["hasdepotsindlc"] as? String) == "1"
 
             // Build ID
             if let branches = depots["branches"] as? [String: Any],

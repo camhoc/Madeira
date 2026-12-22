@@ -27764,6 +27764,16 @@ static unsigned long long ios_swap_disk_used( void )
     if (ios_swap_fd < 0 || fstat( ios_swap_fd, &st )) return 0;
     return (unsigned long long)st.st_blocks * 512;
 }
+/* swap-disk-overlay: the performance overlay's "SWAP" cell (Library.swift): MB the swap
+ * file really occupies on storage (st_blocks, the figure swap-mb caps), as task managers
+ * show swap used. The overlay's "SWAP A/S" cell keeps madeira_swap_overlay_stats'
+ * file_mb, the address space backed by the file (broad coverage backs whole reservations,
+ * committed or not). Dirty pages not yet written back are not counted yet. 0 with the
+ * tier off. One fstat, no lock: the fd is set once at tier start. */
+unsigned long long madeira_swap_disk_mb( void )
+{
+    return ios_swap_disk_used() >> 20;
+}
 
 /* ml1257: madeira.cfg swap-mode = 2 selects broad coverage (when
  * env.MADEIRA_SWAP_COVERAGE is unset); swap-min-mb = N sets the floor. */

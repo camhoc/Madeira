@@ -74,6 +74,58 @@ static int ios_vulkan_close(void *handle)
     return handle == &ios_vulkan_token ? 0 : dlclose(handle);
 }
 
+/* vulkan-fps-cap: ported from BCD 0.1.1023 build/win32u-unix/vulkan_ios.c and tools/patch-wine-vulkan-fps-cap.py,
+ * Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21.
+ * The app's frame-rate limit (60 / 40 / 30 FPS, madeira_get_vsync_locked) and the fixed frame cap (env.MADEIRA_FPS_CAP) hold a
+ * Windows Vulkan game's presents too: win32u_vkQueuePresentKHR calls this right before the host's present, and the presenting
+ * thread waits for the limit's next deadline (mach_wait_until). No limit set, or a game slower than the limit: no wait.
+ * Off: env.MADEIRA_VK_FPS_CAP = 0. */
+#include <mach/mach_time.h>
+extern int madeira_get_vsync_locked(void) __attribute__((weak_import));
+/* round 707 (A2 F12, 140WHX): the fixed frame cap (env.MADEIRA_FPS_CAP, Settings > Graphics > Frame cap: 20, 24, 25, 30, 40, 60), which
+ * server_ios.c's governor publishes for DXMT's and madeira-d3d12's presenters, holds a Vulkan game too: the lower of it and the limit. */
+extern volatile int ios_fps_cap __attribute__((weak_import));
+static __attribute__((unused)) void madeira_vk_fps_cap_pace(void)
+{
+    static int enabled = -1;
+    static mach_timebase_info_data_t tb;
+    static __thread uint64_t deadline;
+    int mode;
+    double period;
+    uint64_t now, step;
+
+    if (enabled < 0)
+    {
+        const char *e = getenv( "MADEIRA_VK_FPS_CAP" );
+        enabled = !(e && e[0] == '0' && !e[1]);
+        fprintf( stderr, "[winios-vk] the frame-rate limit %s Vulkan presents (MADEIRA_VK_FPS_CAP=0 turns it off)\n",
+                 enabled ? "holds" : "does not hold" );
+    }
+    if (!enabled) return;
+    mode = madeira_get_vsync_locked ? madeira_get_vsync_locked() : 0;
+    period = mode == 1 ? 1.0 / 60.0 : mode == 3 ? 1.0 / 30.0 : mode == 4 ? 1.0 / 40.0 : 0.0;
+    if (&ios_fps_cap)
+    {
+        int fixed = ios_fps_cap;
+        if (fixed >= 10 && fixed <= 120 && 1.0 / fixed > period) period = 1.0 / fixed;   /* the lower rate wins */
+    }
+    if (period <= 0.0)
+    {
+        deadline = 0;
+        return;
+    }
+    if (!tb.denom) mach_timebase_info( &tb );
+    step = (uint64_t)(period * 1e9 * (double)tb.denom / (double)tb.numer);
+    now = mach_absolute_time();
+    if (!deadline || now > deadline + step)
+    {
+        deadline = now;   /* the first frame, or one more than a period late: a new grid, no wait */
+        return;
+    }
+    deadline += step;
+    if (deadline > now) mach_wait_until( deadline );
+}
+
 static void *madeira_vulkan_dlopen( const char *name, int flags );
 static int madeira_vulkan_pthread_once( pthread_once_t *once, void (*init)(void) );
 

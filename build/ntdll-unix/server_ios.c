@@ -654,6 +654,14 @@ static inline void ios_section_set_state( uintptr_t state )
     if (ios_section_key_ready) pthread_setspecific( ios_section_key, (void *)state );
 }
 
+/* wine-overlapped-system-apc: ported from BCD 0.1.1023 build/ntdll-unix/server_ios.c, Copyright 2026 thebcd69 (BCD), GPL-3.0-only,
+ * see LICENSE-BCD.md; modified for Madeira 2026-12-21. Completion checkpoints (ntdll/unix/sync.c, ios_yield_system_apcs) must not
+ * re-enter Wine while a section is held or the thread's exit is underway. */
+int ios_alert_exit_safe(void)
+{
+    return ios_section_key_ready && !(ios_section_state() & (IOS_SECTION_DEPTH | IOS_SECTION_ABORT | IOS_SECTION_EXITING));
+}
+
 /* A dead pipe on the current thread. TRUE: fail the request, the thread exits when
  * it leaves its sections. FALSE: exit now (not in a section, or switched off). */
 static BOOL ios_defer_section_abort(void)

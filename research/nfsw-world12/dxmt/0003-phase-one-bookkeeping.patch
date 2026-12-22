@@ -1,0 +1,58 @@
+diff --git a/src/d3d9shim/d3d9shim_object.c b/src/d3d9shim/d3d9shim_object.c
+index 8f04fb26b72c1f90b56577e1ed3f72788a340bc3..47cca8b1c4c10ff6aa06b464a0a7213080c30f0a 100644
+--- a/src/d3d9shim/d3d9shim_object.c
++++ b/src/d3d9shim/d3d9shim_object.c
+@@ -341,9 +341,44 @@ note_slots_init(void)
+         tls_note_block = TlsAlloc();
+ }
+ 
++/* A synchronous method that cannot create a guest object and has
++ * no case in shadow_apply needs neither creation TLS nor the table lock.
++ * Unknown/other opcodes and the deferred transport keep the original path. */
++static inline int
++nfsw_no_guest_bookkeeping(unsigned int op)
++{
++#if D3D9SHIM_PHASE == 1
++    switch (op) {
++    case D3D9OP_Device9Ex_DrawPrimitive:
++    case D3D9OP_Device9Ex_DrawIndexedPrimitive:
++    case D3D9OP_Device9Ex_SetRenderState:
++    case D3D9OP_Device9Ex_SetSamplerState:
++    case D3D9OP_Device9Ex_SetTextureStageState:
++    case D3D9OP_Device9Ex_SetVertexShaderConstantF:
++    case D3D9OP_Device9Ex_SetVertexShaderConstantI:
++    case D3D9OP_Device9Ex_SetVertexShaderConstantB:
++    case D3D9OP_Device9Ex_SetPixelShaderConstantF:
++    case D3D9OP_Device9Ex_SetPixelShaderConstantI:
++    case D3D9OP_Device9Ex_SetPixelShaderConstantB:
++    case D3D9OP_Device9Ex_SetViewport:
++    case D3D9OP_Device9Ex_SetScissorRect:
++    case D3D9OP_Device9Ex_SetTransform:
++    case D3D9OP_Device9Ex_Clear:
++        return 1;
++    default:
++        break;
++    }
++#else
++    (void)op;
++#endif
++    return 0;
++}
++
+ void
+ d3d9shim_obj_note_call(unsigned int op, const void *block)
+ {
++    if (nfsw_no_guest_bookkeeping(op))
++        return;
+     note_slots_init();
+     if (tls_note_op == TLS_OUT_OF_INDEXES || tls_note_block == TLS_OUT_OF_INDEXES)
+         return;
+@@ -1268,6 +1303,8 @@ d3d9shim_shadow_apply(struct d3d9shim_device *dev, unsigned int op,
+     if (!dev || !block)
+         return;
+ 
++    if (nfsw_no_guest_bookkeeping(op))
++        return;
+     table_lock();
+     switch (op) {
+     case D3D9OP_Device9Ex_SetTexture: {

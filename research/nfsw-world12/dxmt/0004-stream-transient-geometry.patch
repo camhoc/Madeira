@@ -1,0 +1,902 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index b645e0171574199181ca2aeb4daeeb504ebf3ba5..b273c2c47001270f165f018c1554a37ce5701018 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -148,6 +148,37 @@ static void nf_report(const void *chain, int64_t start, int64_t end, int64_t syn
+  * CreateDevice / CreateDeviceEx
+  * ------------------------------------------------------------------------ */
+ 
++static unsigned int nf_stream_mode(void)
++{
++    char option[8];
++    DWORD n=GetEnvironmentVariableA("MADEIRA_NFSW_STREAM",option,sizeof(option));
++    if (n==1 && option[0]=='0') return 0;
++    if (n==1 && option[0]=='1') return 1;
++    return 2;
++}
++
++static void nf_after_reset(struct d3d9shim_device_extra *e)
++{
++    e->nf_s.known=0;
++    e->nf_s.recording=0;
++    e->nf_s.freq_bad=e->nf_s.freq_seen=e->nf_s.fvf_width=0;
++}
++
++static void nf_stream_report(struct nf_stream_state *s)
++{
++    char line[272];
++    if (++s->frames<120 && !s->errors) return;
++    if (s->frames==120 || s->errors) {
++        snprintf(line,sizeof(line),
++                 "[nfsw-stream] mode=%u frames=%u candidate=%u dp=%u dip=%u sentKiB=%u stateSkip=%u indexSkip=%u rangeSkip=%u errors=%u\n",
++                 s->mode,s->frames,s->candidate,s->dp,s->dip,(unsigned int)(s->bytes>>10),
++                 s->state_skip,s->index_skip,s->range_skip,s->errors);
++        __wine_dbg_output(line);
++        s->frames=s->candidate=s->dp=s->dip=s->state_skip=s->index_skip=s->range_skip=s->errors=0;
++        s->bytes=0;
++    }
++}
++
+ volatile LONG nfsw_msaa_cap;
+ 
+ static unsigned int nf_apply(D3DPRESENT_PARAMETERS *pp)
+@@ -295,6 +326,7 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+     if (extra) {
+         extra->is_ex = is_ex;
+         extra->nf_game = game;
++        extra->nf_s.mode = game && !is_ex ? nf_stream_mode() : 0;
+         extra->nf_aa = sent;
+         extra->nf_quality = parameters->MultiSampleQuality;
+         extra->nf_samples = game && nf_option("MADEIRA_NFSW_PROBE") ? nf_initial_samples(handle) : 0;
+@@ -319,8 +351,9 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+     if (game) {
+         char line[192];
+         snprintf(line, sizeof(line),
+-                "[nfsw-native2] create requested=%u sent=%u bbSamples=%u ex=%u\n",
+-                requested, sent, extra ? extra->nf_samples : 0, (unsigned int)is_ex);
++                "[nfsw-native3] create requested=%u sent=%u bbSamples=%u ex=%u stream=%u mt=%u\n",
++                requested, sent, extra ? extra->nf_samples : 0, (unsigned int)is_ex,
++                extra ? extra->nf_s.mode : 0, (unsigned int)dev->multithreaded);
+         __wine_dbg_output(line);
+     }
+     *device_out = dev;
+@@ -420,14 +453,14 @@ custom_reset(IDirect3DDevice9Ex *iface, D3DPRESENT_PARAMETERS *parameters,
+         if (seq <= 4 || !(seq & (seq-1)) || SUCCEEDED(hr)) {
+             char line[224];
+             snprintf(line, sizeof(line),
+-                    "[nfsw-native2] reset #%u requested=%u sent=%u dropped=%u result=0x%08x\n",
++                    "[nfsw-native3] reset #%u requested=%u sent=%u dropped=%u result=0x%08x\n",
+                     seq, requested, sent, dropped, (unsigned int)hr);
+             __wine_dbg_output(line);
+             if (FAILED(hr) && cleanup) {
+                 unsigned int c[7] = {0};
+                 nfsw_reset_inventory(dev, c);
+                 snprintf(line, sizeof(line),
+-                        "[nfsw-native2] held implicitPublic=%u implicitPrivate=%u blocks=%u defaultPublic=%u defaultPrivate=%u rtDs=%u additionalChains=%u\n",
++                        "[nfsw-native3] held implicitPublic=%u implicitPrivate=%u blocks=%u defaultPublic=%u defaultPrivate=%u rtDs=%u additionalChains=%u\n",
+                         c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
+                 __wine_dbg_output(line);
+             }
+@@ -438,6 +471,7 @@ custom_reset(IDirect3DDevice9Ex *iface, D3DPRESENT_PARAMETERS *parameters,
+             extra->nf_aa = sent;
+             extra->nf_quality = parameters->MultiSampleQuality;
+             extra->nf_samples = 0; /* only queried on an unpublished device */
++            nf_after_reset(extra);
+         }
+         if (cleanup)
+             nfsw_finish_reset(dev);
+@@ -535,6 +569,8 @@ custom_present(struct d3d9shim_device *dev, uint64_t self, unsigned int op,
+         return E_FAIL;
+     }
+     hr = has_flags ? (HRESULT)p.present_ex.ret : (HRESULT)p.present.ret;
++    if (frame_start && hr == D3D_OK && extra && (extra->nf_s.mode || extra->nf_s.errors))
++        nf_stream_report(&extra->nf_s);
+     d3d9shim_unlock(dev);
+     if (frame_start && hr == D3D_OK) {
+         /* Zero bbSamples = no descriptor measured for this swapchain. */
+diff --git a/src/d3d9shim/d3d9shim_object.c b/src/d3d9shim/d3d9shim_object.c
+index 47cca8b1c4c10ff6aa06b464a0a7213080c30f0a..487e64556545a0ed866712a28fa536fbd481ad2e 100644
+--- a/src/d3d9shim/d3d9shim_object.c
++++ b/src/d3d9shim/d3d9shim_object.c
+@@ -555,9 +555,9 @@ obj_destroy(struct d3d9shim_impl *impl)
+         if (seen < 8) {
+             ++seen;
+             if (seen == 3)
+-                __wine_dbg_output("[nfsw-native2] state block teardown 3\n");
++                __wine_dbg_output("[nfsw-native3] state block teardown 3\n");
+             if (seen == 8)
+-                __wine_dbg_output("[nfsw-native2] state block teardown 8\n");
++                __wine_dbg_output("[nfsw-native3] state block teardown 8\n");
+         }
+     }
+ 
+diff --git a/src/d3d9shim/d3d9shim_object.h b/src/d3d9shim/d3d9shim_object.h
+index 3be01a519f7eeb91eba221f4f81b9fed440d34d4..17eebcd46ab1cfb75c54d5b9692cdb231a5267d3 100644
+--- a/src/d3d9shim/d3d9shim_object.h
++++ b/src/d3d9shim/d3d9shim_object.h
+@@ -121,12 +121,21 @@ struct d3d9shim_impl {
+     struct d3d9shim_device_extra * extra;        /* devices only */
+     HDC                            gdi_dc;       /* surfaces only: GetDC */
+     HANDLE                         gdi_bitmap;
++    /* Private, per-wrapper: never recover a base from a recycled handle. */
++    uint32_t nf_size, nf_base, nf_format, nf_extent, nf_dirty, nf_locks;
+ };
+ 
+ #define D3D9SHIM_IMPL(obj) ((struct d3d9shim_impl *)(void *)(obj))
+ 
+ /* Per-device state that is neither guest-visible nor part of the generated
+  * shadow: the MULTITHREADED lock, the window machine and the cursor. */
++struct nf_stream_state {
++    uint32_t mode, recording, busy, freq_bad, known, fvf_width, freq_seen;
++    uint32_t candidate, state_skip, index_skip, range_skip, dp, dip, errors, frames;
++    uint64_t bytes;
++    uint32_t scratch[16384];
++};
++
+ struct d3d9shim_device_extra {
+     /* d3d9shim_lock.c -- recursive, keyed by GetCurrentThreadId (8.2(d)) */
+     volatile LONG  lock_owner;
+@@ -152,6 +161,7 @@ struct d3d9shim_device_extra {
+     UINT           backbuffer_height;
+     unsigned int   nf_aa, nf_quality, nf_samples, nf_resets;
+     int            nf_game;
++    struct nf_stream_state nf_s;
+     int            windowed;
+     int            is_ex;
+ };
+diff --git a/src/d3d9shim/d3d9shim_thunks.c b/src/d3d9shim/d3d9shim_thunks.c
+index 35cd9fdf30a506c748c920bc93c7dc5eb17be465..229df443a74b3a2c27801a2a7c5d45011c36b4bb 100644
+--- a/src/d3d9shim/d3d9shim_thunks.c
++++ b/src/d3d9shim/d3d9shim_thunks.c
+@@ -31,7 +31,10 @@
+ 
+ #include <string.h>
+ 
+-#include "d3d9shim_objects_gen.h"
++#include "d3d9shim_object.h"
++#include "nf_stream.h"
++_Static_assert(sizeof(((struct nf_stream_state *)0)->scratch)/sizeof(uint32_t)==NF_MAX_INDICES,
++               "Index work area must fit a complete compact draw");
+ 
+ /* A slot with no body at all is impossible: the vtable initialisers below
+  * are emitted from the same table the bodies are, and the _Static_assert on
+@@ -893,6 +896,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_CreateVertexBuffer(IDirect3D
+     }
+     if (buffer)
+         *buffer = (IDirect3DVertexBuffer9 *)(_p.buffer ? d3d9shim_obj_from_native(D3D9SHIM_KIND_VERTEXBUFFER, _p.buffer) : NULL);
++    if (SUCCEEDED((HRESULT)_p.ret) && buffer && *buffer && !_p.shared_handle &&
++            d3d9shim_extra(_dev) && d3d9shim_extra(_dev)->nf_s.mode) {
++        struct d3d9shim_impl *obj=D3D9SHIM_IMPL(*buffer);
++        obj->nf_size=_p.size;
++        obj->nf_format=0;
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -919,6 +928,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_CreateIndexBuffer(IDirect3DD
+     }
+     if (buffer)
+         *buffer = (IDirect3DIndexBuffer9 *)(_p.buffer ? d3d9shim_obj_from_native(D3D9SHIM_KIND_INDEXBUFFER, _p.buffer) : NULL);
++    if (SUCCEEDED((HRESULT)_p.ret) && buffer && *buffer && !_p.shared_handle &&
++            d3d9shim_extra(_dev) && d3d9shim_extra(_dev)->nf_s.mode) {
++        struct d3d9shim_impl *obj=D3D9SHIM_IMPL(*buffer);
++        obj->nf_size=_p.size;
++        obj->nf_format=_p.format;
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -1872,10 +1887,20 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_BeginStateBlock(IDirect3DDev
+         return _hr;
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_BeginStateBlock, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::BeginStateBlock");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            nf->recording=1;
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -1891,12 +1916,22 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_EndStateBlock(IDirect3DDevic
+         return _hr;
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_EndStateBlock, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::EndStateBlock");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+     if (stateblock)
+         *stateblock = (IDirect3DStateBlock9 *)(_p.stateblock ? d3d9shim_obj_from_native(D3D9SHIM_KIND_STATEBLOCK, _p.stateblock) : NULL);
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            nf->recording=0;
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2485,12 +2520,26 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawPrimitive(IDirect3DDevic
+     _p.primitive_type = (uint32_t)primitive_type;
+     _p.start_vertex = (uint32_t)start_vertex;
+     _p.primitive_count = (uint32_t)primitive_count;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
++    if (nf && nf_stream_draw(_dev,nf,_p.primitive_type,_p.primitive_count,_p.start_vertex,0,0,&_hr)) {
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++        return _hr;
++    }
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawPrimitive, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawPrimitive");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+     if (SUCCEEDED((HRESULT)_p.ret))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_DrawPrimitive, &_p);
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            if (_p.primitive_count) nf_original_draw(_dev,nf);
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2534,12 +2583,26 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawIndexedPrimitive(IDirect
+     _p.vertex_count = (uint32_t)vertex_count;
+     _p.start_idx = (uint32_t)start_idx;
+     _p.primitive_count = (uint32_t)primitive_count;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
++    if (nf && _p.vertex_count && nf_stream_draw(_dev,nf,_p.primitive_type,_p.primitive_count,(int32_t)_p.base_vertex_idx,_p.start_idx,1,&_hr)) {
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++        return _hr;
++    }
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawIndexedPrimitive, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawIndexedPrimitive");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+     if (SUCCEEDED((HRESULT)_p.ret))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_DrawIndexedPrimitive, &_p);
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            if (_p.primitive_count && _p.vertex_count) nf_original_draw(_dev,nf);
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2559,10 +2622,20 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawPrimitiveUP(IDirect3DDev
+     _p.primitive_count = (uint32_t)primitive_count;
+     _p.data = (uint32_t)(ULONG_PTR)data;
+     _p.stride = (uint32_t)stride;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawPrimitiveUP, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawPrimitiveUP");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            nf->known&=~NF_VERTEX_KNOWN;
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2586,10 +2659,20 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawIndexedPrimitiveUP(IDire
+     _p.index_format = (uint32_t)index_format;
+     _p.data = (uint32_t)(ULONG_PTR)data;
+     _p.stride = (uint32_t)stride;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawIndexedPrimitiveUP, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawIndexedPrimitiveUP");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            nf->known&=~(NF_VERTEX_KNOWN|NF_INDEX_KNOWN);
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2637,6 +2720,9 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_CreateVertexDeclaration(IDir
+     }
+     if (declaration)
+         *declaration = (IDirect3DVertexDeclaration9 *)(_p.declaration ? d3d9shim_obj_from_native(D3D9SHIM_KIND_VERTEXDECL, _p.declaration) : NULL);
++    if (SUCCEEDED((HRESULT)_p.ret) && declaration && *declaration &&
++            d3d9shim_extra(_dev) && d3d9shim_extra(_dev)->nf_s.mode)
++        D3D9SHIM_IMPL(*declaration)->nf_extent=nf_decl_width(elements);
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2670,12 +2756,22 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexDeclaration(IDirect
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
+     _p.declaration = d3d9shim_obj_native(declaration);
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetVertexDeclaration, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetVertexDeclaration");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+-    if (SUCCEEDED((HRESULT)_p.ret))
++    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetVertexDeclaration, &_p);
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            if (!nf->recording) { nf->fvf_width=0; nf->known|=NF_DECL_KNOWN; }
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2722,12 +2818,22 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetFVF(IDirect3DDevice9Ex *i
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
+     _p.fvf = (uint32_t)fvf;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetFVF, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetFVF");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+-    if (SUCCEEDED((HRESULT)_p.ret))
++    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetFVF, &_p);
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            if (!nf->recording) { nf->fvf_width=nf_fvf_width(_p.fvf); nf->known|=NF_DECL_KNOWN; }
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -3060,12 +3166,22 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetStreamSource(IDirect3DDev
+     _p.buffer = d3d9shim_obj_native(buffer);
+     _p.offset = (uint32_t)offset;
+     _p.stride = (uint32_t)stride;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetStreamSource, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetStreamSource");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+-    if (SUCCEEDED((HRESULT)_p.ret))
++    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetStreamSource, &_p);
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            if (!nf->recording && !_p.stream_idx) nf->known|=NF_VERTEX_KNOWN;
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -3120,12 +3236,22 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetStreamSourceFreq(IDirect3
+     _p.self = _self->hdr.native;
+     _p.stream_idx = (uint32_t)stream_idx;
+     _p.frequency = (uint32_t)frequency;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetStreamSourceFreq, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetStreamSourceFreq");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+     if (SUCCEEDED((HRESULT)_p.ret))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetStreamSourceFreq, &_p);
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            nf_frequency(nf,_p.stream_idx,_p.frequency);
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -3180,12 +3306,22 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetIndices(IDirect3DDevice9E
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
+     _p.buffer = d3d9shim_obj_native(buffer);
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetIndices, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetIndices");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+-    if (SUCCEEDED((HRESULT)_p.ret))
++    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetIndices, &_p);
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            if (!nf->recording) nf->known|=NF_INDEX_KNOWN;
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -6146,11 +6282,21 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_VertexBuffer9_Lock(IDirect3DVertexBuff
+     _p.OffsetToLock = (uint32_t)OffsetToLock;
+     _p.SizeToLock = (uint32_t)SizeToLock;
+     _p.Flags = (uint32_t)Flags;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_VertexBuffer9_Lock, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DVertexBuffer9::Lock");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+     *ppbData = (void *)(ULONG_PTR)_p.ppbData;
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            nf_note_lock(D3D9SHIM_IMPL(_self),_p.ppbData,_p.OffsetToLock);
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -6166,10 +6312,20 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_VertexBuffer9_Unlock(IDirect3DVertexBu
+         return _hr;
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_VertexBuffer9_Unlock, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DVertexBuffer9::Unlock");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            if (D3D9SHIM_IMPL(_self)->nf_locks) --D3D9SHIM_IMPL(_self)->nf_locks;
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -6404,11 +6560,21 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_IndexBuffer9_Lock(IDirect3DIndexBuffer
+     _p.OffsetToLock = (uint32_t)OffsetToLock;
+     _p.SizeToLock = (uint32_t)SizeToLock;
+     _p.Flags = (uint32_t)Flags;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_IndexBuffer9_Lock, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DIndexBuffer9::Lock");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+     *ppbData = (void *)(ULONG_PTR)_p.ppbData;
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            nf_note_lock(D3D9SHIM_IMPL(_self),_p.ppbData,_p.OffsetToLock);
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -6424,10 +6590,20 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_IndexBuffer9_Unlock(IDirect3DIndexBuff
+         return _hr;
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_IndexBuffer9_Unlock, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DIndexBuffer9::Unlock");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            if (D3D9SHIM_IMPL(_self)->nf_locks) --D3D9SHIM_IMPL(_self)->nf_locks;
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -6697,12 +6873,22 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_StateBlock9_Apply(IDirect3DStateBlock9
+         return _hr;
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_StateBlock9_Apply, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DStateBlock9::Apply");
++        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+     if (SUCCEEDED((HRESULT)_p.ret))
+         d3d9shim_shadow_apply(_dev, D3D9OP_StateBlock9_Apply, &_p);
++    if (nf) {
++        if (SUCCEEDED((HRESULT)_p.ret)) {
++            nf->known=nf->fvf_width=0; nf->freq_bad=nf->freq_seen;
++        }
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+diff --git a/src/d3d9shim/nf_span.h b/src/d3d9shim/nf_span.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..625c842a60221315063aa5c512cf7e6dbd08ae07
+--- /dev/null
++++ b/src/d3d9shim/nf_span.h
+@@ -0,0 +1,123 @@
++/* SPDX-License-Identifier: MIT
++ * Madeira World Native 3. Derive a compact vertex slice from a D3D9 draw.
++ * The caller owns a stable IB mirror and separate, 4-byte aligned scratch
++ * storage for NF_MAX_INDICES uint32_t. Use the result synchronously.
++ */
++#ifndef MADEIRA_NF_SPAN_H
++#define MADEIRA_NF_SPAN_H
++
++#include <stdint.h>
++#include <string.h>
++
++#define NF_MAX_INDICES 16384u
++
++struct nf_span {
++    uint32_t start, bytes, vertices, count;
++    const void *indices;
++};
++
++/* Access through memcpy for possibly unaligned byte-addressed lock mirrors.
++ * All native targets here have the same byte order as the D3D9 guest. */
++static inline uint32_t nf_span_load(const unsigned char *p, uint32_t width)
++{
++    if (width == 2) {
++        uint16_t v;
++        memcpy(&v, p, sizeof(v));
++        return v;
++    } else {
++        uint32_t v;
++        memcpy(&v, p, sizeof(v));
++        return v;
++    }
++}
++
++/* start includes the stream offset. count is the actual index count (or
++ * vertex count for a non-indexed draw). A zero return requests the normal
++ * renderer path. Never infer the fetch interval from the last Lock size. */
++static inline int nf_span_build(struct nf_span *out, uint32_t *scratch,
++                                uint32_t vb_size, uint32_t offset,
++                                uint32_t stride, uint32_t topology,
++                                uint32_t primitives, int64_t base,
++                                const void *ib, uint32_t ib_size,
++                                uint32_t start_idx, uint32_t width)
++{
++    uint32_t i, n, lo, hi, vertices;
++    int64_t first, last;
++    const unsigned char *src = NULL;
++    if (!out)
++        return 0;
++    memset(out, 0, sizeof(*out));
++    if (offset >= vb_size || stride < 4 || stride > 256 ||
++        ((offset | stride) & 3u) || !primitives || primitives > NF_MAX_INDICES)
++        return 0;
++    switch (topology) {
++    case 1: n = primitives; break;      /* point list */
++    case 2: n = 2 * primitives; break;  /* line list */
++    case 3: n = primitives + 1; break;  /* line strip */
++    case 4: n = 3 * primitives; break;  /* triangle list */
++    case 5: n = primitives + 2; break;  /* triangle strip */
++    default: return 0;
++    }
++    if (n > NF_MAX_INDICES)
++        return 0;
++    if (!width) {
++        if (ib || ib_size || start_idx || base < 0 || base > UINT32_MAX)
++            return 0;
++        lo = 0;
++        hi = n - 1;
++    } else {
++        uint32_t capacity;
++        if (!ib || (width != 2 && width != 4) ||
++            base < INT32_MIN || base > INT32_MAX)
++            return 0;
++        /* Bound the entire read before multiplying start_idx by width.
++         * Reject a wrapped guest address even on a 32-bit build. */
++        capacity = ib_size / width;
++        if (start_idx > capacity || n > capacity - start_idx ||
++            (uintptr_t)ib > UINTPTR_MAX - ((start_idx + n) * width - 1u))
++            return 0;
++        src = (const unsigned char *)ib + start_idx * width;
++        lo = UINT32_MAX;
++        hi = 0;
++        for (i = 0; i < n; ++i) {
++            uint32_t v = nf_span_load(src + i * width, width);
++            if (v < lo) lo = v;
++            if (v > hi) hi = v;
++        }
++    }
++
++    /* A negative BaseVertexIndex is legal. Check in signed 64-bit space
++     * before converting to byte offsets. Both products now fit uint32_t. */
++    first = base + (int64_t)lo;
++    last = base + (int64_t)hi;
++    if (first < 0 || last >= (int64_t)((vb_size - offset) / stride))
++        return 0;
++    vertices = (uint32_t)(last - first + 1);
++    if (vertices * stride > 65536u)
++        return 0;
++    if (src && (lo || ((uintptr_t)src & 3u))) {
++        unsigned char *dst = (unsigned char *)scratch;
++        if (!scratch || ((uintptr_t)scratch & 3u))
++            return 0;
++        if (!lo) {
++            memcpy(dst, src, n * width);
++        } else if (width == 2) {
++            for (i = 0; i < n; ++i) {
++                uint16_t v = (uint16_t)(nf_span_load(src + 2 * i, 2) - lo);
++                memcpy(dst + 2 * i, &v, sizeof(v));
++            }
++        } else {
++            for (i = 0; i < n; ++i)
++                scratch[i] = nf_span_load(src + 4 * i, 4) - lo;
++        }
++        src = dst;
++    }
++    out->start = offset + (uint32_t)first * stride;
++    out->bytes = vertices * stride;
++    out->vertices = vertices;
++    out->count = n;
++    out->indices = src;
++    return 1;
++}
++
++#endif
+diff --git a/src/d3d9shim/nf_stream.h b/src/d3d9shim/nf_stream.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1a5e661271b8d1cafc698efc50a85f8d69c11651
+--- /dev/null
++++ b/src/d3d9shim/nf_stream.h
+@@ -0,0 +1,201 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Madeira World Native 3, 32-bit NFS World, DXMT native Nightly 225.
++ * Use the existing upload ring for small transient draws, never for a
++ * guessed memory range. This depends on the stable guest mirror in this
++ * specific native DXMT implementation, not a general D3D9 guarantee.
++ */
++#pragma once
++#include "nf_span.h"
++
++#define NF_TARGET_SIZE (768u * 1024u)
++#define NF_VERTEX_KNOWN 1u
++#define NF_INDEX_KNOWN  2u
++#define NF_DECL_KNOWN   4u
++
++/* A declaration must fetch entirely within one record in stream zero. */
++static unsigned nf_decl_width(const D3DVERTEXELEMENT9 *el)
++{
++    static const unsigned char sizes[] = {4,8,12,16,4,4,4,8,4,4,8,4,8,4,4,4,8};
++    unsigned i, extent=0;
++    if (!el) return 0;
++    for (i=0;i<64;i++,el++) {
++        unsigned end;
++        if (el->Stream==0xff) return extent;
++        if (el->Stream || el->Type>=sizeof(sizes) || el->Method!=0) return 0;
++        end=el->Offset+sizes[el->Type];
++        if (end>extent) extent=end;
++    }
++    return 0;
++}
++
++/* DXMT d3d9_fvf.cpp: accept only packed XYZ/XYZRHW with optional
++ * normal, point size, colours and default 2D texture coordinates. */
++static unsigned nf_fvf_width(uint32_t fvf)
++{
++    unsigned pos=fvf&14u, tex=(fvf>>8)&15u;
++    if ((fvf&~0xffeu) || (pos!=2 && pos!=4) || tex>8) return 0;
++    return (pos==2?12u:16u)+((fvf&16)?12u:0u)+((fvf&32)?4u:0u)+
++           ((fvf&64)?4u:0u)+((fvf&128)?4u:0u)+8u*tex;
++}
++
++static void nf_frequency(struct nf_stream_state *s, unsigned slot, uint32_t setting)
++{
++    if (slot<D3D9_MAX_VERTEX_STREAMS) {
++        uint32_t bit=1u<<slot;
++        if (setting!=1) s->freq_seen|=bit;
++        if (!s->recording)
++            s->freq_bad=setting==1?s->freq_bad&~bit:s->freq_bad|bit;
++    }
++}
++
++/* In this native runtime a write marks the whole persistent mirror dirty.
++ * A Lock interval may be smaller than the data the game actually writes.
++ * Only use the pointer to locate the mirror. Bounds come from the draw. */
++static void nf_note_lock(struct d3d9shim_impl *b, uint32_t data, uint32_t offset)
++{
++    uint32_t base;
++    if (!b->nf_size) return;
++    if (offset >= b->nf_size || data <= offset) {
++        b->nf_size=0;
++        return;
++    }
++    base=data-offset;
++    if (base<65536 || base>UINT32_MAX-b->nf_size || (b->nf_base && b->nf_base!=base)) {
++        b->nf_size=0;
++        return;
++    }
++    b->nf_base=base;
++    b->nf_dirty=1;
++    b->nf_locks++;
++}
++
++static HRESULT nf_stream_bind(struct d3d9shim_device *dev, uint64_t vb, uint32_t offset, uint32_t stride)
++{
++    struct d3d9_Device9Ex_SetStreamSource_params p={0};
++    p.self=dev->hdr.native;
++    p.buffer=vb;
++    p.offset=offset;
++    p.stride=stride;
++    p.ret=E_FAIL;
++    if (d3d9shim_native_call(D3D9OP_Device9Ex_SetStreamSource,&p,sizeof(p)))
++        return E_FAIL;
++    return (HRESULT)p.ret;
++}
++
++static HRESULT nf_index_bind(struct d3d9shim_device *dev, uint64_t ib)
++{
++    struct d3d9_Device9Ex_SetIndices_params p={0};
++    p.self=dev->hdr.native;
++    p.buffer=ib;
++    p.ret=E_FAIL;
++    if (d3d9shim_native_call(D3D9OP_Device9Ex_SetIndices,&p,sizeof(p)))
++        return E_FAIL;
++    return (HRESULT)p.ret;
++}
++
++/* 0 asks the caller to use the original draw. 1 means the operation has
++ * completed (including any error). Never retry a possibly submitted draw.
++ * State mutations are native-only, under the same device lock as the
++ * generated binding thunks. The guest shadow retains the original objects. */
++static int nf_stream_draw(struct d3d9shim_device *dev, struct nf_stream_state *s,
++                          unsigned topology, unsigned primitives, int64_t base,
++                          unsigned start_idx, int indexed, HRESULT *result)
++{
++    struct d3d9shim_object *v=dev->stream_buffers[0], *ib=NULL;
++    struct d3d9shim_impl *vb, *idx=NULL;
++    unsigned required=NF_VERTEX_KNOWN|NF_DECL_KNOWN, width=0, i, data, extent;
++    unsigned stride=dev->stream_strides[0], offset=dev->stream_offsets[0];
++    struct nf_span span;
++    HRESULT hr, vb_restore, ib_restore=D3D_OK;
++    int crossed;
++
++    if (!s->mode || !v || v->kind!=D3D9SHIM_KIND_VERTEXBUFFER) return 0;
++    vb=D3D9SHIM_IMPL(v);
++    if (vb->nf_size!=NF_TARGET_SIZE || !vb->nf_dirty || !vb->nf_base) return 0;
++    s->candidate++;
++    if (indexed) required|=NF_INDEX_KNOWN;
++    extent=s->fvf_width;
++    if (dev->vertex_declaration && dev->vertex_declaration->kind==D3D9SHIM_KIND_VERTEXDECL)
++        extent=D3D9SHIM_IMPL(dev->vertex_declaration)->nf_extent;
++    if (s->recording || s->busy || s->freq_bad || (s->known&required)!=required ||
++            !extent || extent>stride) {
++        s->state_skip++; return 0;
++    }
++    for (i=1;i<D3D9_MAX_VERTEX_STREAMS;i++)
++        if (dev->stream_buffers[i]) {s->state_skip++;return 0;}
++    if (indexed) {
++        ib=dev->index_buffer;
++        if (s->mode<2 || !ib || ib->kind!=D3D9SHIM_KIND_INDEXBUFFER) {
++            s->index_skip++; return 0;
++        }
++        idx=D3D9SHIM_IMPL(ib);
++        width=idx->nf_format==D3DFMT_INDEX16?2:idx->nf_format==D3DFMT_INDEX32?4:0;
++        if (!width || !idx->nf_size || !idx->nf_base) {
++            s->index_skip++; return 0;
++        }
++    }
++    if (!nf_span_build(&span,s->scratch,vb->nf_size,offset,stride,topology,primitives,base,
++            idx ? (const void *)(uintptr_t)idx->nf_base : NULL,idx?idx->nf_size:0,start_idx,width)) {
++        s->range_skip++; return 0;
++    }
++    data=vb->nf_base+span.start;
++    s->busy=1;
++    /* BuildDrawCapture refreshes every bound dirty VB, even for UP.
++     * Detach first. The default index-range path ignores the empty IB
++     * request issued by UP. Indexed UP clears the IB on return. */
++    hr=nf_stream_bind(dev,0,0,0);
++    if (FAILED(hr)) {
++        s->errors++; s->mode=0; s->busy=0;
++        if (FAILED(nf_stream_bind(dev,v->native,offset,stride))) {
++            *result=E_FAIL; return 1;
++        }
++        return 0;
++    }
++    if (!indexed) {
++        struct d3d9_Device9Ex_DrawPrimitiveUP_params u={0};
++        u.self=dev->hdr.native;
++        u.primitive_type=topology;
++        u.primitive_count=primitives;
++        u.stride=stride;
++        u.data=data;
++        u.ret=E_FAIL;
++        crossed=d3d9shim_native_call(D3D9OP_Device9Ex_DrawPrimitiveUP,&u,sizeof(u));
++        hr=crossed?E_FAIL:(HRESULT)u.ret;
++    } else {
++        struct d3d9_Device9Ex_DrawIndexedPrimitiveUP_params u={0};
++        u.self=dev->hdr.native;
++        u.primitive_type=topology;
++        u.primitive_count=primitives;
++        u.stride=stride;
++        u.vertex_count=span.vertices;
++        u.data=data;
++        u.index_data=(uint32_t)(uintptr_t)span.indices;
++        u.index_format=idx->nf_format;
++        u.ret=E_FAIL;
++        crossed=d3d9shim_native_call(D3D9OP_Device9Ex_DrawIndexedPrimitiveUP,&u,sizeof(u));
++        hr=crossed?E_FAIL:(HRESULT)u.ret;
++        ib_restore=nf_index_bind(dev,ib->native);
++    }
++    vb_restore=nf_stream_bind(dev,v->native,offset,stride);
++    s->busy=0;
++    if (FAILED(vb_restore) || FAILED(ib_restore) || FAILED(hr)) {
++        s->mode=0; s->errors++; s->known=0;
++        *result=FAILED(vb_restore)?vb_restore:FAILED(ib_restore)?ib_restore:hr;
++        return 1;
++    }
++    if (indexed) s->dip++; else s->dp++;
++    s->bytes+=span.bytes+span.count*width;
++    *result=hr;
++    return 1;
++}
++
++/* A successful ordinary draw refreshed this buffer on the host. A buffer
++ * still write-locked at draw time may change again before its next draw. */
++static void nf_original_draw(struct d3d9shim_device *dev, struct nf_stream_state *s)
++{
++    struct d3d9shim_object *v=dev->stream_buffers[0];
++    if (v && (s->known&NF_VERTEX_KNOWN) && !s->recording) {
++        struct d3d9shim_impl *vb=D3D9SHIM_IMPL(v);
++        if (!vb->nf_locks) vb->nf_dirty=0;
++    }
++}

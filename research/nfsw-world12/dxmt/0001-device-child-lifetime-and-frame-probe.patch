@@ -1,0 +1,219 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index abab447e77b497540c2cf9b1929cee46b9543e6f..2fb7a6d0616699166bfb29a3c781f3c0938e3a43 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -35,6 +35,110 @@
+ #include <string.h>
+ 
+ #include "d3d9shim_object.h"
++__declspec(dllimport) int __cdecl __wine_dbg_output(const char *text);
++#define NF_BACKEND "native"
++#define NF_PRINT(line) __wine_dbg_output(strcat((line), "\n"))
++static volatile LONG nf_enabled;
++/* SPDX-License-Identifier: MIT
++ * NFS World, 32-bit D3D9. Clock successful Present calls, never poll the GPU.
++ * Durations are elapsed time on the caller, not GPU timestamps.
++ */
++#include <stdio.h>
++#include <string.h>
++#include <stdint.h>
++struct nf_window {
++    int64_t last, total, present, sync, wait, peak, worst_in;
++    unsigned n, over50, over20, over33, within60, bins[201];
++};
++static unsigned nf_quantile(const struct nf_window *w, unsigned percent)
++{
++    unsigned i, cumulative=0, target=(w->n*percent+99)/100;
++    for (i=0;i<200;i++) if ((cumulative+=w->bins[i])>=target) return i;
++    return 200;
++}
++static int nf_push(struct nf_window *w, int64_t hz, int64_t start, int64_t end,
++                   int64_t sync, int64_t wait)
++{
++    int64_t dt=end-w->last, inside=end-start;
++    unsigned ms;
++    if (hz<=0 || end<start || start<w->last || dt<=0) return 0;
++    if (!w->last || dt>hz*2) {
++        memset(w,0,sizeof(*w));
++        w->last=end;
++        return -1;
++    }
++    w->last=end;
++    w->n++;
++    w->total+=dt;
++    w->present+=inside;
++    w->sync+=sync;
++    w->wait+=wait;
++    if (dt>w->peak) { w->peak=dt; w->worst_in=inside; }
++    ms=(unsigned)((dt*1000+hz-1)/hz);
++    w->bins[ms>200 ? 200 : ms]++;
++    if (dt*20>hz) w->over50++;
++    if (dt*50>hz) w->over20++;
++    if (dt*30>hz) w->over33++;
++    if (dt*60<=hz) w->within60++;
++    return w->n>=120 || (w->n>=12 && w->total>=hz*3);
++}
++#ifndef NF_HOST_TEST
++static int nf_for_game(void)
++{
++    WCHAR path[1024];
++    DWORD n=GetModuleFileNameW(NULL,path,1024);
++    static const char name[]="nfsw.exe";
++    unsigned i;
++    char option[4];
++    if (n<8 || n>=1024 || (n>8 && path[n-9]!='/' && path[n-9]!=92)) return 0;
++    for (i=0;i<8;i++) {
++        unsigned c=path[n-8+i];
++        if (c>='A' && c<='Z') c+='a'-'A';
++        if (c!=(unsigned)name[i]) return 0;
++    }
++    return GetEnvironmentVariableA("MADEIRA_NFSW_PROBE",option,sizeof(option))!=1 || option[0]!='0';
++}
++static int64_t nf_now(void)
++{
++    LARGE_INTEGER t;
++    return QueryPerformanceCounter(&t) ? t.QuadPart : 0;
++}
++static void nf_report(const void *chain, int64_t start, int64_t end, int64_t sync, int64_t wait,
++                      unsigned width, unsigned height, unsigned aa, unsigned quality, unsigned samples)
++{
++    static struct nf_window w;
++    static const void *active;
++    static volatile LONG busy;
++    static int64_t hz;
++    static unsigned old_w,old_h,old_aa,old_q,old_samples;
++    LARGE_INTEGER f;
++    char line[480]={0};
++    int ready;
++    if (!start || !end || InterlockedCompareExchange(&busy,1,0)) return;
++    if (!hz && QueryPerformanceFrequency(&f)) hz=f.QuadPart;
++    if (chain!=active || old_w!=width || old_h!=height || old_aa!=aa || old_q!=quality || old_samples!=samples) {
++        memset(&w,0,sizeof(w));
++        active=chain; old_w=width; old_h=height; old_aa=aa; old_q=quality; old_samples=samples;
++    }
++    ready=nf_push(&w,hz,start,end,sync,wait);
++    if (ready<0) {
++        snprintf(line,sizeof(line),"[nfsw-frame] %s start bb=%ux%u aaType=%u quality=%u bbSamples=%u",
++                 NF_BACKEND,width,height,aa,quality,samples);
++    } else if (ready>0) {
++        int64_t div=hz*w.n;
++        snprintf(line,sizeof(line),"[nfsw-frame] %s n=%u bb=%ux%u aaType=%u quality=%u bbSamples=%u fps10=%u meanUs=%u p95Ms=%u p99Ms=%u maxUs=%u over50=%u presentUs=%u outsideUs=%u syncUs=%u waitUs=%u worstPresentUs=%u within60=%u over20=%u over33=%u",
++            NF_BACKEND,w.n,width,height,aa,quality,samples,(unsigned)((hz*w.n*10+w.total/2)/w.total),
++            (unsigned)(w.total*1000000/div),nf_quantile(&w,95),nf_quantile(&w,99),
++            (unsigned)(w.peak*1000000/hz),w.over50,(unsigned)(w.present*1000000/div),
++            (unsigned)((w.total-w.present)*1000000/div),(unsigned)(w.sync*1000000/div),
++            (unsigned)(w.wait*1000000/div),(unsigned)(w.worst_in*1000000/hz),w.within60,w.over20,w.over33);
++        memset(&w,0,sizeof(w)); w.last=end;
++    }
++    InterlockedExchange(&busy,0);
++    if (line[0]) NF_PRINT(line);
++}
++#endif
++
+ 
+ /* ------------------------------------------------------------------------
+  * CreateDevice / CreateDeviceEx
+@@ -156,6 +260,8 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+     else
+         d3d9shim_window_push(device_window, 0);
+ 
++    InterlockedExchange(&nf_enabled, nf_for_game());
++    __wine_dbg_output("[nfsw-native1] native device created, child reference fix active\n");
+     *device_out = dev;
+     return hr;
+ }
+@@ -303,6 +409,7 @@ custom_present(struct d3d9shim_device *dev, uint64_t self, unsigned int op,
+     unsigned int size;
+     HWND window = dst_window_override;
+     HRESULT hr;
++    int64_t frame_start = nf_enabled ? nf_now() : 0;
+ 
+     if (!window && extra)
+         window = extra->device_window;
+@@ -339,6 +446,12 @@ custom_present(struct d3d9shim_device *dev, uint64_t self, unsigned int op,
+     }
+     hr = has_flags ? (HRESULT)p.present_ex.ret : (HRESULT)p.present.ret;
+     d3d9shim_unlock(dev);
++    if (frame_start && hr == D3D_OK) {
++        /* Native shim has dimensions, but no host AA / GPU timings. */
++        nf_report(dev, frame_start, nf_now(), 0, 0,
++                  extra ? extra->backbuffer_width : 0, extra ? extra->backbuffer_height : 0,
++                  0, 0, 0);
++    }
+     return hr;
+ }
+ 
+diff --git a/src/d3d9shim/d3d9shim_object.c b/src/d3d9shim/d3d9shim_object.c
+index fe6c19d8efba915853a8c58c0342544b10ea6bcb..bbae49d6077a999a3ae77b7234bbcfd2fe90250c 100644
+--- a/src/d3d9shim/d3d9shim_object.c
++++ b/src/d3d9shim/d3d9shim_object.c
+@@ -37,6 +37,7 @@
+ #include <string.h>
+ 
+ #include "d3d9shim_object.h"
++__declspec(dllimport) int __cdecl __wine_dbg_output(const char *text);
+ 
+ /* ------------------------------------------------------------------------
+  * per-kind tables
+@@ -434,13 +435,17 @@ obj_release_locked(struct d3d9shim_object *obj)
+ 
+     ref = (ULONG)(--obj->refcount);
+     if (ref == 0) {
++        /* Match MTLD3D9StateBlock::Release. Hold the device through
++         * child teardown, then release the pin last. Both drops can
++         * destroy objects, so do not touch the child after the first. */
++        struct d3d9shim_object *dev = NULL;
+         if (impl->flags & D3D9SHIM_F_DEVICE_CHILD) {
+-            struct d3d9shim_object *dev = device_field(obj);
+-
+-            if (dev && dev != obj)
+-                obj_release_locked(dev);
++            dev = device_field(obj);
++            if (dev == obj) dev = NULL;
+         }
+         obj_maybe_destroy(impl);
++        if (dev)
++            obj_release_locked(dev);
+     }
+     return ref;
+ }
+@@ -510,6 +515,16 @@ obj_destroy(struct d3d9shim_impl *impl)
+     unsigned int i;
+ 
+     impl->flags |= D3D9SHIM_F_DEAD;
++    if (obj->kind == D3D9SHIM_KIND_STATEBLOCK) {
++        static unsigned int seen; /* table_lock held */
++        if (seen < 8) {
++            ++seen;
++            if (seen == 3)
++                __wine_dbg_output("[nfsw-native1] state block teardown 3\n");
++            if (seen == 8)
++                __wine_dbg_output("[nfsw-native1] state block teardown 8\n");
++        }
++    }
+ 
+     /* Children first: a container owns a private reference on each of them
+      * and they hold one on it, so the cache has to be emptied before the
+@@ -545,6 +560,7 @@ obj_destroy(struct d3d9shim_impl *impl)
+             struct d3d9shim_object *parent = impl->o.device.d3d9;
+ 
+             impl->o.device.d3d9 = NULL;
++            obj->parent = NULL; /* The public drop may delete the interface. */
+             obj_release_locked(parent);
+         }
+     }
+@@ -655,6 +671,14 @@ create_wrapper(unsigned int kind, uint64_t handle)
+     if (!impl)
+         return NULL;
+     set_device_field(&impl->o.hdr, device);
++    /* World Native 1. The allocator already returned public count 1.
++     * Replay the normal 0 -> 1 edge once with the device now known.
++     * create_wrapper runs under table_lock. Do not pin implicit cache
++     * entries in adopt_child until a caller actually acquires them. */
++    if (flags & D3D9SHIM_F_DEVICE_CHILD) {
++        impl->o.hdr.refcount = 0;
++        obj_addref_locked(&impl->o.hdr);
++    }
+     set_usage(&impl->o.hdr, usage);
+     if (type_value)
+         impl->o.hdr.type_value = type_value;

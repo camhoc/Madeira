@@ -1,0 +1,800 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index b273c2c47001270f165f018c1554a37ce5701018..8cdd4178ac6d174d57045326be7e8c55c58a8b6e 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -157,8 +157,56 @@ static unsigned int nf_stream_mode(void)
+     return 2;
+ }
+ 
++/* Measure wall time at LockRect, never wait on the GPU for statistics. */
++int64_t nf4_lock_start(struct d3d9shim_device *dev)
++{
++    struct d3d9shim_device_extra *extra=d3d9shim_extra(dev);
++    return nf_enabled && extra && extra->nf_cache.enabled ? nf_now() : 0;
++}
++void nf4_lock_end(struct d3d9shim_device *dev,int64_t t,unsigned kind,unsigned flags,unsigned full)
++{
++    int64_t end=nf_now();
++    struct nf4_cache *c=&d3d9shim_extra(dev)->nf_cache;
++    LARGE_INTEGER hz;
++    if (!c->clock_hz && QueryPerformanceFrequency(&hz)) c->clock_hz=hz.QuadPart;
++    if (end>t && c->clock_hz && (uint64_t)(end-t)<=60*c->clock_hz)
++        nf4_lock_time(&c->locks,kind,(unsigned)((end-t)*1000000/c->clock_hz),flags&D3DLOCK_READONLY,full);
++}
++
++static void nf4_report(struct nf4_cache *c)
++{
++    char line[320];
++    const uint32_t *h=c->hits;
++    unsigned i, total=0;
++    if (!c->enabled || ++c->frames<120) return;
++    for (i=0;i<NF4_GROUPS;i++) total+=h[i];
++    snprintf(line,sizeof(line),
++        "[nfsw-cache] frames=%u checks=%u saved=%u rs=%u ss=%u stage=%u vsf=%u psf=%u tex=%u shader=%u buffer=%u clears=%u errors=%u\n",
++        c->frames,c->checked,total,h[NF4_RENDER],h[NF4_SAMPLER],h[NF4_STAGE],h[NF4_VS],
++        h[NF4_PS],h[NF4_TEX],h[NF4_SHADER],h[NF4_BUFFER],c->clears,c->errors);
++    __wine_dbg_output(line);
++    if (c->locks.calls[0] || c->locks.calls[1] || c->locks.calls[2]) {
++        const struct nf4_lock_stats *m=&c->locks;
++        snprintf(line,sizeof(line),
++            "[nfsw-lock] frames=%u texture=%u textureUs=%u surface=%u surfaceUs=%u cube=%u cubeUs=%u slow=%u readonlySlow=%u fullSlow=%u peakUs=%u\n",
++            c->frames,m->calls[0],m->us[0],m->calls[1],m->us[1],m->calls[2],m->us[2],
++            m->slow,m->readonly_slow,m->full_slow,m->peak);
++        __wine_dbg_output(line);
++        memset(&c->locks,0,sizeof(c->locks));
++    }
++    c->frames=c->checked=c->clears=c->errors=0;
++    memset(c->hits,0,sizeof(c->hits));
++}
++
++static void nf4_reset_begin(struct d3d9shim_device_extra *e)
++{
++    if (e && e->nf_cache.enabled) nf4_clear(&e->nf_cache);
++}
++
+ static void nf_after_reset(struct d3d9shim_device_extra *e)
+ {
++    e->nf_cache.recording=0;
++    if (e->nf_cache.enabled) nf4_clear(&e->nf_cache);
+     e->nf_s.known=0;
+     e->nf_s.recording=0;
+     e->nf_s.freq_bad=e->nf_s.freq_seen=e->nf_s.fvf_width=0;
+@@ -326,6 +374,8 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+     if (extra) {
+         extra->is_ex = is_ex;
+         extra->nf_game = game;
++        nf4_init(&extra->nf_cache, game && !is_ex && !dev->multithreaded &&
++                D3D9SHIM_PHASE==1 && nf_option("MADEIRA_NFSW_CACHE"));
+         extra->nf_s.mode = game && !is_ex ? nf_stream_mode() : 0;
+         extra->nf_aa = sent;
+         extra->nf_quality = parameters->MultiSampleQuality;
+@@ -351,9 +401,10 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+     if (game) {
+         char line[192];
+         snprintf(line, sizeof(line),
+-                "[nfsw-native3] create requested=%u sent=%u bbSamples=%u ex=%u stream=%u mt=%u\n",
++                "[nfsw-native4] create requested=%u sent=%u bbSamples=%u ex=%u stream=%u mt=%u cache=%u\n",
+                 requested, sent, extra ? extra->nf_samples : 0, (unsigned int)is_ex,
+-                extra ? extra->nf_s.mode : 0, (unsigned int)dev->multithreaded);
++                extra ? extra->nf_s.mode : 0, (unsigned int)dev->multithreaded,
++                extra ? extra->nf_cache.enabled : 0);
+         __wine_dbg_output(line);
+     }
+     *device_out = dev;
+@@ -412,6 +463,7 @@ custom_reset(IDirect3DDevice9Ex *iface, D3DPRESENT_PARAMETERS *parameters,
+ 
+     requested = nf_apply(parameters);
+     sent = parameters->MultiSampleType;
++    nf4_reset_begin(extra);
+     if (cleanup)
+         dropped = nfsw_prepare_reset(dev);
+     device_window = parameters->hDeviceWindow;
+@@ -453,14 +505,14 @@ custom_reset(IDirect3DDevice9Ex *iface, D3DPRESENT_PARAMETERS *parameters,
+         if (seq <= 4 || !(seq & (seq-1)) || SUCCEEDED(hr)) {
+             char line[224];
+             snprintf(line, sizeof(line),
+-                    "[nfsw-native3] reset #%u requested=%u sent=%u dropped=%u result=0x%08x\n",
++                    "[nfsw-native4] reset #%u requested=%u sent=%u dropped=%u result=0x%08x\n",
+                     seq, requested, sent, dropped, (unsigned int)hr);
+             __wine_dbg_output(line);
+             if (FAILED(hr) && cleanup) {
+                 unsigned int c[7] = {0};
+                 nfsw_reset_inventory(dev, c);
+                 snprintf(line, sizeof(line),
+-                        "[nfsw-native3] held implicitPublic=%u implicitPrivate=%u blocks=%u defaultPublic=%u defaultPrivate=%u rtDs=%u additionalChains=%u\n",
++                        "[nfsw-native4] held implicitPublic=%u implicitPrivate=%u blocks=%u defaultPublic=%u defaultPrivate=%u rtDs=%u additionalChains=%u\n",
+                         c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
+                 __wine_dbg_output(line);
+             }
+@@ -571,6 +623,8 @@ custom_present(struct d3d9shim_device *dev, uint64_t self, unsigned int op,
+     hr = has_flags ? (HRESULT)p.present_ex.ret : (HRESULT)p.present.ret;
+     if (frame_start && hr == D3D_OK && extra && (extra->nf_s.mode || extra->nf_s.errors))
+         nf_stream_report(&extra->nf_s);
++    if (frame_start && hr == D3D_OK && extra)
++        nf4_report(&extra->nf_cache);
+     d3d9shim_unlock(dev);
+     if (frame_start && hr == D3D_OK) {
+         /* Zero bbSamples = no descriptor measured for this swapchain. */
+diff --git a/src/d3d9shim/d3d9shim_object.c b/src/d3d9shim/d3d9shim_object.c
+index 487e64556545a0ed866712a28fa536fbd481ad2e..b6891b7b6012e66882bdf2777e14993c80c76b23 100644
+--- a/src/d3d9shim/d3d9shim_object.c
++++ b/src/d3d9shim/d3d9shim_object.c
+@@ -555,9 +555,9 @@ obj_destroy(struct d3d9shim_impl *impl)
+         if (seen < 8) {
+             ++seen;
+             if (seen == 3)
+-                __wine_dbg_output("[nfsw-native3] state block teardown 3\n");
++                __wine_dbg_output("[nfsw-native4] state block teardown 3\n");
+             if (seen == 8)
+-                __wine_dbg_output("[nfsw-native3] state block teardown 8\n");
++                __wine_dbg_output("[nfsw-native4] state block teardown 8\n");
+         }
+     }
+ 
+diff --git a/src/d3d9shim/d3d9shim_object.h b/src/d3d9shim/d3d9shim_object.h
+index 17eebcd46ab1cfb75c54d5b9692cdb231a5267d3..f39ce87aebe359326fd292f106fc24afb97e6246 100644
+--- a/src/d3d9shim/d3d9shim_object.h
++++ b/src/d3d9shim/d3d9shim_object.h
+@@ -136,6 +136,7 @@ struct nf_stream_state {
+     uint32_t scratch[16384];
+ };
+ 
++#include "nf_state.h"
+ struct d3d9shim_device_extra {
+     /* d3d9shim_lock.c -- recursive, keyed by GetCurrentThreadId (8.2(d)) */
+     volatile LONG  lock_owner;
+@@ -162,10 +163,14 @@ struct d3d9shim_device_extra {
+     unsigned int   nf_aa, nf_quality, nf_samples, nf_resets;
+     int            nf_game;
+     struct nf_stream_state nf_s;
++    struct nf4_cache nf_cache;
+     int            windowed;
+     int            is_ex;
+ };
+ 
++int64_t nf4_lock_start(struct d3d9shim_device *dev);
++void nf4_lock_end(struct d3d9shim_device *dev,int64_t t,unsigned kind,unsigned flags,unsigned full);
++
+ /* ---- d3d9shim_object.c ------------------------------------------------- */
+ struct d3d9shim_impl *d3d9shim_obj_alloc(unsigned int kind, uint64_t native,
+                                          struct d3d9shim_object *parent,
+diff --git a/src/d3d9shim/d3d9shim_thunks.c b/src/d3d9shim/d3d9shim_thunks.c
+index 229df443a74b3a2c27801a2a7c5d45011c36b4bb..f61b684df4a716fd3a9514056d230d773425a957 100644
+--- a/src/d3d9shim/d3d9shim_thunks.c
++++ b/src/d3d9shim/d3d9shim_thunks.c
+@@ -33,6 +33,19 @@
+ 
+ #include "d3d9shim_object.h"
+ #include "nf_stream.h"
++
++/* Do not read back a cached value on other applications, Ex or MT devices.
++ * During recording the device's live values do not reflect the block. */
++static inline struct nf4_cache *nf4_any(struct d3d9shim_device *d)
++{
++    struct d3d9shim_device_extra *e=d?D3D9SHIM_IMPL(d)->extra:NULL;
++    return e && e->nf_cache.enabled?&e->nf_cache:NULL;
++}
++static inline struct nf4_cache *nf4_active(struct d3d9shim_device *d)
++{
++    struct nf4_cache *c=nf4_any(d);
++    return c && !c->recording ? c:NULL;
++}
+ _Static_assert(sizeof(((struct nf_stream_state *)0)->scratch)/sizeof(uint32_t)==NF_MAX_INDICES,
+                "Index work area must fit a complete compact draw");
+ 
+@@ -1799,6 +1812,27 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetRenderState(IDirect3DDevi
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+     struct d3d9_Device9Ex_SetRenderState_params _p;
++#if D3D9SHIM_PHASE == 1
++    struct nf4_cache *cache=nf4_active(_self);
++    if (cache) {
++        struct nf4_word *cell=nf4_entry(cache,NF4_RENDER,0,state);
++        if (cell) {
++            if (nf4_word_hit(cache,cell,NF4_RENDER,value)) return D3D_OK;
++            memset(&_p, 0, sizeof(_p));
++            _p.self = _self->hdr.native;
++            _p.state = (uint32_t)state;
++            _p.value = (uint32_t)value;
++            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetRenderState, &_p, sizeof(_p))) {
++                nf4_failure(cache);
++                return E_FAIL;
++            }
++            if ((HRESULT)_p.ret==D3D_OK) {
++                nf4_word_commit(cache,cell,value);
++            } else nf4_failure(cache);
++            return (HRESULT)_p.ret;
++        }
++    }
++#endif
+     struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);
+     HRESULT _hr;
+ 
+@@ -1882,6 +1916,8 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_BeginStateBlock(IDirect3DDev
+     struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);
+     HRESULT _hr;
+ 
++    struct nf4_cache *cache=nf4_any(_dev);
++    if (cache) nf4_clear(cache);
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -1891,6 +1927,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_BeginStateBlock(IDirect3DDev
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_BeginStateBlock, &_p, sizeof(_p))) {
++        if (cache) { nf4_failure(cache); cache->enabled=0; }
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::BeginStateBlock");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+@@ -1901,6 +1938,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_BeginStateBlock(IDirect3DDev
+         }
+         if (_dev->multithreaded) d3d9shim_unlock(_dev);
+     }
++    if (cache && SUCCEEDED((HRESULT)_p.ret)) cache->recording=1;
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -1911,6 +1949,8 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_EndStateBlock(IDirect3DDevic
+     struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);
+     HRESULT _hr;
+ 
++    struct nf4_cache *cache=nf4_any(_dev);
++    if (cache) nf4_clear(cache);
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -1920,6 +1960,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_EndStateBlock(IDirect3DDevic
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_EndStateBlock, &_p, sizeof(_p))) {
++        if (cache) { nf4_failure(cache); cache->enabled=0; }
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::EndStateBlock");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+@@ -1932,6 +1973,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_EndStateBlock(IDirect3DDevic
+         }
+         if (_dev->multithreaded) d3d9shim_unlock(_dev);
+     }
++    if (cache && SUCCEEDED((HRESULT)_p.ret)) cache->recording=0;
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2036,6 +2078,11 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetTexture(IDirect3DDevice9E
+     /* did not fit: flush and fall through to the direct call (8.6). */
+     d3d9shim_unlock(_dev);
+ #endif
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=nf4_slot(stage);
++    uint32_t bit=cache && (nf_key<20)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_TEX,(cache->tex_known&bit) && ((_dev->textures[nf_key]==(struct d3d9shim_object *)texture))))
++        return D3D_OK;
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -2044,11 +2091,16 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetTexture(IDirect3DDevice9E
+     _p.stage = (uint32_t)stage;
+     _p.texture = d3d9shim_obj_native(texture);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetTexture, &_p, sizeof(_p))) {
++        if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetTexture");
+         return E_FAIL;
+     }
+-    if (SUCCEEDED((HRESULT)_p.ret))
++    if (SUCCEEDED((HRESULT)_p.ret) && (!nf4_any(_dev) || cache))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetTexture, &_p);
++    if (cache) {
++        if ((HRESULT)_p.ret!=D3D_OK) nf4_failure(cache);
++        else if (bit) cache->tex_known|=bit;
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2078,6 +2130,28 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetTextureStageState(IDirect
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+     struct d3d9_Device9Ex_SetTextureStageState_params _p;
++#if D3D9SHIM_PHASE == 1
++    struct nf4_cache *cache=nf4_active(_self);
++    if (cache) {
++        struct nf4_word *cell=nf4_entry(cache,NF4_STAGE,stage,state);
++        if (cell) {
++            if (nf4_word_hit(cache,cell,NF4_STAGE,value)) return D3D_OK;
++            memset(&_p, 0, sizeof(_p));
++            _p.self = _self->hdr.native;
++            _p.stage = (uint32_t)stage;
++            _p.state = (uint32_t)state;
++            _p.value = (uint32_t)value;
++            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetTextureStageState, &_p, sizeof(_p))) {
++                nf4_failure(cache);
++                return E_FAIL;
++            }
++            if ((HRESULT)_p.ret==D3D_OK) {
++                nf4_word_commit(cache,cell,value);
++            } else nf4_failure(cache);
++            return (HRESULT)_p.ret;
++        }
++    }
++#endif
+     struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);
+     HRESULT _hr;
+ 
+@@ -2139,6 +2213,28 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetSamplerState(IDirect3DDev
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+     struct d3d9_Device9Ex_SetSamplerState_params _p;
++#if D3D9SHIM_PHASE == 1
++    struct nf4_cache *cache=nf4_active(_self);
++    if (cache) {
++        struct nf4_word *cell=nf4_entry(cache,NF4_SAMPLER,sampler_idx,state);
++        if (cell) {
++            if (nf4_word_hit(cache,cell,NF4_SAMPLER,value)) return D3D_OK;
++            memset(&_p, 0, sizeof(_p));
++            _p.self = _self->hdr.native;
++            _p.sampler_idx = (uint32_t)sampler_idx;
++            _p.state = (uint32_t)state;
++            _p.value = (uint32_t)value;
++            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetSamplerState, &_p, sizeof(_p))) {
++                nf4_failure(cache);
++                return E_FAIL;
++            }
++            if ((HRESULT)_p.ret==D3D_OK) {
++                nf4_word_commit(cache,cell,value);
++            } else nf4_failure(cache);
++            return (HRESULT)_p.ret;
++        }
++    }
++#endif
+     struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);
+     HRESULT _hr;
+ 
+@@ -2525,8 +2621,16 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawPrimitive(IDirect3DDevic
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (nf && nf_stream_draw(_dev,nf,_p.primitive_type,_p.primitive_count,_p.start_vertex,0,0,&_hr)) {
+         if (_dev->multithreaded) d3d9shim_unlock(_dev);
++        if (FAILED(_hr) || !nf->mode) {
++            struct nf4_cache *cache=nf4_any(_dev);
++            if (cache) nf4_failure(cache);
++        }
+         return _hr;
+     }
++    if (nf && !nf->mode) {
++        struct nf4_cache *cache=nf4_any(_dev);
++        if (cache) nf4_failure(cache);
++    }
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawPrimitive, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawPrimitive");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+@@ -2588,8 +2692,16 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawIndexedPrimitive(IDirect
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (nf && _p.vertex_count && nf_stream_draw(_dev,nf,_p.primitive_type,_p.primitive_count,(int32_t)_p.base_vertex_idx,_p.start_idx,1,&_hr)) {
+         if (_dev->multithreaded) d3d9shim_unlock(_dev);
++        if (FAILED(_hr) || !nf->mode) {
++            struct nf4_cache *cache=nf4_any(_dev);
++            if (cache) nf4_failure(cache);
++        }
+         return _hr;
+     }
++    if (nf && !nf->mode) {
++        struct nf4_cache *cache=nf4_any(_dev);
++        if (cache) nf4_failure(cache);
++    }
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawIndexedPrimitive, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawIndexedPrimitive");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+@@ -2613,6 +2725,8 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawPrimitiveUP(IDirect3DDev
+     struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);
+     HRESULT _hr;
+ 
++    struct nf4_cache *cache=nf4_any(_dev);
++    if (cache) cache->bind_known&=~1u;
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -2625,6 +2739,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawPrimitiveUP(IDirect3DDev
+     struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
++    if (nf) nf->known&=~NF_VERTEX_KNOWN;
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawPrimitiveUP, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawPrimitiveUP");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+@@ -2646,6 +2761,8 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawIndexedPrimitiveUP(IDire
+     struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);
+     HRESULT _hr;
+ 
++    struct nf4_cache *cache=nf4_any(_dev);
++    if (cache) cache->bind_known&=~(1u|(1u<<NF4_IB));
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -2662,6 +2779,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawIndexedPrimitiveUP(IDire
+     struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
++    if (nf) nf->known&=~(NF_VERTEX_KNOWN|NF_INDEX_KNOWN);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawIndexedPrimitiveUP, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawIndexedPrimitiveUP");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+@@ -2903,6 +3021,11 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShader(IDirect3DDev
+     /* did not fit: flush and fall through to the direct call (8.6). */
+     d3d9shim_unlock(_dev);
+ #endif
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=NF4_VERTEX_SHADER;
++    uint32_t bit=cache && (1)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_SHADER,(cache->bind_known&bit) && ((_dev->vertex_shader==(struct d3d9shim_object *)shader))))
++        return D3D_OK;
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -2910,11 +3033,16 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShader(IDirect3DDev
+     _p.self = _self->hdr.native;
+     _p.shader = d3d9shim_obj_native(shader);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetVertexShader, &_p, sizeof(_p))) {
++        if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetVertexShader");
+         return E_FAIL;
+     }
+-    if (SUCCEEDED((HRESULT)_p.ret))
++    if (SUCCEEDED((HRESULT)_p.ret) && (!nf4_any(_dev) || cache))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetVertexShader, &_p);
++    if (cache) {
++        if ((HRESULT)_p.ret!=D3D_OK) nf4_failure(cache);
++        else if (bit) cache->bind_known|=bit;
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -2939,6 +3067,30 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShaderConstantF(IDi
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+     struct d3d9_Device9Ex_SetVertexShaderConstantF_params _p;
++#if D3D9SHIM_PHASE == 1
++    struct nf4_cache *cache=nf4_active(_self);
++    if (cache) {
++        if (nf4_const_range(NF4_VS,reg_idx,count,data)) {
++            if (nf4_const_hit(cache,NF4_VS,reg_idx,count,data)) return D3D_OK;
++            memset(&_p, 0, sizeof(_p));
++            _p.self = _self->hdr.native;
++            _p.reg_idx = (uint32_t)reg_idx;
++            _p.data = (uint32_t)(ULONG_PTR)data;
++            _p.count = (uint32_t)count;
++            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetVertexShaderConstantF, &_p, sizeof(_p))) {
++                nf4_failure(cache);
++                return E_FAIL;
++            }
++            if ((HRESULT)_p.ret==D3D_OK) {
++                nf4_const_commit(cache,NF4_VS,reg_idx,count,data);
++            } else nf4_failure(cache);
++            return (HRESULT)_p.ret;
++        } else if (count) {
++            /* Arbitrary writes can overlap the hot part of a mixed-VP file. */
++            nf4_clear(cache);
++        }
++    }
++#endif
+     struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);
+     HRESULT _hr;
+ 
+@@ -3157,6 +3309,11 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetStreamSource(IDirect3DDev
+     /* did not fit: flush and fall through to the direct call (8.6). */
+     d3d9shim_unlock(_dev);
+ #endif
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=stream_idx;
++    uint32_t bit=cache && (nf_key<16)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_BUFFER,(cache->bind_known&bit) && (buffer && _dev->stream_buffers[nf_key]==(struct d3d9shim_object *)buffer && _dev->stream_offsets[nf_key]==offset && _dev->stream_strides[nf_key]==stride)))
++        return D3D_OK;
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -3170,11 +3327,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetStreamSource(IDirect3DDev
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetStreamSource, &_p, sizeof(_p))) {
++        if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetStreamSource");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+-    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording))
++    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording) && (!nf4_any(_dev) || cache))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetStreamSource, &_p);
+     if (nf) {
+         if (SUCCEEDED((HRESULT)_p.ret)) {
+@@ -3182,6 +3340,10 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetStreamSource(IDirect3DDev
+         }
+         if (_dev->multithreaded) d3d9shim_unlock(_dev);
+     }
++    if (cache) {
++        if ((HRESULT)_p.ret!=D3D_OK) nf4_failure(cache);
++        else if (bit) cache->bind_known|=bit;
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -3300,6 +3462,11 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetIndices(IDirect3DDevice9E
+     /* did not fit: flush and fall through to the direct call (8.6). */
+     d3d9shim_unlock(_dev);
+ #endif
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=NF4_IB;
++    uint32_t bit=cache && (1)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_BUFFER,(cache->bind_known&bit) && ((_dev->index_buffer==(struct d3d9shim_object *)buffer))))
++        return D3D_OK;
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -3310,11 +3477,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetIndices(IDirect3DDevice9E
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetIndices, &_p, sizeof(_p))) {
++        if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetIndices");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+     }
+-    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording))
++    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording) && (!nf4_any(_dev) || cache))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetIndices, &_p);
+     if (nf) {
+         if (SUCCEEDED((HRESULT)_p.ret)) {
+@@ -3322,6 +3490,10 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetIndices(IDirect3DDevice9E
+         }
+         if (_dev->multithreaded) d3d9shim_unlock(_dev);
+     }
++    if (cache) {
++        if ((HRESULT)_p.ret!=D3D_OK) nf4_failure(cache);
++        else if (bit) cache->bind_known|=bit;
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -3388,6 +3560,11 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShader(IDirect3DDevi
+     /* did not fit: flush and fall through to the direct call (8.6). */
+     d3d9shim_unlock(_dev);
+ #endif
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=NF4_PIXEL_SHADER;
++    uint32_t bit=cache && (1)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_SHADER,(cache->bind_known&bit) && ((_dev->pixel_shader==(struct d3d9shim_object *)shader))))
++        return D3D_OK;
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -3395,11 +3572,16 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShader(IDirect3DDevi
+     _p.self = _self->hdr.native;
+     _p.shader = d3d9shim_obj_native(shader);
+     if (d3d9shim_native_call(D3D9OP_Device9Ex_SetPixelShader, &_p, sizeof(_p))) {
++        if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetPixelShader");
+         return E_FAIL;
+     }
+-    if (SUCCEEDED((HRESULT)_p.ret))
++    if (SUCCEEDED((HRESULT)_p.ret) && (!nf4_any(_dev) || cache))
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetPixelShader, &_p);
++    if (cache) {
++        if ((HRESULT)_p.ret!=D3D_OK) nf4_failure(cache);
++        else if (bit) cache->bind_known|=bit;
++    }
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -3424,6 +3606,30 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShaderConstantF(IDir
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+     struct d3d9_Device9Ex_SetPixelShaderConstantF_params _p;
++#if D3D9SHIM_PHASE == 1
++    struct nf4_cache *cache=nf4_active(_self);
++    if (cache) {
++        if (nf4_const_range(NF4_PS,reg_idx,count,data)) {
++            if (nf4_const_hit(cache,NF4_PS,reg_idx,count,data)) return D3D_OK;
++            memset(&_p, 0, sizeof(_p));
++            _p.self = _self->hdr.native;
++            _p.reg_idx = (uint32_t)reg_idx;
++            _p.data = (uint32_t)(ULONG_PTR)data;
++            _p.count = (uint32_t)count;
++            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetPixelShaderConstantF, &_p, sizeof(_p))) {
++                nf4_failure(cache);
++                return E_FAIL;
++            }
++            if ((HRESULT)_p.ret==D3D_OK) {
++                nf4_const_commit(cache,NF4_PS,reg_idx,count,data);
++            } else nf4_failure(cache);
++            return (HRESULT)_p.ret;
++        } else if (count) {
++            /* Arbitrary writes can overlap the hot part of a mixed-VP file. */
++            nf4_clear(cache);
++        }
++    }
++#endif
+     struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);
+     HRESULT _hr;
+ 
+@@ -4463,10 +4669,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Surface9_LockRect(IDirect3DSurface9 *i
+     _p.locked_rect = (uint32_t)(ULONG_PTR)locked_rect;
+     _p.rect = (uint32_t)(ULONG_PTR)rect;
+     _p.flags = (uint32_t)flags;
++    int64_t nf_start=nf4_lock_start(_dev);
+     if (d3d9shim_native_call(D3D9OP_Surface9_LockRect, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DSurface9::LockRect");
+         return E_FAIL;
+     }
++    if (nf_start) nf4_lock_end(_dev,nf_start,1,_p.flags,!_p.rect);
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -4903,10 +5111,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Texture9_LockRect(IDirect3DTexture9 *i
+     _p.locked_rect = (uint32_t)(ULONG_PTR)locked_rect;
+     _p.rect = (uint32_t)(ULONG_PTR)rect;
+     _p.flags = (uint32_t)flags;
++    int64_t nf_start=nf4_lock_start(_dev);
+     if (d3d9shim_native_call(D3D9OP_Texture9_LockRect, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DTexture9::LockRect");
+         return E_FAIL;
+     }
++    if (nf_start) nf4_lock_end(_dev,nf_start,0,_p.flags,!_p.rect);
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -5366,10 +5576,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_CubeTexture9_LockRect(IDirect3DCubeTex
+     _p.locked_rect = (uint32_t)(ULONG_PTR)locked_rect;
+     _p.rect = (uint32_t)(ULONG_PTR)rect;
+     _p.flags = (uint32_t)flags;
++    int64_t nf_start=nf4_lock_start(_dev);
+     if (d3d9shim_native_call(D3D9OP_CubeTexture9_LockRect, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DCubeTexture9::LockRect");
+         return E_FAIL;
+     }
++    if (nf_start) nf4_lock_end(_dev,nf_start,2,_p.flags,!_p.rect);
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -6868,6 +7080,8 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_StateBlock9_Apply(IDirect3DStateBlock9
+     /* did not fit: flush and fall through to the direct call (8.6). */
+     d3d9shim_unlock(_dev);
+ #endif
++    struct nf4_cache *cache=nf4_any(_dev);
++    if (cache) nf4_clear(cache);
+     _hr = d3d9shim_flush(_dev);
+     if (FAILED(_hr))
+         return _hr;
+@@ -6877,6 +7091,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_StateBlock9_Apply(IDirect3DStateBlock9
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+     if (d3d9shim_native_call(D3D9OP_StateBlock9_Apply, &_p, sizeof(_p))) {
++        if (cache) { nf4_failure(cache); cache->enabled=0; }
+         d3d9shim_log_once("unix call failed: IDirect3DStateBlock9::Apply");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+diff --git a/src/d3d9shim/nf_state.h b/src/d3d9shim/nf_state.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..fcdae6c7391fabf410401f3a1298149e52617889
+--- /dev/null
++++ b/src/d3d9shim/nf_state.h
+@@ -0,0 +1,124 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * NFS World, Native 4. Per-device mirror of successfully applied state.
++ * No object references here: the binding acceptance bits are only valid
++ * in combination with the existing guest shadow's private references.
++ */
++#ifndef NF_STATE_H
++#define NF_STATE_H
++#include <stdint.h>
++#include <string.h>
++
++enum { NF4_RENDER, NF4_SAMPLER, NF4_STAGE, NF4_VS, NF4_PS, NF4_TEX, NF4_SHADER, NF4_BUFFER, NF4_GROUPS };
++enum { NF4_IB=16, NF4_VERTEX_SHADER=17, NF4_PIXEL_SHADER=18 };
++struct nf4_word { uint32_t generation, value; };
++struct nf4_regs { uint32_t data[256][4], generation[256]; };
++struct nf4_lock_stats {
++    uint32_t calls[3], us[3], slow, readonly_slow, full_slow, peak;
++};
++struct nf4_cache {
++    struct nf4_lock_stats locks;
++    uint64_t clock_hz;
++    uint32_t enabled, recording, generation;
++    uint32_t frames, checked, hits[NF4_GROUPS], clears, errors;
++    uint32_t tex_known, bind_known;
++    struct nf4_word render[256], sampler[20][14], stage[8][33];
++    struct nf4_regs vs, ps;
++};
++static inline void nf4_lock_time(struct nf4_lock_stats *m, unsigned kind, unsigned us,
++                                 unsigned readonly, unsigned full)
++{
++    if (kind>=3) return;
++    ++m->calls[kind]; m->us[kind]+=us;
++    if (us>m->peak) m->peak=us;
++    if (us>=1000) {
++        ++m->slow;
++        if (readonly) ++m->readonly_slow;
++        if (full) ++m->full_slow;
++    }
++}
++static inline void nf4_clear(struct nf4_cache *c)
++{
++    c->bind_known=c->tex_known=0;
++    ++c->clears;
++    if (!++c->generation) {
++        memset(c->render,0,sizeof(c->render));
++        memset(c->sampler,0,sizeof(c->sampler));
++        memset(c->stage,0,sizeof(c->stage));
++        memset(c->vs.generation,0,sizeof(c->vs.generation));
++        memset(c->ps.generation,0,sizeof(c->ps.generation));
++        c->generation=1;
++    }
++}
++static inline void nf4_init(struct nf4_cache *c, uint32_t enabled)
++{
++    memset(c,0,sizeof(*c));
++    c->generation=1;
++    c->enabled=enabled;
++}
++static inline void nf4_failure(struct nf4_cache *c)
++{
++    ++c->errors;
++    nf4_clear(c);
++}
++static inline unsigned nf4_slot(unsigned s)
++{
++    return s<16?s:s>=257 && s<=260?s-241:20;
++}
++static inline struct nf4_word *nf4_entry(struct nf4_cache *c, unsigned group,
++                                        unsigned slot, unsigned type)
++{
++    if (group==NF4_RENDER)
++        return type>=7 && type<256?&c->render[type]:NULL;
++    if (group==NF4_SAMPLER) {
++        slot=nf4_slot(slot);
++        /* MIPMAPLODBIAS also drives the FETCH4 latch. Always forward it. */
++        return slot<20 && type && type<=13 && type!=8?&c->sampler[slot][type]:NULL;
++    }
++    return group==NF4_STAGE && slot<8 && type && type<=32 ? &c->stage[slot][type] : NULL;
++}
++static inline int nf4_hit(struct nf4_cache *c, unsigned group, int same)
++{
++    ++c->checked;
++    if (same) ++c->hits[group];
++    return same;
++}
++static inline int nf4_word_hit(struct nf4_cache *c, struct nf4_word *entry, unsigned group, uint32_t value)
++{
++    return nf4_hit(c,group,entry->generation==c->generation && entry->value==value);
++}
++static inline void nf4_word_commit(struct nf4_cache *c, struct nf4_word *entry,uint32_t value)
++{
++    entry->value=value; entry->generation=c->generation;
++}
++/* Cache short writes to the hardware float registers. Overlapping ranges
++ * compare by register, never by address or just the first register. */
++static inline int nf4_const_range(unsigned group,unsigned first,unsigned count,const void *p)
++{
++    unsigned cap=group==NF4_VS?256:224;
++    return p && count && count<=32 && first<cap && count<=cap-first &&
++        (uintptr_t)p<=UINTPTR_MAX-(count*16u-1u);
++}
++static inline int nf4_const_hit(struct nf4_cache *c, unsigned group, unsigned first,
++                               unsigned count, const void *p)
++{
++    const unsigned char *src=(const unsigned char *)p;
++    const struct nf4_regs *r=group==NF4_VS?&c->vs:&c->ps;
++    unsigned i;
++    for (i=0;i<count;++i)
++        if (r->generation[first+i]!=c->generation ||
++                __builtin_memcmp(r->data[first+i],src+16*i,16)!=0)
++            return nf4_hit(c,group,0);
++    return nf4_hit(c,group,1);
++}
++static inline void nf4_const_commit(struct nf4_cache *c, unsigned group,unsigned first,
++                                   unsigned count, const void *p)
++{
++    struct nf4_regs *r=group==NF4_VS?&c->vs:&c->ps;
++    const unsigned char *src=(const unsigned char *)p;
++    unsigned i;
++    for (i=0;i<count;++i) {
++        __builtin_memcpy(r->data[first+i],src+16*i,16);
++        r->generation[first+i]=c->generation;
++    }
++}
++#endif

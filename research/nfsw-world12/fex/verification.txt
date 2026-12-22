@@ -1,0 +1,44 @@
+World 12 WoW64 verification on Linux x86-64
+
+Inputs and artifacts, SHA-256
+e2f90c1e93ef846b7b145290fc77f1b9b2d27ec789d8cf38822a3777116c6935  Madeira.Nightly.0.2.225.og.source.zip
+d387d2f352ae518812546bea36a9ef864d3481102fbd3b23db2648fc40241ec6  Madeira.Nightly.225.og.ipa
+aec5a98d1931752ffb2524d17782b2de913904f147c5e948a0d512aaca5089b0  Madeira-World-12.ipa
+19577967d15812d106ed92c3bc4e2abf625c517e8962fbbe5ed281719b31d153  original 225 OG xtajit.dll
+0ac8973809df5f1cb4226b4c8ccef8d3b1c690fe3937821c7568dae81cb043cb  original World 12 xtajit.dll
+e24b2529f5d55727900fff27b646c29d3c312f497165d22ea295f46664a6be69  normalized 225 OG xtajit.dll
+6b926d402c19a7b04ad0da49b71d51eab0579bfdd1ae0ed5e9c28ddc84677a5f  normalized World 12 xtajit.dll
+
+Member in both archives
+Payload/Madeira.app/aarch64-windows/xtajit.dll
+
+The comparison clears only the four-byte COFF TimeDateStamp and four-byte
+debug directory TimeDateStamp in memory. All other bytes are included.
+The original DLL sizes are 5,398,528 bytes for 225 OG and 5,402,624 for World 12.
+The build used a fresh source extraction with no existing FEX object files.
+The original World 12 scripts built the control before the modified module.
+
+PASS fex7.patch then fex11.patch then fex12.patch match all 11 changes-fex and rebuilt files
+PASS control reproduces the 225 OG DLL after clearing two timestamps
+PASS identical import and export lists 225 imports and 24 exports
+PASS normalized World 12 SHA256 6b926d402c19a7b04ad0da49b71d51eab0579bfdd1ae0ed5e9c28ddc84677a5f
+PASS rebuilt World 12 DLL matches the packaged DLL after clearing two timestamps
+
+Original World 12 FEX test suite, summarized
+
+PASS 392 selector, reuse, allocation fallback and rotation cases with a mock pool and ASan/UBSan
+PASS 168 mock configuration cases
+PASS 32 emitter cases covering the interrupt page stores and platform selection
+PASS 327,680 set offsets and independent assembly of both probe sequences
+PASS 126 selector cases using simulated configuration storage
+PASS 5,376 AArch64 L1 probes in Unicorn covering both ways, collisions, misses, flags and five dynamic sizes
+PASS 1,680 mocked configuration and invalidation cases across five targets
+PASS 8,192 AArch64 branch trials including 256 first-way return and jump hits
+PASS Modeled RETOp selection for every imm16 value, C3 and patched-source exclusions
+PASS 2,560 AArch64 return model runs with stack wrap, flags, read counts and fault cases
+PASS 56 World 12 selector and simulated predictor reset contexts
+PASS 16,384 AArch64 probe trials including thread switches, re-entry and dynamic fallbacks
+PASS 768 first-way hits executed seven instructions with caching and eight without it after register fill
+
+Leak detection was disabled by the original sanitizer test.
+No live iOS process, game frame rate or physical memory usage was measured here.

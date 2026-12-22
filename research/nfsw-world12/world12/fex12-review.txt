@@ -1,0 +1,18 @@
+World12 FEX WoW64 review vs World11
+
+This patch caches one private per-thread dispatch pointer in x25. The measured code-size delta is one less generated AArch64 instruction per fixed-L1 probe, offset by one additional load on each FillStaticRegs. The dispatch table and its two ways remain in memory. Guest loads, stores, barriers, fault handling for guest accesses, flag setting and lookup entries retain their original semantics. Actual frame-time gains cannot be inferred from these counts.
+
+Scope
+  Source/Windows/WOW64/Module.cpp:1301-1329 selects 32-bit mode and sets Hot12 once before CTX creation, only when Hot11, NFSW.EXE and fixed L1 are already selected and the disk cache is off. MADEIRA_NFSW_FEX12=0 disables the patch at process startup. Dynamic lookup and other applications retain their existing code.
+
+Relative to FEXCore/Source/Interface/Core
+  Core.cpp:588 assigns CurrentFrame->State.L1Pointer once when creating a thread. LookupCache.cpp:128-131 assigns the table on allocation. Clearing or updating entries does not relocate it.
+  ArchHelpers/Arm64Emitter.cpp:308-349 and 932-945 check x25 is absent from both x32 RA and SRA and the call-return predictor is disabled. Pair registers are a prefix of RA. Push/PopCalleeSavedRegisters save and restore x25 with x26 at lines 684 and 725. Every FillStaticRegs reloads the table from the same frame used to refill the guest base. Normal helper calls preserve nonvolatile x25 under Windows Arm64 ABI.
+  Dispatcher/Dispatcher.cpp:122-156, 527, 564, 600, 761-829, 880, 943 cover entry, helper returns and callbacks. The change to generated lookups is restricted to fixed L1 at Dispatcher.cpp:332-359 and JIT/BranchOps.cpp:395-422.
+
+Interrupts and exceptions
+  In Source/Windows/WOW64/Module.cpp suspend and inline self-modification redirect to AbsoluteLoopTopAddressFillSRA. Other handled faults retry the same register context. Atomic and alignment recovery writes decoded operand registers only. No guest assignment can target x25. The disabled predictor's legacy guard handler still updates its internal thread state, with a scratch output in place of Context->X25 on Hot12. Unhandled faults restore the native entry CONTEXT before unwinding.
+  JIT guard recovery uses FEXCore/Source/Utils/LongJump.cpp:19,47,68 to save and restore nonvolatile x19-x30 including x25. This was a source review of FEX resume and exception handling. Physical iOS delivery remains untested.
+
+Build verification
+  The World11 and World12 Ninja plans match after workspace prefix normalization. Four new translation units were compiled with their Ninja commands. The header change is an additional inline bool only, unused by all unchanged objects. A separate link with 73 World11 inputs and the 4 replacement objects produced the same file except the PE header and debug-directory timestamps. The 225 imported and 24 exported symbols and ordinals match World11. Test logs distinguish generated instruction emulation and modeled context checks from any runtime measurements.

@@ -1,0 +1,40 @@
+Madeira World FEX7, 0.2.225, build 225.7. Unsigned IPA.
+Base IPA SHA256 d387d2f352ae518812546bea36a9ef864d3481102fbd3b23db2648fc40241ec6
+Madeira SHA256 45e90ab9113e3af867d71ee62f6c4eda77e0238e9774f63ea188e393f95834c7 -> cf9b6a3ea785f3349d52a7a4d06001d8b2a13646b108a6d523b2b4218725d7df, slot 0 -> 0x103b2e250, 14 targets
+D3D9 SHA256 754330939fc9efba44fc25e5a8b55e8d5a04f2e7a29957aa178813c917db57ce -> 23ed57004c26e6f9f9656f9279e94fe7ea51c1668b48555ccb4c176989b2bf70, 12 exports, 81 imports
+WoW64 control matches stock sections excluding .buildid; 24 exports and all imports unchanged
+xtajit.dll SHA256 151905013158f6dbf5410f77fe15fbd198feec1d89d1c45b6434110befd1c112
+com.willfaust.madeora.world 0.2.225 225.7
+com.willfaust.madeora.world.JITHelper 0.2.225 225.7
+com.willfaust.madeora.world.MemoryHost 0.2.225 225.7
+Verified 2841 ZIP entries, 740 i386 files and 910 runtime hashes
+Madeira-World-FEX7.ipa 368856233 bytes SHA256 acd907585007a903e461781431a4415d8c4712787aed80449af4f2c65a55067e
+Requires normal user signing before installation.
+PASS CRC and SHA of all 2841 members vs released Batch6. Only the WoW64 DLL, its SHA in the manifest and three application version records changed.
+
+Native Linux harnesses and AArch64 instruction emulation on packaged source
+WoW64 control matches stock sections excluding .buildid; 24 exports and all imports unchanged
+xtajit.dll SHA256 151905013158f6dbf5410f77fe15fbd198feec1d89d1c45b6434110befd1c112
+Passed 392 selector, reuse, allocation fallback and rotation cases (mock pool, ASan and UBSan)
+168 mock config cases checked
+Verified 327680 offsets and independently assembled both probe sequences
+PASS 32 emitter cases covering WoW64, ARM64EC, generic Windows, non-Windows, on/off, both interrupt-page stores
+RET stock and fixed first three words: a94a0782 8a141421 8b010042 f9405382 d37b3e81 8b010042
+Dispatcher stock and fixed first three words: a94a0780 8a021421 8b010000 f9405380 d37b3c41 8b010000
+126 selector cases passed with simulated configuration storage
+Unicorn 2.1.4: 5376 AArch64 probes passed, 896 stock/fixed pairs. Both ways, collisions, null targets, misses, all NZCV patterns, 5 dynamic sizes.
+
+Separate clean FEX rebuild from the pinned 225 OG source with build_fex7.sh
+WoW64 control matches stock sections excluding .buildid; 24 exports and all imports unchanged
+xtajit.dll SHA256 c375817f1e6eace40a70dedca23e62aa6f7aaf05842fade27276326079a5d9bf
+Passed 392 selector, reuse, allocation fallback and rotation cases (mock pool, ASan and UBSan)
+168 mock config cases checked
+PASS 32 emitter cases covering WoW64, ARM64EC, generic Windows, non-Windows, on/off, both interrupt-page stores
+Verified 327680 offsets and independently assembled both probe sequences
+RET stock and fixed first three words: a94a0782 8a141421 8b010042 f9405382 d37b3e81 8b010042
+Dispatcher stock and fixed first three words: a94a0780 8a021421 8b010000 f9405380 d37b3c41 8b010000
+126 selector cases passed with simulated configuration storage
+Unicorn 2.1.4: 5376 AArch64 probes passed, 896 stock/fixed pairs. Both ways, collisions, null targets, misses, all NZCV patterns, 5 dynamic sizes.
+PASS all sections except .buildid match the shipped FEX7 DLL.
+D3D9 and host are byte-identical to shipped Batch6. Additional graphics tests are in verified-batch6.txt.
+No device test or gameplay FPS result for this IPA.

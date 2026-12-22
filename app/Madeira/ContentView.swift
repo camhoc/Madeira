@@ -2979,6 +2979,11 @@ struct ContentView: View {
         guard let hold = SteamOwnedLibrary.shared.cloudHold(appID) else { return true }
         library.cloudRetry = retry
         if hold == .stale { cloudWait(appID); return false }
+        // The game's own check is running: Play waits for it a short while, then asks.
+        if hold == .syncing, SteamOwnedLibrary.shared.cloudCheckOnly(appID) {
+            LogStore.shared.log("[steam-cloud] app=\(appID) before-play: waiting for the running check")
+            cloudWait(appID, patience: 20); return false
+        }
         LogStore.shared.log("[steam-cloud] app=\(appID) before-play: held \(hold)")
         library.cloudNotice = cloudNotice(appID, name: name, hold: hold)
         return false
@@ -3000,11 +3005,11 @@ struct ContentView: View {
     }
 
     /// Syncs the game's saves, then starts it; if the saves are still not settled, asks again.
-    private func cloudWait(_ appID: Int) {
+    private func cloudWait(_ appID: Int, patience: Int = 120) {
         guard SteamOwnedLibrary.shared.cloudWaitingFor == nil else { return }
         let name = MadeiraDock.games(drive: MadeiraDock.drive).first { $0.id == appID }?.name ?? "This game"
         Task { @MainActor in
-            let hold = await SteamOwnedLibrary.shared.settleCloud(appID)
+            let hold = await SteamOwnedLibrary.shared.settleCloud(appID, patience: patience)
             if let hold {
                 library.cloudNotice = cloudNotice(appID, name: name, hold: hold)
             } else {

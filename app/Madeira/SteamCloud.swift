@@ -987,6 +987,14 @@ struct SteamCloudUploadBlock: Sendable {
     var length: UInt64 = 0
     var explicitBody = Data()
 
+    /// Steam stores a file's content once, by its SHA-1. For content it already has (a game's own
+    /// backup copy of a save, for example) it asks for no parts, and a commit answers "not
+    /// committed": the file is in the batch by its name and hash alone. The same reading as
+    /// GameNative's SteamAutoCloud. `result`: the answer's EResult (1 OK, 29 DuplicateRequest; 0: none given).
+    static func alreadyStored(result: Int32, blocks: Int) -> Bool {
+        blocks == 0 && [0, 1, 29].contains(result)
+    }
+
     /// CCloud_ClientBeginFileUpload_Response: encrypt_file = 1, block_requests = 2
     /// { url_host = 1, url_path = 2, use_https = 3, http_method = 4,
     /// request_headers = 5 { name = 1, value = 2 }, block_offset = 6,

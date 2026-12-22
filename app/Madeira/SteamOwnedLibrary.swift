@@ -928,6 +928,8 @@ final class SteamOwnedLibrary: ObservableObject {
         for game in games {
             guard !inSession else { break }
             await syncCloud(game.id)
+            // Cut off by a game start: the sync runs again after the game (refreshPlaytime).
+            if cloudCutOff { cloudAudited = false }
         }
     }
 
@@ -967,13 +969,26 @@ final class SteamOwnedLibrary: ObservableObject {
         return (info, paths)
     }
 
-    private func cloudListing(_ appID: Int) async throws -> SteamCloudListing {
+    /// `refused`: Steam gave a result other than OK. The list is then empty without saying that the cloud is.
+    private func cloudListing(_ appID: Int) async throws -> (list: SteamCloudListing, refused: Int32?) {
         var request = ProtobufEncoder()
         request.writeUInt32(fieldNumber: 1, value: UInt32(appID))      // appid
         request.writeUInt64(fieldNumber: 2, value: 0)                  // synced_change_number: the whole list
-        return try SteamCloudListing.parse(
-            try await session.callServiceMethod(method: .cloudGetAppFileChangelist, body: request.data, timeout: 20))
+        let answer = try await session.callServiceMethodWithResult(method: .cloudGetAppFileChangelist, body: request.data, timeout: 20)
+        // 0: the answer names no result.
+        let refused = SteamSession.readsJobStatus && answer.eresult != 1 && answer.eresult != 0
+        return (try SteamCloudListing.parse(answer.body), refused ? answer.eresult : nil)
     }
+
+    /// `env.MADEIRA_STEAM_CLOUD_RESUME = 0`: a check or transfer that a game start cuts off is kept
+    /// as failed, the start-up sync does not go on after the game, and Play asks at once while the
+    /// game's own check still runs, as before.
+    static var cloudResume: Bool { SteamSignIn.flag("MADEIRA_STEAM_CLOUD_RESUME", default: true) }
+    /// `env.MADEIRA_STEAM_CLOUD_DEDUPE = 0`: a save whose content Steam already stores stops the
+    /// whole upload ("Steam did not accept a save file"), as before.
+    static var cloudDedupe: Bool { SteamSignIn.flag("MADEIRA_STEAM_CLOUD_DEDUPE", default: true) }
+    /// Whether cloud work stopped because a game session took the account's connection.
+    private var cloudCutOff: Bool { Self.cloudResume && cloudBlocked }
 
     private var cloudBusy: Set<Int> = []
     private var deleting: Set<Int> = []
@@ -1037,10 +1052,12 @@ final class SteamOwnedLibrary: ObservableObject {
     /// Compares the game's cloud saves with the prefix and returns what to do
     /// about the differences. Reads only (it records files found identical).
     @discardableResult
-    func checkCloud(_ appID: Int) async -> SteamCloudPlan? {
+    func checkCloud(_ appID: Int, again: Bool = false) async -> SteamCloudPlan? {
         guard Self.cloudEnabled, signedIn, !cloudBlocked else { return nil }
         guard !deleting.contains(appID), GameMover.shared.moving == nil else { return nil }
-        var state = cloud[appID] ?? SteamCloudState()
+        let before = cloud[appID]
+        var state = before ?? SteamCloudState()
+        var step = "app-info"      // which answer could not be read, for the log
         state.phase = .checking
         cloud[appID] = state
         checkingSince[appID] = Date()
@@ -1049,7 +1066,19 @@ final class SteamOwnedLibrary: ObservableObject {
             guard let context = try await cloudContext(appID) else {
                 state.phase = .failed(Self.cloudNoFolders); cloud[appID] = state; return nil
             }
-            let listing = try await cloudListing(appID)
+            step = "file-list"
+            let answer = try await cloudListing(appID)
+            if let refused = answer.refused {
+                SteamLog.event("[steam-cloud] app=\(appID) file-list refused result=\(refused) synced-before=\(baseline(appID).isEmpty ? 0 : 1)")
+                // A game that has synced has cloud saves this answer does not show. One that never
+                // did is left alone: nothing is copied either way on an answer that lists nothing.
+                guard baseline(appID).isEmpty else { throw SteamError.requestRefused(refused) }
+                state.audit = SteamCloudAudit(); state.conflicts = []; state.checked = Date(); state.phase = .ready
+                cloud[appID] = state
+                return SteamCloudPlan()
+            }
+            let listing = answer.list
+            step = "compare"
             let saveFiles = context.info.saveFiles, paths = context.paths, drive = Self.drive
             let result = try await Task.detached(priority: .utility) { () -> (SteamCloudAudit, String?) in
                 let audit = try SteamCloudAudit.run(listing: listing, saveFiles: saveFiles, paths: paths)
@@ -1082,8 +1111,19 @@ final class SteamOwnedLibrary: ObservableObject {
             if let elsewhere = result.1 { SteamLog.event("[steam-cloud] app=\(appID) saves-found-elsewhere=\(elsewhere == "(not found)" ? 0 : 1)") }
             return plan
         } catch {
+            if cloudCutOff {
+                // The start closed the connection: this says nothing about the saves. The next
+                // Play (or the sync after the game) checks them again.
+                if var kept = before, kept.phase == .ready { kept.checked = nil; cloud[appID] = kept } else { cloud[appID] = nil }
+                SteamLog.event("[steam-cloud] app=\(appID) check stopped by a game start step=\(step)")
+                return nil
+            }
+            if case SteamError.protobufError(let detail) = error, SteamSession.readsJobStatus, !again {
+                SteamLog.event("[steam-cloud] app=\(appID) unreadable answer step=\(step) detail=\"\(detail)\": asking again")
+                return await checkCloud(appID, again: true)
+            }
             state.phase = .failed(SteamSignIn.message(error)); cloud[appID] = state
-            SteamLog.event("[steam-cloud] app=\(appID) failed reason=\(Self.reason(error))")
+            SteamLog.event("[steam-cloud] app=\(appID) failed reason=\(Self.reason(error)) step=\(step)")
             return nil
         }
     }
@@ -1148,8 +1188,10 @@ final class SteamOwnedLibrary: ObservableObject {
             }
             SteamLog.event("[steam-cloud] app=\(appID) downloaded files=\(done) backed-up=\(backedUp)")
         } catch {
-            SteamLog.event("[steam-cloud] app=\(appID) download failed after=\(done) reason=\(Self.reason(error))")
-            state.problem = "Steam Cloud download stopped: \(SteamSignIn.message(error)) Saves already downloaded are in place; nothing else was changed."
+            SteamLog.event("[steam-cloud] app=\(appID) download failed after=\(done) reason=\(Self.reason(error)) game-start=\(cloudCutOff ? 1 : 0)")
+            if cloudCutOff { state.checked = nil } else {
+                state.problem = "Steam Cloud download stopped: \(SteamSignIn.message(error)) Saves already downloaded are in place; nothing else was changed."
+            }
         }
         recordBaseline(appID, settled: settled)
         state.lastDownload = (done, backedUp); state.phase = .ready; cloud[appID] = state
@@ -1241,8 +1283,16 @@ final class SteamOwnedLibrary: ObservableObject {
                 request.writeUInt32(fieldNumber: 7, value: 0xFFFF_FFFF)              // platforms_to_sync: all
                 request.writeUInt32(fieldNumber: 9, value: session.cellID)           // cell_id
                 request.writeUInt64(fieldNumber: 13, value: batchID)                 // upload_batch_id
-                let answer = try SteamCloudUploadBlock.parse(
-                    try await session.callServiceMethod(method: .cloudClientBeginFileUpload, body: request.data, timeout: 30))
+                let reply = try await session.callServiceMethodWithResult(method: .cloudClientBeginFileUpload, body: request.data, timeout: 30)
+                let answer = try SteamCloudUploadBlock.parse(reply.body)
+                if Self.cloudDedupe, SteamCloudUploadBlock.alreadyStored(result: reply.eresult, blocks: answer.blocks.count) {
+                    // Nothing to send or commit; the batch names the file. The comparison
+                    // after the upload is what shows that the cloud has it.
+                    SteamLog.event("[steam-cloud] app=\(appID) upload file=\(done + 1)/\(wanted.count) bytes=\(file.count) already-stored=1 result=\(reply.eresult)")
+                    done += 1
+                    state.phase = .uploading(done: done, of: wanted.count); cloud[appID] = state
+                    continue
+                }
                 guard !answer.encrypt else { throw SteamFileError.invalid("Steam asked for an encrypted upload, which is not supported.") }
                 var sent = true
                 var statuses: [Int] = []
@@ -1256,11 +1306,11 @@ final class SteamOwnedLibrary: ObservableObject {
                 commit.writeBytes(fieldNumber: 3, value: sha)                        // file_sha
                 commit.writeString(fieldNumber: 4, value: entry.path)                // filename
                 var committed = false
-                var reply = ProtobufDecoder(try await session.callServiceMethod(method: .cloudClientCommitFileUpload, body: commit.data, timeout: 30))
-                while let tag = try reply.readTag() {
-                    if tag.fieldNumber == 1, tag.wireType == .varint { committed = try reply.readVarint() != 0 } else { try reply.skip(wireType: tag.wireType) }
+                var outcome = ProtobufDecoder(try await session.callServiceMethod(method: .cloudClientCommitFileUpload, body: commit.data, timeout: 30))
+                while let tag = try outcome.readTag() {
+                    if tag.fieldNumber == 1, tag.wireType == .varint { committed = try outcome.readVarint() != 0 } else { try outcome.skip(wireType: tag.wireType) }
                 }
-                SteamLog.event("[steam-cloud] app=\(appID) upload file=\(done + 1)/\(wanted.count) bytes=\(file.count) parts=\(answer.blocks.count) http=\(statuses.map(String.init).joined(separator: ",")) committed=\(committed ? 1 : 0)")
+                SteamLog.event("[steam-cloud] app=\(appID) upload file=\(done + 1)/\(wanted.count) bytes=\(file.count) parts=\(answer.blocks.count) result=\(reply.eresult) http=\(statuses.map(String.init).joined(separator: ",")) committed=\(committed ? 1 : 0)")
                 guard sent, committed else { throw SteamFileError.invalid("Steam did not accept a save file.") }
                 done += 1
                 state.phase = .uploading(done: done, of: wanted.count); cloud[appID] = state
@@ -1269,8 +1319,10 @@ final class SteamOwnedLibrary: ObservableObject {
             SteamLog.event("[steam-cloud] app=\(appID) uploaded files=\(done) blocks-per-file=steam-decided")
         } catch {
             await complete(false)
-            SteamLog.event("[steam-cloud] app=\(appID) upload failed after=\(done) reason=\(Self.reason(error))")
-            state.problem = "Steam Cloud upload stopped: \(SteamSignIn.message(error)) This device's saves were not changed."
+            SteamLog.event("[steam-cloud] app=\(appID) upload failed after=\(done) reason=\(Self.reason(error)) game-start=\(cloudCutOff ? 1 : 0)")
+            if cloudCutOff { state.checked = nil } else {
+                state.problem = "Steam Cloud upload stopped: \(SteamSignIn.message(error)) This device's saves were not changed."
+            }
         }
         state.lastUpload = done; state.phase = .ready; cloud[appID] = state
         return done > 0
@@ -1316,12 +1368,28 @@ final class SteamOwnedLibrary: ObservableObject {
         return nil
     }
 
+    /// Whether Play waits for the game's running check without asking first: a check takes
+    /// seconds, while a transfer may take long and is asked about.
+    func cloudCheckOnly(_ appID: Int) -> Bool {
+        guard Self.cloudResume, cloudWaitingFor == nil else { return false }
+        switch cloud[appID]?.phase {
+        case .downloading, .uploading: return false
+        default: return true
+        }
+    }
+
     /// Waits for a running sync, syncs once more, and returns what still holds the start.
-    func settleCloud(_ appID: Int) async -> CloudHold? {
+    /// `patience`: how long it waits before Play asks (seconds).
+    func settleCloud(_ appID: Int, patience: Int = 120) async -> CloudHold? {
         guard Self.cloudPlayCheck else { return nil }
         cloudWaitingFor = appID
         defer { cloudWaitingFor = nil }
-        for _ in 0..<600 where cloudBusy.contains(appID) { try? await Task.sleep(nanoseconds: 200_000_000) }
+        for _ in 0..<(patience * 5) where cloudBusy.contains(appID) { try? await Task.sleep(nanoseconds: 200_000_000) }
+        if patience < 120, cloudBusy.contains(appID) || cloudHold(appID) == nil {
+            let hold = cloudHold(appID)
+            SteamLog.event("[steam-cloud] app=\(appID) before-play waited for the running check result=\(hold.map { "\($0)" } ?? "clear")")
+            return hold
+        }
         cloud[appID]?.problem = nil      // a transfer that stops again says so again
         await syncCloud(appID)
         let hold = cloudHold(appID)
@@ -1890,6 +1958,13 @@ final class SteamOwnedLibrary: ObservableObject {
         switch error {
         case SteamError.logonDenied(let code): return "logon-\(code)"
         case SteamError.connectionTimeout: return "timeout"
+        case SteamError.disconnected: return "disconnected"
+        case SteamError.connectionFailed: return "connect"
+        case SteamError.transportFailed(_, let code): return "net-\(code)"
+        case SteamError.noServersAvailable: return "no-servers"
+        case SteamError.protobufError, SteamError.invalidMessage: return "unreadable"
+        case SteamError.requestFailed: return "request-failed"
+        case SteamError.requestRefused(let code): return "result-\(code)"
         case SteamError.depotKeyNotFound: return "depot-key"
         case SteamError.depotNotFound: return "no-windows-depot"
         case SteamError.insufficientDiskSpace: return "disk-space"

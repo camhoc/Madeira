@@ -1,0 +1,1381 @@
+diff --git a/dlls/dsound/buffer.c b/dlls/dsound/buffer.c
+index 06f3487dad2..fb32c42d67b 100644
+--- a/dlls/dsound/buffer.c
++++ b/dlls/dsound/buffer.c
+@@ -283,6 +283,64 @@ static HRESULT WINAPI IDirectSoundBufferImpl_SetFrequency(IDirectSoundBuffer8 *i
+ 	return DS_OK;
+ }
+ 
++
++/* Madeira (dsound-free-quarantine): Fallout: New Vegas keeps mixing a sound whose
++ * buffer memory was freed and reused ([dsound-guard] lines with changing format
++ * fields, then a call through a NULL pointer at DSOUND+0xebe9 on 0.2.221). When
++ * on, a released secondary buffer is not freed at once: it is stopped, emptied
++ * (buflen 0, so the mixer skips it) and kept in a ring of the last 256 released
++ * buffers, so its memory cannot be reused by a new sound while something still
++ * points at it. Calls on a released buffer and a buffer still in the mix list
++ * after removal are logged ([dsound-quarantine], first 16 lines).
++ * Off (default): MADEIRA_DSOUND_FREE_QUARANTINE unset or 0. Credits: camhawk. */
++#define MADEIRA_DSOUND_QUARANTINE_MAGIC 0x51554152 /* 'QUAR' */
++#define MADEIRA_DSOUND_QUARANTINE_SLOTS 256
++
++static BOOL madeira_dsound_free_quarantine(void)
++{
++    static LONG state; /* 0 = not read yet, 1 = on, 2 = off */
++    if (!state) {
++        char v[8];
++        DWORD n = GetEnvironmentVariableA("MADEIRA_DSOUND_FREE_QUARANTINE", v, sizeof v);
++        InterlockedExchange(&state, (n == 1 && v[0] == '1') ? 1 : 2);
++    }
++    return state == 1;
++}
++
++static BOOL madeira_dsound_is_released(const IDirectSoundBufferImpl *dsb)
++{
++    return dsb->dsbd.dwReserved == MADEIRA_DSOUND_QUARANTINE_MAGIC;
++}
++
++static void madeira_dsound_note(const char *what, const IDirectSoundBufferImpl *dsb)
++{
++    static LONG logged;
++    if (InterlockedIncrement(&logged) <= 16)
++        ERR("[dsound-quarantine] %s: buffer %p buflen %lu freq %lu flags %#lx\n",
++            what, dsb, dsb->buflen, dsb->freq, dsb->dsbd.dwFlags);
++}
++
++typedef struct { IDirectSoundBufferImpl *dsb; BufferMemory *mem; } madeira_dsound_qentry;
++static madeira_dsound_qentry madeira_dsound_ring[MADEIRA_DSOUND_QUARANTINE_SLOTS];
++static unsigned int madeira_dsound_ring_next;
++static SRWLOCK madeira_dsound_ring_lock = SRWLOCK_INIT;
++
++static void madeira_dsound_quarantine(IDirectSoundBufferImpl *dsb, BufferMemory *mem)
++{
++    madeira_dsound_qentry old;
++    AcquireSRWLockExclusive(&madeira_dsound_ring_lock);
++    old = madeira_dsound_ring[madeira_dsound_ring_next];
++    madeira_dsound_ring[madeira_dsound_ring_next].dsb = dsb;
++    madeira_dsound_ring[madeira_dsound_ring_next].mem = mem;
++    madeira_dsound_ring_next = (madeira_dsound_ring_next + 1) % MADEIRA_DSOUND_QUARANTINE_SLOTS;
++    ReleaseSRWLockExclusive(&madeira_dsound_ring_lock);
++    if (old.dsb) {
++        free(old.dsb->pwfx);
++        free(old.dsb);
++    }
++    free(old.mem); /* the sample memory lives in the same block */
++}
++
+ static HRESULT WINAPI IDirectSoundBufferImpl_Play(IDirectSoundBuffer8 *iface, DWORD reserved1,
+         DWORD reserved2, DWORD flags)
+ {
+@@ -292,6 +350,11 @@ static HRESULT WINAPI IDirectSoundBufferImpl_Play(IDirectSoundBuffer8 *iface, DW
+ 
+ 	TRACE("(%p,%08lx,%08lx,%08lx)\n",This,reserved1,reserved2,flags);
+ 
++	if (madeira_dsound_is_released(This)) {
++		madeira_dsound_note("Play on a released buffer (not started)", This);
++		return DS_OK;
++	}
++
+ 	AcquireSRWLockExclusive(&This->lock);
+ 
+ 	This->playflags = flags;
+@@ -1105,7 +1168,16 @@ HRESULT secondarybuffer_create(DirectSoundDevice *device, const DSBUFFERDESC *ds
+ 
+ void secondarybuffer_destroy(IDirectSoundBufferImpl *This)
+ {
+-    ULONG ref = InterlockedIncrement(&This->numIfaces);
++    ULONG ref;
++    BOOL quarantine = madeira_dsound_free_quarantine();
++    BufferMemory *keep_mem = NULL;
++
++    if (quarantine && madeira_dsound_is_released(This)) {
++        madeira_dsound_note("released again (ignored)", This);
++        return;
++    }
++
++    ref = InterlockedIncrement(&This->numIfaces);
+ 
+     if (ref > 1)
+         WARN("Destroying buffer with %lu in use interfaces\n", ref - 1);
+@@ -1115,13 +1187,29 @@ void secondarybuffer_destroy(IDirectSoundBufferImpl *This)
+ 
+     DirectSoundDevice_RemoveBuffer(This->device, This);
+ 
++    if (quarantine) {
++        int i;
++        AcquireSRWLockShared(&This->device->buffer_list_lock);
++        for (i = 0; i < This->device->nrofbuffers; i++)
++            if (This->device->buffers[i] == This) {
++                madeira_dsound_note("still in the mix list after remove", This);
++                break;
++            }
++        ReleaseSRWLockShared(&This->device->buffer_list_lock);
++    }
++
+     This->buffer->ref--;
+     list_remove(&This->entry);
+-    if (This->buffer->ref == 0)
+-        free(This->buffer);
++    if (This->buffer->ref == 0) {
++        if (quarantine)
++            keep_mem = This->buffer;
++        else
++            free(This->buffer);
++    }
+ 
+     free(This->notifies);
+-    free(This->pwfx);
++    if (!quarantine)
++        free(This->pwfx);
+     free(This->input_tail);
+ 
+     if (This->filters) {
+@@ -1135,6 +1223,21 @@ void secondarybuffer_destroy(IDirectSoundBufferImpl *This)
+ 
+     TRACE("(%p) released\n", This);
+ 
++    if (quarantine) {
++        AcquireSRWLockExclusive(&This->lock);
++        This->notifies = NULL;
++        This->nrofnotifies = 0;
++        This->input_tail = NULL;
++        This->filters = NULL;
++        This->num_filters = 0;
++        This->state = STATE_STOPPED;
++        This->buflen = 0;
++        This->dsbd.dwReserved = MADEIRA_DSOUND_QUARANTINE_MAGIC;
++        ReleaseSRWLockExclusive(&This->lock);
++        madeira_dsound_quarantine(This, keep_mem);
++        return;
++    }
++
+     free(This);
+ }
+ 
+@@ -1160,6 +1263,12 @@ HRESULT IDirectSoundBufferImpl_Duplicate(
+ 
+     TRACE("(%p,%p,%p)\n", device, ppdsb, pdsb);
+ 
++    if (madeira_dsound_is_released(pdsb)) {
++        madeira_dsound_note("Duplicate of a released buffer (refused)", pdsb);
++        *ppdsb = NULL;
++        return DSERR_INVALIDCALL;
++    }
++
+     dsb = malloc(sizeof(*dsb));
+     if (dsb == NULL) {
+         WARN("out of memory\n");
+diff --git a/dlls/mf/session.c b/dlls/mf/session.c
+index df3fc94551c..9bf0b3d9a69 100644
+--- a/dlls/mf/session.c
++++ b/dlls/mf/session.c
+@@ -40,6 +40,19 @@ DEFINE_GUID(_MF_TOPONODE_IMFActivate, 0x33706f4a, 0x309a, 0x49be, 0xa8, 0xdd, 0x
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
+ 
++/* wine12rc2-fixes (Madeira, Dec 21 2026): upstream Wine 12.0-rc2 commits on 11.22, picked by emrah1818/madeira-wine.
++ * env MADEIRA_WINE12_FIXES = 1 turns them on (default off; a game's own list turns it on). Off = 11.22 behaviour. */
++static BOOL madeira_wine12_fixes(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        WCHAR flag[4];
++        cached = GetEnvironmentVariableW( L"MADEIRA_WINE12_FIXES", flag, ARRAY_SIZE(flag) ) == 1 && flag[0] == '1';
++    }
++    return cached;
++}
++
+ enum session_command
+ {
+     SESSION_CMD_CLEAR_TOPOLOGIES,
+@@ -209,6 +222,8 @@ struct topo_node
+         {
+             IMFMediaSource *source;
+             DWORD stream_id;
++            /* Requests made before the source sent the streams. */
++            unsigned int requests;
+         } source;
+         struct
+         {
+@@ -3148,6 +3163,12 @@ static HRESULT session_add_media_stream(struct media_session *session, IMFMediaS
+ 
+             node->object.source_stream = stream;
+             IMFMediaStream_AddRef(node->object.source_stream);
++            while (node->u.source.requests)
++            {
++                if (FAILED(hr = IMFMediaStream_RequestSample(stream, NULL)))
++                    WARN("Sample request failed, hr %#lx.\n", hr);
++                node->u.source.requests--;
++            }
+             break;
+         }
+     }
+@@ -4203,7 +4224,9 @@ static HRESULT session_request_sample_from_node(struct media_session *session, s
+     switch (topo_node->type)
+     {
+         case MF_TOPOLOGY_SOURCESTREAM_NODE:
+-            if (FAILED(hr = IMFMediaStream_RequestSample(topo_node->object.source_stream, NULL)))
++            if (!topo_node->object.source_stream && madeira_wine12_fixes())
++                topo_node->u.source.requests++;
++            else if (FAILED(hr = IMFMediaStream_RequestSample(topo_node->object.source_stream, NULL)))
+                 WARN("Sample request failed, hr %#lx.\n", hr);
+             break;
+         case MF_TOPOLOGY_TRANSFORM_NODE:
+diff --git a/dlls/mf/topology_loader.c b/dlls/mf/topology_loader.c
+index a07249cf1ff..046a395596b 100644
+--- a/dlls/mf/topology_loader.c
++++ b/dlls/mf/topology_loader.c
+@@ -35,6 +35,19 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
+ 
++/* wine12rc2-fixes (Madeira, Dec 21 2026): upstream Wine 12.0-rc2 commits on 11.22, picked by emrah1818/madeira-wine.
++ * env MADEIRA_WINE12_FIXES = 1 turns them on (default off; a game's own list turns it on). Off = 11.22 behaviour. */
++static BOOL madeira_wine12_fixes(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        WCHAR flag[4];
++        cached = GetEnvironmentVariableW( L"MADEIRA_WINE12_FIXES", flag, ARRAY_SIZE(flag) ) == 1 && flag[0] == '1';
++    }
++    return cached;
++}
++
+ enum connect_method
+ {
+     CONNECT_DIRECT    = 1,
+@@ -341,13 +354,17 @@ static HRESULT update_media_type_from_upstream(IMFMediaType *media_type, IMFMedi
+ 
+     /* propagate common audio attributes */
+     media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_NUM_CHANNELS, &hr);
+-    media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, &hr);
+     media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_BITS_PER_SAMPLE, &hr);
+     media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &hr);
+-    media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &hr);
+-    media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_CHANNEL_MASK, &hr);
+-    media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_SAMPLES_PER_BLOCK, &hr);
+-    media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_VALID_BITS_PER_SAMPLE, &hr);
++    if (!madeira_wine12_fixes())
++    {
++        /* 11.22: also the dependent audio attributes */
++        media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, &hr);
++        media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &hr);
++        media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_CHANNEL_MASK, &hr);
++        media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_SAMPLES_PER_BLOCK, &hr);
++        media_type_try_copy_attr(media_type, upstream_type, &MF_MT_AUDIO_VALID_BITS_PER_SAMPLE, &hr);
++    }
+ 
+     return hr;
+ }
+diff --git a/dlls/mfreadwrite/reader.c b/dlls/mfreadwrite/reader.c
+index 80f4b465214..6ba5c9d0f01 100644
+--- a/dlls/mfreadwrite/reader.c
++++ b/dlls/mfreadwrite/reader.c
+@@ -41,6 +41,19 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
+ 
++/* wine12rc2-fixes (Madeira, Dec 21 2026): upstream Wine 12.0-rc2 commits on 11.22, picked by emrah1818/madeira-wine.
++ * env MADEIRA_WINE12_FIXES = 1 turns them on (default off; a game's own list turns it on). Off = 11.22 behaviour. */
++static BOOL madeira_wine12_fixes(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        WCHAR flag[4];
++        cached = GetEnvironmentVariableW( L"MADEIRA_WINE12_FIXES", flag, ARRAY_SIZE(flag) ) == 1 && flag[0] == '1';
++    }
++    return cached;
++}
++
+ DEFINE_MEDIATYPE_GUID(MFVideoFormat_ABGR32, D3DFMT_A8B8G8R8);
+ 
+ struct stream_response
+@@ -73,6 +86,13 @@ enum media_stream_flags
+     STREAM_FLAG_STOPPED = 0x8,          /* Received MEStreamStopped */
+ };
+ 
++enum transform_entry_state
++{
++    MFT_STATE_READY = 0,
++    MFT_STATE_DRAINING,
++    MFT_STATE_DRAINED,
++};
++
+ struct transform_entry
+ {
+     struct list entry;
+@@ -82,6 +102,7 @@ struct transform_entry
+     GUID category;
+     BOOL hidden;
+     BOOL attributes_initialized;
++    enum transform_entry_state state;
+ };
+ 
+ struct media_stream
+@@ -758,19 +779,23 @@ HRESULT update_media_type(IMFMediaType *dst_type, IMFMediaType *src_type, BOOL a
+ 
+     /* propagate common audio attributes */
+     media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_NUM_CHANNELS, &hr);
+-    media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, &hr);
+     media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_BITS_PER_SAMPLE, &hr);
+     media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &hr);
+-    media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &hr);
+-    media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_CHANNEL_MASK, &hr);
+-    media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_SAMPLES_PER_BLOCK, &hr);
+-    media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_VALID_BITS_PER_SAMPLE, &hr);
++    if (!madeira_wine12_fixes())
++    {
++        /* 11.22: also the dependent audio attributes */
++        media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, &hr);
++        media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &hr);
++        media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_CHANNEL_MASK, &hr);
++        media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_SAMPLES_PER_BLOCK, &hr);
++        media_type_try_copy_attr(dst_type, src_type, &MF_MT_AUDIO_VALID_BITS_PER_SAMPLE, &hr);
++    }
+ 
+     return hr;
+ }
+ 
+ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader, struct media_stream *stream,
+-        struct transform_entry *entry);
++        struct transform_entry *entry, BOOL drain);
+ static HRESULT source_reader_push_transform_samples(struct source_reader *reader, struct media_stream *stream,
+         struct transform_entry *entry, IMFSample *sample)
+ {
+@@ -778,12 +803,12 @@ static HRESULT source_reader_push_transform_samples(struct source_reader *reader
+ 
+     do
+     {
+-        if (FAILED(hr = source_reader_pull_transform_samples(reader, stream, entry))
++        if (FAILED(hr = source_reader_pull_transform_samples(reader, stream, entry, FALSE))
+                 && hr != MF_E_TRANSFORM_NEED_MORE_INPUT)
+             return hr;
+         if (SUCCEEDED(hr = IMFTransform_ProcessInput(entry->transform, 0, sample, 0)))
+         {
+-            hr = source_reader_pull_transform_samples(reader, stream, entry);
++            hr = source_reader_pull_transform_samples(reader, stream, entry, FALSE);
+             return hr == MF_E_TRANSFORM_NEED_MORE_INPUT ? S_OK : hr;
+         }
+     }
+@@ -879,14 +904,17 @@ static void transform_entry_initialize_attributes(struct source_reader *reader,
+ }
+ 
+ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader, struct media_stream *stream,
+-        struct transform_entry *entry)
++        struct transform_entry *entry, BOOL drain)
+ {
++    enum transform_entry_state upstream_state = drain ? MFT_STATE_DRAINED : MFT_STATE_READY;
+     MFT_OUTPUT_STREAM_INFO stream_info = {0};
+     struct transform_entry *next = NULL;
+     struct list *ptr;
+     DWORD status;
+     HRESULT hr;
+ 
++    if ((ptr = list_prev(&stream->transforms, &entry->entry)))
++        upstream_state = LIST_ENTRY(ptr, struct transform_entry, entry)->state;
+     if ((ptr = list_next(&stream->transforms, &entry->entry)))
+         next = LIST_ENTRY(ptr, struct transform_entry, entry);
+ 
+@@ -909,6 +937,13 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
+                 && FAILED(hr = source_reader_allocate_stream_sample(&stream_info, &out_buffer.pSample)))
+             break;
+ 
++        if (madeira_wine12_fixes() && upstream_state == MFT_STATE_DRAINED && entry->state == MFT_STATE_READY)
++        {
++            if (FAILED(hr = IMFTransform_ProcessMessage(entry->transform, MFT_MESSAGE_COMMAND_DRAIN, 0)))
++                WARN("Failed to drain transform %p, hr %#lx\n", entry->transform, hr);
++            entry->state = MFT_STATE_DRAINING;
++        }
++
+         if (SUCCEEDED(hr = IMFTransform_ProcessOutput(entry->transform, 0, 1, &out_buffer, &status)))
+         {
+             /* propagate upstream type to the transform input type */
+@@ -931,6 +966,10 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
+ 
+             entry->pending_flags = 0;
+         }
++        else if (entry->state == MFT_STATE_DRAINING && hr == MF_E_TRANSFORM_NEED_MORE_INPUT)
++        {
++            entry->state = MFT_STATE_DRAINED;
++        }
+ 
+         if (hr == MF_E_TRANSFORM_STREAM_CHANGE && SUCCEEDED(hr = IMFTransform_GetOutputCurrentType(entry->transform, 0, &media_type)))
+         {
+@@ -949,7 +988,7 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
+         if (out_buffer.pEvents)
+             IMFCollection_Release(out_buffer.pEvents);
+     }
+-    while (SUCCEEDED(hr) && next); /* queue only one output sample to avoid transform allocators becoming empty on drain */
++    while (SUCCEEDED(hr) && next); /* output only one sample from the last transform to avoid exhausting its allocator on drain */
+ 
+     return hr;
+ }
+@@ -964,11 +1003,12 @@ static HRESULT source_reader_drain_transform_samples(struct source_reader *reade
+     if ((ptr = list_next(&stream->transforms, &entry->entry)))
+         next = LIST_ENTRY(ptr, struct transform_entry, entry);
+ 
+-    if (FAILED(hr = IMFTransform_ProcessMessage(entry->transform, MFT_MESSAGE_COMMAND_DRAIN, 0)))
++    /* 11.22: drain this transform up front (Wine 12.0-rc2 drains each one after its upstream, in the pull) */
++    if (!madeira_wine12_fixes() && FAILED(hr = IMFTransform_ProcessMessage(entry->transform, MFT_MESSAGE_COMMAND_DRAIN, 0)))
+         WARN("Failed to drain transform %p, hr %#lx\n", entry->transform, hr);
+     /* MF_E_SAMPLEALLOCATOR_EMPTY can occur here if many samples are drained
+      * from a transform, but it's not an issue if a later call succeeds. */
+-    if (FAILED(hr = source_reader_pull_transform_samples(reader, stream, entry))
++    if (FAILED(hr = source_reader_pull_transform_samples(reader, stream, entry, TRUE))
+             && hr != MF_E_TRANSFORM_NEED_MORE_INPUT)
+         WARN("Failed to pull pending samples, hr %#lx.\n", hr);
+ 
+@@ -987,6 +1027,7 @@ static HRESULT source_reader_flush_transform_samples(struct source_reader *reade
+ 
+     if (FAILED(hr = IMFTransform_ProcessMessage(entry->transform, MFT_MESSAGE_COMMAND_FLUSH, 0)))
+         WARN("Failed to flush transform %p, hr %#lx\n", entry->transform, hr);
++    entry->state = MFT_STATE_READY;
+ 
+     return next ? source_reader_flush_transform_samples(reader, stream, next) : S_OK;
+ }
+@@ -1106,14 +1147,38 @@ static HRESULT source_reader_media_stream_state_handler(struct source_reader *re
+                     stream->state = STREAM_STATE_EOS;
+                     stream->flags &= ~STREAM_FLAG_SAMPLE_REQUESTED;
+ 
+-                    if ((ptr = list_head(&stream->transforms)))
++                    /* The request which triggered MEEndOfStream is now dangling. If transforms are present,
++                     * complete the dangling request by draining a sample. Subsequent samples will be drained
++                     * in the sample read handler. If draining errors out here (the error is never NEED_INPUT),
++                     * we rely on the app continuing after the error response if it makes sense to do so. For
++                     * example, after a sample allocation failure, requests will succeed once the app has
++                     * released enough samples. Failure should be very rare. */
++                    if (!madeira_wine12_fixes())
++                    {
++                        /* 11.22 */
++                        if ((ptr = list_head(&stream->transforms)))
++                        {
++                            struct transform_entry *entry = LIST_ENTRY(ptr, struct transform_entry, entry);
++                            if (FAILED(hr = source_reader_drain_transform_samples(reader, stream, entry)))
++                                WARN("Failed to drain pending samples, hr %#lx.\n", hr);
++                        }
++                        while (stream->requests)
++                            source_reader_queue_response(reader, stream, S_OK, MF_SOURCE_READERF_ENDOFSTREAM, 0, NULL);
++                    }
++                    else if ((ptr = list_head(&stream->transforms)))
+                     {
+                         struct transform_entry *entry = LIST_ENTRY(ptr, struct transform_entry, entry);
+                         if (FAILED(hr = source_reader_drain_transform_samples(reader, stream, entry)))
++                        {
+                             WARN("Failed to drain pending samples, hr %#lx.\n", hr);
++                            if (stream->requests)
++                                source_reader_queue_response(reader, stream, hr, 0, 0, NULL);
++                        }
++                        /* Wake the synchronous reader loop to break on EOS in case nothing was drained. */
++                        if (!reader->async_callback)
++                            WakeAllConditionVariable(&reader->sample_event);
+                     }
+-
+-                    while (stream->requests)
++                    else while (stream->requests)
+                         source_reader_queue_response(reader, stream, S_OK, MF_SOURCE_READERF_ENDOFSTREAM, 0, NULL);
+ 
+                     break;
+@@ -1356,7 +1421,7 @@ static BOOL source_reader_got_response_for_stream(struct source_reader *reader,
+     return FALSE;
+ }
+ 
+-static BOOL source_reader_get_read_result(struct source_reader *reader, struct media_stream *stream, DWORD flags,
++static BOOL source_reader_get_read_result_1122(struct source_reader *reader, struct media_stream *stream, DWORD flags,
+         HRESULT *status, DWORD *stream_index, DWORD *stream_flags, LONGLONG *timestamp, IMFSample **sample)
+ {
+     struct stream_response *response = NULL;
+@@ -1405,6 +1470,62 @@ static BOOL source_reader_get_read_result(struct source_reader *reader, struct m
+     return !request_sample;
+ }
+ 
++static BOOL source_reader_get_read_result(struct source_reader *reader, struct media_stream *stream, DWORD flags,
++        HRESULT *status, DWORD *stream_index, DWORD *stream_flags, LONGLONG *timestamp, IMFSample **sample)
++{
++    struct stream_response *response = NULL;
++    BOOL request_sample = FALSE;
++    HRESULT hr = S_OK;
++    struct list *ptr;
++
++    if (!madeira_wine12_fixes())
++        return source_reader_get_read_result_1122(reader, stream, flags, status, stream_index, stream_flags, timestamp, sample);
++
++    if (!(response = media_stream_pop_response(reader, stream)) && stream->state == STREAM_STATE_EOS
++            && (ptr = list_head(&stream->transforms)))
++    {
++        struct transform_entry *entry = LIST_ENTRY(ptr, struct transform_entry, entry);
++
++        /* Try to drain a sample at EOS if transforms are present. Draining one at a time prevents
++         * exhaustion of the allocator in some cases. This call never returns NEED_INPUT. */
++        hr = source_reader_drain_transform_samples(reader, stream, entry);
++    }
++
++    if (response || (response = media_stream_pop_response(reader, stream)))
++    {
++        *status = response->status;
++        *stream_index = stream->index;
++        *stream_flags = response->stream_flags;
++        *timestamp = response->timestamp;
++        *sample = response->sample;
++        if (*sample)
++            IMFSample_AddRef(*sample);
++
++        source_reader_release_response(response);
++    }
++    else
++    {
++        *status = hr;
++        *stream_index = stream->index;
++        *timestamp = 0;
++        *sample = NULL;
++
++        /* If an error other than NEED_INPUT occurs during draining, we should probably return it and not
++         * flag EOS. This is difficult to test in native because it's highly dependent on decoder behaviour. */
++        if (SUCCEEDED(hr) && stream->state == STREAM_STATE_EOS)
++        {
++            *stream_flags = MF_SOURCE_READERF_ENDOFSTREAM;
++        }
++        else
++        {
++            request_sample = stream->state != STREAM_STATE_EOS && !(flags & MF_SOURCE_READER_CONTROLF_DRAIN);
++            *stream_flags = 0;
++        }
++    }
++
++    return !request_sample;
++}
++
+ static HRESULT source_reader_get_next_selected_stream(struct source_reader *reader, DWORD *stream_index)
+ {
+     unsigned int i, first_selected = ~0u;
+@@ -2139,6 +2260,28 @@ static HRESULT apply_pixel_aspect_ratio(IMFMediaType *dst_type, IMFMediaType *sr
+     return S_OK;
+ }
+ 
++static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL decoder, BOOL allow_processor,
++        IMFMediaType *input_type, IMFMediaType *output_type, struct transform_entry **out);
++
++static HRESULT source_reader_create_processor(struct source_reader *reader, BOOL enable_advanced,
++        IMFTransform *transform, IMFMediaType *output_type, struct transform_entry **out)
++{
++    IMFMediaType *media_type;
++    HRESULT hr;
++
++    if (FAILED(hr = IMFTransform_GetOutputAvailableType(transform, 0, 0, &media_type)))
++        return hr;
++
++    if (SUCCEEDED(hr = IMFTransform_SetOutputType(transform, 0, media_type, 0))
++            && (!enable_advanced || SUCCEEDED(hr = apply_pixel_aspect_ratio(output_type, media_type)))
++            && SUCCEEDED(hr = update_media_type(output_type, media_type, enable_advanced))
++            && (enable_advanced || SUCCEEDED(hr = set_default_video_attributes(reader, output_type))))
++            hr = source_reader_create_transform(reader, FALSE, FALSE, media_type, output_type, out);
++
++    IMFMediaType_Release(media_type);
++    return hr;
++}
++
+ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL decoder, BOOL allow_processor,
+         IMFMediaType *input_type, IMFMediaType *output_type, struct transform_entry **out)
+ {
+@@ -2232,6 +2375,7 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
+             {
+                 BOOL enable_advanced;
+                 IMFMediaType *output_type_copy = NULL;
++                struct transform_entry *converter;
+ 
+                 hr = MFCreateMediaType(&output_type_copy);
+                 if (SUCCEEDED(hr))
+@@ -2243,22 +2387,12 @@ static HRESULT source_reader_create_transform(struct source_reader *reader, BOOL
+                         && (SUCCEEDED(hr = update_media_type(output_type_copy, media_type, enable_advanced)))
+                         && FAILED(hr = IMFTransform_SetOutputType(transform, 0, output_type_copy, 0))
+                         && FAILED(hr = set_matching_transform_output_type(transform, output_type_copy)) && allow_processor
+-                        && SUCCEEDED(hr = IMFTransform_GetOutputAvailableType(transform, 0, 0, &media_type)))
+-                {
+-                    struct transform_entry *converter;
+-
+-                    if (SUCCEEDED(hr = IMFTransform_SetOutputType(transform, 0, media_type, 0))
+-                            && (!enable_advanced || SUCCEEDED(hr = apply_pixel_aspect_ratio(output_type_copy, media_type)))
+-                            && SUCCEEDED(hr = update_media_type(output_type_copy, media_type, enable_advanced))
+-                            && (enable_advanced || SUCCEEDED(hr = set_default_video_attributes(reader, output_type_copy)))
+-                            && SUCCEEDED(hr = source_reader_create_transform(reader, FALSE, FALSE, media_type, output_type_copy, &converter)))
+-                        list_add_tail(&entry->entry, &converter->entry);
+-
+-                    IMFMediaType_Release(media_type);
+-                }
++                        && SUCCEEDED(hr = source_reader_create_processor(reader, enable_advanced, transform, output_type_copy, &converter)))
++                    list_add_tail(&entry->entry, &converter->entry);
+ 
+                 if(output_type_copy)
+                     IMFMediaType_Release(output_type_copy);
++                IMFMediaType_Release(media_type);
+ 
+                 if (SUCCEEDED(hr))
+                 {
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index 38be4e2f650..42b760c37cc 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -1405,6 +1405,45 @@ static BOOL arm64ec_iat_is_exported_x64( HMODULE module, const IMAGE_THUNK_DATA
+ }
+ #endif
+ 
++/* wine-import-appdir: ported from BCD 0.1.1023 tools/patch-wine-loader-import-appdir.py, Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21. */
++/* madeira-bcd: [import-miss] and [import-appdir] (tools/patch-wine-loader-import-appdir.py, round 669 agent B S7; Doki Doki Literature Club
++ * N8E7GN). An import load_dll did not find: what was searched (log only, 8 lines a process) and, with MADEIRA_IMPORT_APPDIR=1, one more search
++ * with the program's own folder first. */
++static NTSTATUS ios_import_miss( WINE_MODREF *wm, const WCHAR *libname, const char *name, LPCWSTR load_path, WINE_MODREF **pwm, BOOL system )
++{
++    static LONG said;
++    static int on = -1;
++    const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
++    const WCHAR *rest = load_path ? load_path : L"";
++    unsigned int dir_len = 0, i;
++    NTSTATUS status = STATUS_DLL_NOT_FOUND;
++    WCHAR *alt;
++
++    if (on < 0)
++    {
++        UNICODE_STRING nm, val;
++        WCHAR buf[8];
++        RtlInitUnicodeString( &nm, L"MADEIRA_IMPORT_APPDIR" );
++        val.Buffer = buf; val.Length = 0; val.MaximumLength = sizeof(buf);
++        on = (!RtlQueryEnvironmentVariable_U( NULL, &nm, &val ) && val.Length == sizeof(WCHAR) && buf[0] == '1');
++    }
++    for (i = 0; i < image->Length / sizeof(WCHAR); i++) if (image->Buffer[i] == '\\') dir_len = i;   /* up to the last backslash */
++    if (InterlockedIncrement( &said ) <= 8)
++        ERR( "[import-miss] %s needed by %s: load path %s; application dir %s; MADEIRA_IMPORT_APPDIR=%d\n", debugstr_a( name ),
++             debugstr_w( wm->ldr.FullDllName.Buffer ), debugstr_w( rest ), debugstr_wn( image->Buffer, dir_len ), on );
++    if (!on || !dir_len) return status;
++    if (!(alt = RtlAllocateHeap( GetProcessHeap(), 0, (dir_len + 1 + wcslen( rest ) + 1) * sizeof(WCHAR) ))) return status;
++    memcpy( alt, image->Buffer, dir_len * sizeof(WCHAR) );
++    alt[dir_len] = ';';
++    wcscpy( alt + dir_len + 1, rest );
++    status = load_dll( alt, libname, 0, pwm, system );
++    if (!status)
++        ERR( "[import-appdir] %s (needed by %s) found through the application directory %s\n", debugstr_a( name ),
++             debugstr_w( wm->ldr.FullDllName.Buffer ), debugstr_wn( image->Buffer, dir_len ) );
++    RtlFreeHeap( GetProcessHeap(), 0, alt );
++    return status;
++}
++
+ static BOOL import_dll( WINE_MODREF *wm, const IMAGE_IMPORT_DESCRIPTOR *descr, LPCWSTR load_path, WINE_MODREF **pwm )
+ {
+     HMODULE module = wm->ldr.DllBase;
+@@ -1436,6 +1475,8 @@ static BOOL import_dll( WINE_MODREF *wm, const IMAGE_IMPORT_DESCRIPTOR *descr, L
+ 
+     status = build_import_name( wm, buffer, name, len );
+     if (!status) status = load_dll( load_path, buffer, 0, &wmImp, system );
++    if (status == STATUS_DLL_NOT_FOUND)   /* madeira-bcd: [import-miss] (tools/patch-wine-loader-import-appdir.py) */
++        status = ios_import_miss( wm, buffer, name, load_path, &wmImp, system );
+ 
+     if (status)
+     {
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 06dfa2a9eec..a479bf7bfb1 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -4848,6 +4848,25 @@ static NTSTATUS strip_globalroot( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nt_na
+  *
+  * nt_name.Buffer and unix_name must be freed by caller in all cases.
+  */
++/* wine-hide-host-version-plist: ported from BCD 0.1.1023 tools/patch-wine-hide-host-version-plist.py, Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21. */
++#ifdef WINE_IOS
++/* madeira-bcd: hide host version plist (tools/patch-wine-hide-host-version-plist.py, round 630): the iOS host's own version file. A Windows
++ * Python's platform.mac_ver() (Ren'Py 6.99 calls it at import) found it through Wine's "absolute /path is a Unix path" rule,
++ * decided it runs on a Mac and called os.uname(), which a Windows build does not have. Exactly this one file is reported as not
++ * found; every other host path is untouched. */
++static BOOL ios_hidden_host_file( const char *unix_name, ULONG len )
++{
++    static const char hidden[] = "/System/Library/CoreServices/SystemVersion.plist";
++    static int on = -1;
++    if (on < 0)   /* env.MADEIRA_HIDE_HOST_VERSION_PLIST = 1 */
++    {
++        const char *e = getenv( "MADEIRA_HIDE_HOST_VERSION_PLIST" );
++        on = (e && e[0] == '1' && !e[1]);
++    }
++    return on && len == sizeof(hidden) - 1 && !strncasecmp( unix_name, hidden, len );
++}
++#endif
++
+ NTSTATUS get_nt_and_unix_names( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nt_name,
+                                 char **unix_name_ret, UINT disposition, BOOL open_reparse )
+ {
+@@ -4871,6 +4890,10 @@ NTSTATUS get_nt_and_unix_names( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nt_name
+         lenA = ntdll_wcstoumbs( name, lenW, unix_name, lenW * 3, FALSE );
+         for (ULONG i = 0; i < lenA; i++) if (unix_name[i] == '\\') unix_name[i] = '/';
+ 
++#ifdef WINE_IOS
++        /* madeira-bcd: hide host version plist: *unix_name_ret is set, the caller frees it */
++        if (ios_hidden_host_file( unix_name, lenA )) return STATUS_OBJECT_NAME_NOT_FOUND;
++#endif
+         status = find_drive_nt_root( unix_name, lenA, &buffer, disposition );
+         if (buffer)
+         {
+diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
+index 7aca0b76b97..b886befc9dd 100644
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3658,6 +3658,20 @@ NTSTATUS WINAPI NtYieldExecution(void)
+ /******************************************************************
+  *		NtDelayExecution (NTDLL.@)
+  */
++/* wine-sleep-kernel-apc: ported from BCD 0.1.1023 tools/patch-wine-sleep-kernel-apc.py, Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21. */
++#ifdef WINE_IOS
++/* madeira-bcd sleep-kernel-apc (tools/patch-wine-sleep-kernel-apc.py): with env.MADEIRA_SLEEP_KERNEL_APC = 1 a
++ * non-alertable sleep waits in the server with SELECT_INTERRUPTIBLE, so a system APC (an I/O completion) queued for
++ * the sleeping thread runs during the sleep, as on Windows; on iOS nothing can interrupt the host select(). Read at
++ * each sleep, so the value is the session's own. */
++static int madeira_sleep_kernel_apc(void)
++{
++    const char *e = getenv( "MADEIRA_SLEEP_KERNEL_APC" );
++
++    return e && e[0] == '1' && !e[1];
++}
++#endif
++
+ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeout )
+ {
+     unsigned int status = STATUS_SUCCESS;
+@@ -3683,6 +3697,10 @@ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeou
+ 
+     if (!timeout || timeout->QuadPart == TIMEOUT_INFINITE)  /* sleep forever */
+     {
++#ifdef WINE_IOS
++        if (madeira_sleep_kernel_apc())   /* madeira-bcd sleep-kernel-apc */
++            for (;;) server_wait( NULL, 0, SELECT_INTERRUPTIBLE, NULL );
++#endif
+         for (;;) select( 0, NULL, NULL, NULL, NULL );
+     }
+     else
+@@ -3700,6 +3718,13 @@ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeou
+            we only care about the result of the yield for zero timeouts */
+         status = NtYieldExecution();
+         if (!when) return status;
++#ifdef WINE_IOS
++        if (madeira_sleep_kernel_apc())   /* madeira-bcd sleep-kernel-apc: system APCs run during the sleep */
++        {
++            server_wait( NULL, 0, SELECT_INTERRUPTIBLE, timeout );
++            return STATUS_SUCCESS;
++        }
++#endif
+ 
+         for (;;)
+         {
+diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
+index ee9e55b88ef..4656351cde7 100644
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -3854,7 +3854,7 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
+     {
+         len = cpu_count * sizeof(SYSTEM_INTERRUPT_INFORMATION);
+ #ifdef __APPLE__
+-        /* madeira [cpu-count-random] rev=cpu-count-random-1 (env MADEIRA_CPU_COUNT_RANDOM = 1 turns it on).
++        /* madeira [cpu-count-random] rev=cpu-count-random-2 (env MADEIRA_CPU_COUNT_RANDOM = 1 turns it on).
+          * RtlGenRandom (cryptbase SystemFunction036) asks for exactly PEB->NumberOfProcessors
+          * entries. With a cpu-count override (ml1122) the PEB reports fewer CPUs than cpu_count
+          * (Forza Horizon 5: "reporting 6 processors (host 8)"), so the size check above failed
+@@ -3867,7 +3867,7 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
+             {
+                 const char *e = getenv( "MADEIRA_CPU_COUNT_RANDOM" );
+                 on = (e && e[0] == '1' && !e[1]);
+-                fprintf( stderr, "[cpu-count-random] rev=cpu-count-random-1 %s (reported %u, host %u)\n",
++                fprintf( stderr, "[cpu-count-random] rev=cpu-count-random-2 %s (reported %u, host %u)\n",
+                          on ? "on: interrupt info sized by the reported CPU count" : "off (MADEIRA_CPU_COUNT_RANDOM=1 turns it on)",
+                          (unsigned)madeira_peb_cpu_count, (unsigned)cpu_count );
+             }
+diff --git a/dlls/rpcrt4/rpc_assoc.c b/dlls/rpcrt4/rpc_assoc.c
+index c3eec9558dd..1946ea6d705 100644
+--- a/dlls/rpcrt4/rpc_assoc.c
++++ b/dlls/rpcrt4/rpc_assoc.c
+@@ -387,6 +387,19 @@ static RpcConnection *RpcAssoc_GetIdleConnection(RpcAssoc *assoc,
+     return NULL;
+ }
+ 
++/* wine-rpc-assoc-rebind: ported from BCD 0.1.1023 tools/patch-wine-rpc-assoc-rebind.py, Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21. */
++static BOOL madeira_rpc_assoc_rebind(void)
++{
++    static int on = -1;
++    if (on < 0)
++    {
++        WCHAR value[4];
++        DWORD len = GetEnvironmentVariableW( L"MADEIRA_RPC_ASSOC_REBIND", value, ARRAY_SIZE(value) );
++        on = (len == 1 && value[0] == '1');
++    }
++    return on;
++}
++
+ RPC_STATUS RpcAssoc_GetClientConnection(RpcAssoc *assoc,
+                                         const RPC_SYNTAX_IDENTIFIER *InterfaceId,
+                                         const RPC_SYNTAX_IDENTIFIER *TransferSyntax, RpcAuthInfo *AuthInfo,
+@@ -411,21 +424,46 @@ RPC_STATUS RpcAssoc_GetClientConnection(RpcAssoc *assoc,
+     if (status != RPC_S_OK)
+         return status;
+ 
+-    NewConnection->assoc = assoc;
+-    status = RPCRT4_OpenClientConnection(NewConnection);
+-    if (status != RPC_S_OK)
++    /* rpc-assoc-rebind: with env.MADEIRA_RPC_ASSOC_REBIND = 1 do not bind
++     * NewConnection->assoc until connection_cnt is incremented, and retry once with
++     * assoc_group_id = 0 if a restarted server rejects a stale assoc_group_id (1727). */
++    for (;;)
+     {
+-        RPCRT4_ReleaseConnection(NewConnection);
+-        return status;
+-    }
++        BOOL stale_retry = FALSE;
++
++        status = RPCRT4_OpenClientConnection(NewConnection);
++        if (status != RPC_S_OK)
++        {
++            RPCRT4_ReleaseConnection(NewConnection);
++            return status;
++        }
++
++        status = RpcAssoc_BindConnection(assoc, NewConnection, InterfaceId, TransferSyntax);
++        if (status == RPC_S_OK)
++            break;
++
++        EnterCriticalSection(&assoc->cs);
++        if (status == RPC_S_CALL_FAILED_DNE && assoc->assoc_group_id != 0 && madeira_rpc_assoc_rebind())
++        {
++            assoc->assoc_group_id = 0;
++            stale_retry = TRUE;
++        }
++        LeaveCriticalSection(&assoc->cs);
+ 
+-    status = RpcAssoc_BindConnection(assoc, NewConnection, InterfaceId, TransferSyntax);
+-    if (status != RPC_S_OK)
+-    {
+         RPCRT4_ReleaseConnection(NewConnection);
+-        return status;
++        if (!stale_retry)
++            return status;
++
++        TRACE("retrying bind for assoc %p with cleared assoc_group_id\n", assoc);
++        status = RPCRT4_CreateConnection(&NewConnection, FALSE,
++            assoc->Protseq, assoc->NetworkAddr,
++            assoc->Endpoint, assoc->NetworkOptions,
++            AuthInfo, QOS, CookieAuth);
++        if (status != RPC_S_OK)
++            return status;
+     }
+ 
++    NewConnection->assoc = assoc;
+     InterlockedIncrement(&assoc->connection_cnt);
+ 
+     TRACE("return new connection %p for association %p\n", *Connection, assoc);
+diff --git a/dlls/rtworkq/queue.c b/dlls/rtworkq/queue.c
+index 144feb98c55..55df62cb1c5 100644
+--- a/dlls/rtworkq/queue.c
++++ b/dlls/rtworkq/queue.c
+@@ -26,6 +26,19 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
+ 
++/* wine12rc2-fixes (Madeira, Dec 21 2026): upstream Wine 12.0-rc2 commits on 11.22, picked by emrah1818/madeira-wine.
++ * env MADEIRA_WINE12_FIXES = 1 turns them on (default off; a game's own list turns it on). Off = 11.22 behaviour. */
++static BOOL madeira_wine12_fixes(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        WCHAR flag[4];
++        cached = GetEnvironmentVariableW( L"MADEIRA_WINE12_FIXES", flag, ARRAY_SIZE(flag) ) == 1 && flag[0] == '1';
++    }
++    return cached;
++}
++
+ #define FIRST_USER_QUEUE_HANDLE 5
+ #define MAX_USER_QUEUE_HANDLES 124
+ 
+@@ -609,6 +622,8 @@ static struct work_item * alloc_work_item(struct queue *queue, LONG priority, IR
+     struct work_item *item;
+ 
+     item = calloc(1, sizeof(*item));
++    if (!item && madeira_wine12_fixes())
++        return NULL;
+ 
+     item->IUnknown_iface.lpVtbl = &work_item_vtbl;
+     item->result = result;
+@@ -1211,6 +1226,8 @@ static HRESULT create_async_result(IUnknown *object, IRtwqAsyncCallback *callbac
+     if (!out)
+         return E_INVALIDARG;
+ 
++    if (madeira_wine12_fixes()) *out = NULL;
++
+     if (!(result = async_result_cache_pop()))
+     {
+         if (!(result = calloc(1, sizeof(*result))))
+@@ -1482,8 +1499,9 @@ HRESULT WINAPI RtwqAddPeriodicCallback(RTWQPERIODICCALLBACK callback, IUnknown *
+ 
+     /* Same period MFGetTimerPeriodicity() returns. */
+     hr = queue_submit_timer(queue, result, 0, 10, key ? &workitem_key : NULL);
+-
+     IRtwqAsyncResult_Release(result);
++    if (FAILED(hr) && madeira_wine12_fixes())
++        return hr;
+ 
+     if (key)
+         *key = workitem_key;
+diff --git a/dlls/shell32/ebrowser.c b/dlls/shell32/ebrowser.c
+index dc31421da91..fb3e48ee1fc 100644
+--- a/dlls/shell32/ebrowser.c
++++ b/dlls/shell32/ebrowser.c
+@@ -654,8 +654,24 @@ static LRESULT navpane_on_wm_size_move(ExplorerBrowserImpl *This)
+     return FALSE;
+ }
+ 
++/* wine-shell32-navpane-null: ported from BCD 0.1.1023 tools/patch-wine-shell32-navpane-null.py, Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21. */
++static BOOL madeira_navpane_null(void)
++{
++    static int on = -1;
++    if (on < 0)
++    {
++        WCHAR value[4];
++        DWORD len = GetEnvironmentVariableW( L"MADEIRA_SHELL32_NAVPANE", value, ARRAY_SIZE(value) );
++        on = (len == 1 && value[0] == '1');
++    }
++    return on;
++}
++
+ static LRESULT navpane_on_wm_destroy(ExplorerBrowserImpl *This)
+ {
++    /* madeira-bcd: navpane null (tools/patch-wine-shell32-navpane-null.py, night round 2026-11-11, A4 S5): when explorerframe.dll is missing the tree control
++     * was never created (navpane_on_wm_create failed and left pnstc2 NULL); closing the window must not call through it. */
++    if (!This->navpane.pnstc2 && madeira_navpane_null()) return TRUE;   /* env.MADEIRA_SHELL32_NAVPANE = 1 */
+     INameSpaceTreeControl2_TreeUnadvise(This->navpane.pnstc2, This->navpane.nstc_cookie);
+     INameSpaceTreeControl2_Release(This->navpane.pnstc2);
+     This->navpane.pnstc2 = NULL;
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index a26f5fd88f2..d848c456c04 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -5173,6 +5173,18 @@ static INT enum_fonts( const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LP
+ /***********************************************************************
+  *           NtGdiEnumFonts    (win32u.@)
+  */
++/* wine-enumfonts-facename: ported from BCD 0.1.1023 tools/patch-wine-enumfonts-facename.py, Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21. */
++static int madeira_enumfonts_facename(void)
++{
++    static int on = -1;
++    if (on < 0)
++    {
++        const char *e = getenv( "MADEIRA_ENUMFONTS_FACENAME" );
++        on = (e && e[0] == '1' && !e[1]);
++    }
++    return on;
++}
++
+ BOOL WINAPI NtGdiEnumFonts( HDC hdc, ULONG type, ULONG win32_compat, ULONG face_name_len,
+                             const WCHAR *face_name, ULONG charset, ULONG *count, void *buf )
+ {
+@@ -5186,6 +5198,12 @@ BOOL WINAPI NtGdiEnumFonts( HDC hdc, ULONG type, ULONG win32_compat, ULONG face_
+ 
+     memset( &lf, 0, sizeof(lf) );
+     lf.lfCharSet = charset;
++    /* madeira-bcd: NtGdiEnumFonts face name (tools/patch-wine-enumfonts-facename.py, night round 2026-11-11, FINAL FANTASY VII's Qt 4 launcher, 9J06NQ):
++     * gdi32's EnumFontFamiliesExW passes lstrlenW(lf->lfFaceName). A LOGFONTW whose face name holds 32 characters and no terminator
++     * (Qt 4 copies qMin(length + 1, 32) characters of a family name of 32 or more) makes that 33, and the copy overran the 32-WCHAR
++     * field of `lf`: the iOS SDK fortifies memcpy, so the host aborted in __chk_fail_overflow and the program ended with c0000026.
++     * A name that does not fit is cut to 31 characters (the field keeps its terminator); 32 or fewer are copied as before. */
++    if (face_name_len > LF_FACESIZE && madeira_enumfonts_facename()) face_name_len = LF_FACESIZE - 1;   /* env.MADEIRA_ENUMFONTS_FACENAME = 1 */
+     if (face_name_len) memcpy( lf.lfFaceName, face_name, face_name_len * sizeof(WCHAR) );
+ 
+     fe.hdc     = hdc;
+diff --git a/dlls/winegstreamer/quartz_parser.c b/dlls/winegstreamer/quartz_parser.c
+index 5cddd7bd254..eb7863a629f 100644
+--- a/dlls/winegstreamer/quartz_parser.c
++++ b/dlls/winegstreamer/quartz_parser.c
+@@ -36,6 +36,19 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(quartz);
+ 
++/* wine12rc2-fixes (Madeira, Dec 21 2026): upstream Wine 12.0-rc2 commits on 11.22, picked by emrah1818/madeira-wine.
++ * env MADEIRA_WINE12_FIXES = 1 turns them on (default off; a game's own list turns it on). Off = 11.22 behaviour. */
++static BOOL madeira_wine12_fixes(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        WCHAR flag[4];
++        cached = GetEnvironmentVariableW( L"MADEIRA_WINE12_FIXES", flag, ARRAY_SIZE(flag) ) == 1 && flag[0] == '1';
++    }
++    return cached;
++}
++
+ static const GUID MEDIASUBTYPE_CVID = {mmioFOURCC('c','v','i','d'), 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+ static const GUID MEDIASUBTYPE_IV50 = {mmioFOURCC('I','V','5','0'), 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+ static const GUID MEDIASUBTYPE_VC1S = {mmioFOURCC('V','C','1','S'), 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+@@ -2002,7 +2015,7 @@ static HRESULT WINAPI stream_select_Info(IAMStreamSelect *iface, LONG index,
+ static HRESULT WINAPI stream_select_Enable(IAMStreamSelect *iface, LONG index, DWORD flags)
+ {
+     FIXME("iface %p, index %ld, flags %#lx, stub!\n", iface, index, flags);
+-    return E_NOTIMPL;
++    return madeira_wine12_fixes() ? S_OK : E_NOTIMPL;
+ }
+ 
+ static const IAMStreamSelectVtbl stream_select_vtbl =
+diff --git a/dlls/winhttp/request.c b/dlls/winhttp/request.c
+index da3f3640667..4e669f5b72a 100644
+--- a/dlls/winhttp/request.c
++++ b/dlls/winhttp/request.c
+@@ -41,10 +41,30 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(winhttp);
+ 
++/* wine12rc2-fixes (Madeira, Dec 21 2026): upstream Wine 12.0-rc2 commits on 11.22, picked by emrah1818/madeira-wine.
++ * env MADEIRA_WINE12_FIXES = 1 turns them on (default off; a game's own list turns it on). Off = 11.22 behaviour. */
++static BOOL madeira_wine12_fixes(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        WCHAR flag[4];
++        cached = GetEnvironmentVariableW( L"MADEIRA_WINE12_FIXES", flag, ARRAY_SIZE(flag) ) == 1 && flag[0] == '1';
++    }
++    return cached;
++}
++
+ #define DEFAULT_KEEP_ALIVE_TIMEOUT 30000
+ 
+ #define ACTUAL_DEFAULT_RECEIVE_RESPONSE_TIMEOUT 21000
+ 
++/* 11.22 used 21 s for the default (-1, infinite) receive timeout; Wine 12.0-rc2 restores infinite. */
++static int get_receive_response_timeout( struct request *request )
++{
++    if (request->receive_response_timeout == -1 && !madeira_wine12_fixes()) return ACTUAL_DEFAULT_RECEIVE_RESPONSE_TIMEOUT;
++    return request->receive_response_timeout;
++}
++
+ /* return the size of data available to be read immediately */
+ static DWORD query_data_stream( struct request *request, DWORD *size )
+ {
+@@ -1996,12 +2016,6 @@ static DWORD ensure_cred_handle( struct request *request )
+     return ERROR_SUCCESS;
+ }
+ 
+-static int get_receive_response_timeout( struct request *request )
+-{
+-    if (request->receive_response_timeout == -1) return ACTUAL_DEFAULT_RECEIVE_RESPONSE_TIMEOUT;
+-    return request->receive_response_timeout;
+-}
+-
+ static DWORD open_connection( struct request *request )
+ {
+     BOOL is_secure = request->hdr.flags & WINHTTP_FLAG_SECURE;
+@@ -2117,7 +2131,7 @@ static DWORD open_connection( struct request *request )
+             return ret;
+         }
+         netconn_set_timeout( netconn, TRUE, request->send_timeout );
+-        netconn_set_timeout( netconn, FALSE, get_receive_response_timeout( request ));
++        netconn_set_timeout( netconn, FALSE, get_receive_response_timeout( request ) );
+ 
+         request->netconn = netconn;
+ 
+@@ -2155,7 +2169,7 @@ static DWORD open_connection( struct request *request )
+         TRACE("using connection %p\n", netconn);
+ 
+         netconn_set_timeout( netconn, TRUE, request->send_timeout );
+-        netconn_set_timeout( netconn, FALSE, get_receive_response_timeout( request ));
++        netconn_set_timeout( netconn, FALSE, get_receive_response_timeout( request ) );
+         request->netconn = netconn;
+     }
+ 
+@@ -2740,6 +2754,23 @@ static DWORD handle_authorization( struct request *request, DWORD status )
+     return ERROR_WINHTTP_LOGIN_FAILURE;
+ }
+ 
++static void remove_raw_header( struct request *request, const WCHAR *header )
++{
++    WCHAR *p, *q;
++    int len = wcslen( request->raw_headers ) + 1;
++
++    while ((p = wcsstr( request->raw_headers, header )))
++    {
++        if ((q = wcsstr( p, L"\r\n" )))
++        {
++            q += 2;
++            memmove( p, q, (len - (q - request->raw_headers)) * sizeof(WCHAR) );
++            len -= q - p;
++        }
++        else p += wcslen( header );
++    }
++}
++
+ static DWORD init_gzip_stream( struct request *request, BOOL is_gzip )
+ {
+     struct gzip_stream *gzip_stream;
+@@ -2770,6 +2801,7 @@ static DWORD init_gzip_stream( struct request *request, BOOL is_gzip )
+     request->data_stream = &gzip_stream->data_stream;
+ 
+     remove_header( request, L"Content-Length", FALSE );
++    if (madeira_wine12_fixes()) remove_raw_header( request, L"Content-Length" );
+     request->content_length = ~0ull;
+     return ERROR_SUCCESS;
+ }
+@@ -3292,7 +3324,7 @@ static DWORD receive_response( struct request *request )
+     request->state = REQUEST_STATE_RECEIVING_RESPONSE;
+     send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_RECEIVING_RESPONSE, NULL, 0 );
+ 
+-    netconn_set_timeout( request->netconn, FALSE, get_receive_response_timeout( request ));
++    netconn_set_timeout( request->netconn, FALSE, get_receive_response_timeout( request ) );
+     ret = read_reply( request );
+ 
+     request->state = REQUEST_STATE_RESPONSE_RECEIVED;
+diff --git a/dlls/winhttp/tests/winhttp.c b/dlls/winhttp/tests/winhttp.c
+index 35128a788fb..df0e8769da2 100644
+--- a/dlls/winhttp/tests/winhttp.c
++++ b/dlls/winhttp/tests/winhttp.c
+@@ -6401,6 +6401,7 @@ static void test_decompression(void)
+ {
+     HINTERNET ses, req, con;
+     DWORD decompression, len, status, size;
++    WCHAR *headers;
+     BOOL ret;
+ 
+     ses = WinHttpOpen( L"winetest", WINHTTP_ACCESS_TYPE_NO_PROXY, NULL, NULL, 0 );
+@@ -6434,6 +6435,26 @@ static void test_decompression(void)
+     ok( !ret && GetLastError() == ERROR_WINHTTP_HEADER_NOT_FOUND, "got %lu\n", GetLastError() );
+     ok( len == 0xdeadbeef, "got %lu\n", len );
+ 
++    size = 0;
++    ret = WinHttpQueryHeaders( req, WINHTTP_QUERY_RAW_HEADERS_CRLF, NULL, NULL, &size, 0 );
++    ok( !ret, "success\n" );
++
++    headers = malloc( size );
++    ret = WinHttpQueryHeaders( req, WINHTTP_QUERY_RAW_HEADERS_CRLF, NULL, headers, &size, 0 );
++    ok( ret, "got %lu\n", GetLastError() );
++    ok( !wcsstr(headers, L"Content-Length"), "Unexpected header\n" );
++    free( headers );
++
++    size = 0;
++    ret = WinHttpQueryHeaders( req, WINHTTP_QUERY_RAW_HEADERS, NULL, NULL, &size, 0 );
++    ok( !ret, "success\n" );
++
++    headers = malloc( size );
++    ret = WinHttpQueryHeaders( req, WINHTTP_QUERY_RAW_HEADERS, NULL, headers, &size, 0 );
++    ok( ret, "got %lu\n", GetLastError() );
++    ok( !wcsstr(headers, L"Content-Length"), "Unexpected header\n" );
++    free( headers );
++
+     for (;;)
+     {
+         char buf[4096];
+diff --git a/dlls/wintrust/softpub.c b/dlls/wintrust/softpub.c
+index de4e7a29923..56dc6e7a620 100644
+--- a/dlls/wintrust/softpub.c
++++ b/dlls/wintrust/softpub.c
+@@ -1100,6 +1100,44 @@ static void WINTRUST_CreateChainPolicyCreateInfo(
+     info->pvReserved = NULL;
+ }
+ 
++/* wine-codesign-roots: ported from BCD 0.1.1023 tools/patch-wine-wintrust-root-pin.py, Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21. */
++/* madeira-bcd: code-signing root pin (tools/patch-wine-wintrust-root-pin.py, round 707 M3 S18): env.MADEIRA_CODESIGN_ROOTS = 1 (a game's own line, default
++ * off) trusts the code-signing root Windows trusts and BCD's web root list lacks, VeriSign Class 3 Public Primary Certification Authority - G5,
++ * pinned by its SHA-256, for this signer's chain only: the root store is not touched, so TLS never sees it. */
++static const BYTE madeira_codesign_pin[32] = { 0x9a, 0xcf, 0xab, 0x7e, 0x43, 0xc8, 0xd8, 0x80, 0xd0, 0x6b, 0x26, 0x2a, 0x94, 0xde, 0xee, 0xe4, 0xb4, 0x65, 0x99, 0x89, 0xc3, 0xd0, 0xca, 0xf1, 0x9b, 0xaf, 0x64, 0x05, 0xe4, 0x1a, 0xb7, 0xdf };
++
++static void madeira_codesign_root_pin(PCCERT_CHAIN_CONTEXT chain)
++{
++    static int on = -1;
++    static LONG told;
++    PCERT_SIMPLE_CHAIN simple;
++    PCERT_CHAIN_ELEMENT root;
++    BYTE hash[32];
++    DWORD size = sizeof(hash);
++
++    if (on < 0)
++    {
++        WCHAR value[4];
++        DWORD n = GetEnvironmentVariableW(L"MADEIRA_CODESIGN_ROOTS", value, ARRAY_SIZE(value));
++        on = n == 1 && value[0] == '1';
++    }
++    if (!on || !chain || chain->cChain < 1 || !chain->rgpChain[0]->cElement) return;
++    simple = chain->rgpChain[0];
++    root = simple->rgpElement[simple->cElement - 1];
++    if (root->TrustStatus.dwErrorStatus != CERT_TRUST_IS_UNTRUSTED_ROOT || !(root->TrustStatus.dwInfoStatus & CERT_TRUST_IS_SELF_SIGNED)
++        || !root->pCertContext)
++        return;   /* a trusted root, or a root with another fault: as it was */
++    if (!CryptHashCertificate2(L"SHA256", 0, NULL, root->pCertContext->pbCertEncoded, root->pCertContext->cbCertEncoded, hash, &size)
++        || size != sizeof(hash) || memcmp(hash, madeira_codesign_pin, sizeof(hash)))
++        return;
++    root->TrustStatus.dwErrorStatus &= ~CERT_TRUST_IS_UNTRUSTED_ROOT;
++    simple->TrustStatus.dwErrorStatus &= ~CERT_TRUST_IS_UNTRUSTED_ROOT;
++    ((CERT_CHAIN_CONTEXT *)chain)->TrustStatus.dwErrorStatus &= ~CERT_TRUST_IS_UNTRUSTED_ROOT;
++    if (InterlockedIncrement(&told) <= 3)
++        ERR("[wintrust] code-signing root pin: the signature's root VeriSign Class 3 Public Primary Certification Authority - G5 is trusted "
++            "for this code signature (env.MADEIRA_CODESIGN_ROOTS=1)\n");
++}
++
+ static DWORD WINTRUST_CreateChainForSigner(CRYPT_PROVIDER_DATA *data,
+  DWORD signer, PWTD_GENERIC_CHAIN_POLICY_CREATE_INFO createInfo,
+  PCERT_CHAIN_PARA chainPara)
+@@ -1138,6 +1176,7 @@ static DWORD WINTRUST_CreateChainForSigner(CRYPT_PROVIDER_DATA *data,
+              &data->pasSigners[signer].pChainContext);
+             if (ret)
+             {
++                madeira_codesign_root_pin(data->pasSigners[signer].pChainContext);   /* madeira-bcd: code-signing root pin */
+                 if (data->pasSigners[signer].pChainContext->cChain != 1)
+                 {
+                     FIXME("unimplemented for more than 1 simple chain\n");
+diff --git a/dlls/ws2_32/unixlib.c b/dlls/ws2_32/unixlib.c
+index cc9d7ddfccf..06e8872ab3a 100644
+--- a/dlls/ws2_32/unixlib.c
++++ b/dlls/ws2_32/unixlib.c
+@@ -764,6 +764,24 @@ static long madeira_dns_ms_since( const struct timespec *t0 )
+     return (long)(t1.tv_sec - t0->tv_sec) * 1000 + (t1.tv_nsec - t0->tv_nsec) / 1000000;
+ }
+ 
++/* wine-dns-refuse-crash: ported from BCD 0.1.1023 tools/patch-wine-dns-refuse-crash.py, Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21. */
++/* madeira-bcd: dns refuse crash (tools/patch-wine-dns-refuse-crash.py, night round 2026-11-11, Garry's Mod GYG6SG): Valve's crash upload blocked the Dock host's
++ * start for 150 s on a network that drops crash.steampowered.com. env.MADEIRA_DNS_REFUSE_CRASH = 1 answers that exact name with EAI_NONAME at once;
++ * unset or 0: the lookup goes through as before (Madeira: off by default). */
++#include <strings.h>
++static int madeira_dns_refuse_crash( const char *node )
++{
++    static int refuse = -1;
++
++    if (!node || strcasecmp( node, "crash.steampowered.com" )) return 0;
++    if (refuse < 0)
++    {
++        const char *e = getenv( "MADEIRA_DNS_REFUSE_CRASH" );
++        refuse = e && e[0] ? e[0] == '1' : 0;
++    }
++    return refuse;
++}
++
+ static int madeira_dns_getaddrinfo( const char *node, const char *service, const struct addrinfo *hints,
+                                     struct addrinfo **res )
+ {
+@@ -784,6 +802,12 @@ static int madeira_dns_getaddrinfo( const char *node, const char *service, const
+                  node ? node : "(null)", service ? service : "(null)", hints ? hints->ai_family : -1,
+                  hints ? hints->ai_flags : 0, hints ? hints->ai_socktype : 0,
+                  timeout_ms ? " (bounded)" : "" );
++    if (madeira_dns_refuse_crash( node ))   /* madeira-bcd: dns refuse crash */
++    {
++        *res = NULL;
++        fprintf( stderr, "[dns] refused #%d \"%s\" = EAI_NONAME at once (MADEIRA_DNS_REFUSE_CRASH)\n", n, node );
++        return EAI_NONAME;
++    }
+     clock_gettime( CLOCK_MONOTONIC, &t0 );
+ 
+     *res = NULL;
+diff --git a/dlls/xaudio2_7/xaudio_dll.c b/dlls/xaudio2_7/xaudio_dll.c
+index 2c42a99573b..80a02826175 100644
+--- a/dlls/xaudio2_7/xaudio_dll.c
++++ b/dlls/xaudio2_7/xaudio_dll.c
+@@ -469,6 +469,37 @@ static const FAudioVoiceCallback FAudioVoiceCallback_Vtbl = {
+     XA2VCB_OnVoiceProcessingPassStart
+ };
+ 
++/* wine-xaudio2-callbacks: ported from BCD 0.1.1023 tools/patch-wine-xaudio2-callbacks.py, Copyright 2026 thebcd69 (BCD), GPL-3.0-only, see LICENSE-BCD.md; modified for Madeira 2026-12-21. */
++/* madeira-bcd: xaudio2 engine callbacks (tools/patch-wine-xaudio2-callbacks.py, round 630, Skyrim 93EMSH): with env
++ * MADEIRA_XAUDIO2_CALLBACK_ORDER=1 (only the exact value 1) RegisterForCallbacks publishes the array before the count and the
++ * engine-callback passes, which FAudio's audio thread runs without the engine's lock, read the count before the array. The old
++ * order (count, realloc, store) let a pass see the new count with a NULL array. Unset, 0 or anything else: unchanged. */
++static BOOL xa2_callback_order(void)
++{
++    static LONG enabled = -1;
++
++    if (enabled < 0)
++    {
++        WCHAR value[4];
++        DWORD err = GetLastError();
++        DWORD len = GetEnvironmentVariableW( L"MADEIRA_XAUDIO2_CALLBACK_ORDER", value, ARRAY_SIZE(value) );
++        LONG on = (len == 1 && value[0] == '1');
++        SetLastError( err );
++        if (InterlockedCompareExchange( &enabled, on, -1 ) == -1 && on)
++            ERR( "[xaudio2-cb] MADEIRA_XAUDIO2_CALLBACK_ORDER=1: callbacks are published before their count\n" );
++    }
++    return enabled > 0;
++}
++
++/* the count first, then the array (RegisterForCallbacks publishes them in the opposite order) */
++static UINT32 xa2_callbacks_snapshot(IXAudio2Impl *This, IXAudio2EngineCallback ***cbs)
++{
++    UINT32 n = *(volatile UINT32 *)&This->ncbs;
++    MemoryBarrier();
++    *cbs = *(IXAudio2EngineCallback ** volatile *)&This->cbs;
++    return *cbs ? n : 0;
++}
++
+ /* Engine Callbacks */
+ 
+ static inline IXAudio2Impl *impl_from_FAudioEngineCallback(FAudioEngineCallback *iface)
+@@ -481,6 +512,14 @@ static void FAUDIOCALL XA2ECB_OnProcessingPassStart(FAudioEngineCallback *iface)
+     IXAudio2Impl *This = impl_from_FAudioEngineCallback(iface);
+     int i;
+     TRACE("%p\n", This);
++    if (xa2_callback_order())   /* madeira-bcd: xaudio2 engine callbacks */
++    {
++        IXAudio2EngineCallback **cbs;
++        UINT32 n = xa2_callbacks_snapshot(This, &cbs);
++        for(i = 0; i < n && cbs[i]; ++i)
++            IXAudio2EngineCallback_OnProcessingPassStart(cbs[i]);
++        return;
++    }
+     for(i = 0; i < This->ncbs && This->cbs[i]; ++i)
+         IXAudio2EngineCallback_OnProcessingPassStart(This->cbs[i]);
+ }
+@@ -490,6 +529,14 @@ static void FAUDIOCALL XA2ECB_OnProcessingPassEnd(FAudioEngineCallback *iface)
+     IXAudio2Impl *This = impl_from_FAudioEngineCallback(iface);
+     int i;
+     TRACE("%p\n", This);
++    if (xa2_callback_order())   /* madeira-bcd: xaudio2 engine callbacks */
++    {
++        IXAudio2EngineCallback **cbs;
++        UINT32 n = xa2_callbacks_snapshot(This, &cbs);
++        for(i = 0; i < n && cbs[i]; ++i)
++            IXAudio2EngineCallback_OnProcessingPassEnd(cbs[i]);
++        return;
++    }
+     for(i = 0; i < This->ncbs && This->cbs[i]; ++i)
+         IXAudio2EngineCallback_OnProcessingPassEnd(This->cbs[i]);
+ }
+@@ -500,6 +547,14 @@ static void FAUDIOCALL XA2ECB_OnCriticalError(FAudioEngineCallback *iface,
+     IXAudio2Impl *This = impl_from_FAudioEngineCallback(iface);
+     int i;
+     TRACE("%p\n", This);
++    if (xa2_callback_order())   /* madeira-bcd: xaudio2 engine callbacks */
++    {
++        IXAudio2EngineCallback **cbs;
++        UINT32 n = xa2_callbacks_snapshot(This, &cbs);
++        for(i = 0; i < n && cbs[i]; ++i)
++            IXAudio2EngineCallback_OnCriticalError(cbs[i], error);
++        return;
++    }
+     for(i = 0; i < This->ncbs && This->cbs[i]; ++i)
+         IXAudio2EngineCallback_OnCriticalError(This->cbs[i], error);
+ }
+@@ -1550,6 +1605,29 @@ static HRESULT WINAPI IXAudio2Impl_RegisterForCallbacks(IXAudio2 *iface,
+         }
+     }
+ 
++    if (xa2_callback_order())   /* madeira-bcd: xaudio2 engine callbacks */
++    {
++        /* a new array, filled, then published, then the count (i == This->ncbs here). The old array stays allocated: a pass
++         * on the audio thread may still be reading it. */
++        IXAudio2EngineCallback **cbs = malloc((This->ncbs + 1) * sizeof(*cbs));
++        UINT32 k;
++
++        if (!cbs)
++        {
++            LeaveCriticalSection(&This->lock);
++            return E_OUTOFMEMORY;
++        }
++        for (k = 0; k < This->ncbs; ++k)
++            cbs[k] = This->cbs[k];
++        cbs[i] = pCallback;
++        MemoryBarrier();
++        *(IXAudio2EngineCallback ** volatile *)&This->cbs = cbs;
++        MemoryBarrier();
++        *(volatile UINT32 *)&This->ncbs = i + 1;
++        LeaveCriticalSection(&This->lock);
++        return S_OK;
++    }
++
+     This->ncbs++;
+     This->cbs = realloc(This->cbs, This->ncbs * sizeof(*This->cbs));
+ 

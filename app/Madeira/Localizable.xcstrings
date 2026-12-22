@@ -13761,6 +13761,86 @@
         }
       }
     },
+    "Owned DLC": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLC in deinem Besitz"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLC en propiedad"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보유한 DLC"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLCs que você tem"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Купленные DLC"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已拥有的 DLC"
+          }
+        }
+      }
+    },
+    "DLC you own downloads with the game and its updates. Turning one off keeps files that are already here.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLC, die du besitzt, werden mit dem Spiel und seinen Updates geladen. Wenn du eine ausschaltest, bleiben bereits vorhandene Dateien erhalten."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los DLC que tienes se descargan con el juego y sus actualizaciones. Si desactivas uno, se conservan los archivos que ya están aquí."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보유한 DLC는 게임 및 게임 업데이트와 함께 다운로드됩니다. 끄더라도 이미 있는 파일은 그대로 유지됩니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os DLCs que você tem são baixados com o jogo e suas atualizações. Desativar um mantém os arquivos que já estão aqui."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Купленные DLC загружаются вместе с игрой и её обновлениями. Если отключить DLC, уже загруженные файлы останутся."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你拥有的 DLC 会随游戏及其更新一起下载。关闭某个 DLC 会保留已有的文件。"
+          }
+        }
+      }
+    },
     "Installed": {
       "localizations": {
         "de": {

@@ -5132,7 +5132,38 @@ struct TouchControl: Codable, Identifiable, Equatable {
     var dragMouse: Bool?
     /// (button-drag) Mouse speed for that drag, 0.25...3 (nil = 1).
     var dragSpeed: Double?
+    /// (touch-rapid) Rapid fire: while held, a key or mouse button is pressed and released this
+    /// many times a second (TouchRapidFire). nil = off; old layouts decode.
+    var rapid: Double?
 }
+
+// MARK: - Rapid fire (pure; also compiled by tests/host/check-touch-rapid.py)
+/// touch-rapid (Dec 22 2026, Discord player Sambecat: "holding acts as multiple presses", for guns
+/// in Left 4 Dead 2 that fire once per click; Cameron's go). A key or mouse touch button with Rapid
+/// fire on is pressed and released `rate` times a second while the finger stays down, and the same
+/// finger can keep dragging the mouse (Drag moves the mouse). The first press goes out at once;
+/// lifting the finger always ends with the button up. With Latch also on, one tap starts the
+/// repeating and the next tap stops it. Controller buttons already repeat through the game's own
+/// Turbo setting (PadAssist.swift), so they are not offered this.
+/// Off: env.MADEIRA_TOUCH_RAPID = 0 hides the option and saved ones act as plain buttons.
+enum TouchRapidFire {
+    static let minRate = 2.0, maxRate = 15.0, defaultRate = 8.0
+    /// Shortest down or up phase, about one frame at 30 fps, so a game that reads the key
+    /// state once a frame (GetAsyncKeyState, DirectInput device state) sees every press and
+    /// every release. Caps the real rate near 14.7 a second.
+    static let minPhase = 0.034
+    /// The stored rate clamped to the slider's range, or nil when rapid fire is off.
+    static func rate(_ stored: Double?) -> Double? {
+        guard let r = stored, r.isFinite, r > 0 else { return nil }
+        return min(maxRate, max(minRate, r))
+    }
+    /// Seconds the button stays down, then up, in each press.
+    static func phase(rate: Double) -> Double {
+        guard rate.isFinite, rate > 0 else { return 0.5 / defaultRate }
+        return max(minPhase, 0.5 / rate)
+    }
+}
+// MARK: - End rapid fire
 
 enum ButtonStyleOptions {
     static var enabled: Bool { MadeiraConfig.flag("MADEIRA_BUTTON_STYLE") }
@@ -5738,6 +5769,49 @@ struct TouchControlButton: View {
         if let e = extraAction { send(e, down: down) }
     }
     @State private var holdToken = 0
+    /// (touch-rapid) The repeat loop runs while this token is current; whether it is running,
+    /// and whether its button is down right now.
+    @State private var rapidToken = 0
+    @State private var rapidRunning = false
+    @State private var rapidPressed = false
+    /// (touch-rapid) env.MADEIRA_TOUCH_RAPID = 0: Rapid fire is not offered and saved ones act as plain buttons.
+    static var rapidEnabled: Bool { MadeiraConfig.flag("MADEIRA_TOUCH_RAPID", fallback: true) }
+    private var rapidRate: Double? {
+        guard Self.rapidEnabled else { return nil }
+        switch control.action {
+        case .key, .mouseLeft, .mouseRight, .mouseMiddle: return TouchRapidFire.rate(control.rapid)
+        default: return nil
+        }
+    }
+    /// (touch-rapid) Presses at once, then up and down every phase until stopRapid.
+    private func startRapid(_ rate: Double) {
+        releaseHeldNow()                 // a release still held back from the last press goes first
+        rapidToken &+= 1
+        rapidRunning = true
+        LogStore.shared.log("[ctl-rapid] on action=\(control.action.label) rate=\(Int(rate))")
+        rapidStep(rapidToken, down: true, phase: TouchRapidFire.phase(rate: rate))
+    }
+    private func rapidStep(_ token: Int, down: Bool, phase: Double) {
+        guard rapidToken == token, rapidRunning else { return }
+        rapidPressed = down
+        if down { downAt = CACurrentMediaTime() }
+        sendAll(down: down)
+        DispatchQueue.main.asyncAfter(deadline: .now() + phase) {
+            rapidStep(token, down: !down, phase: phase)
+        }
+    }
+    /// (touch-rapid) Ends the loop with the button up. `immediate`: no minimum hold
+    /// (removed control, edit mode, app leaving the foreground).
+    private func stopRapid(immediate: Bool) {
+        guard rapidRunning else { return }
+        rapidRunning = false
+        rapidToken &+= 1
+        let wasDown = rapidPressed
+        rapidPressed = false
+        LogStore.shared.log("[ctl-rapid] off action=\(control.action.label)")
+        guard wasDown else { return }
+        if immediate { sendAll(down: false) } else { releaseAfterMinimumHold() }
+    }
     /// (button-drag) Where the finger was at the last drag step, and the fraction of a mouse count not sent yet.
     @State private var dragLast: CGSize?
     @State private var dragCarryX = 0.0
@@ -5916,18 +5990,25 @@ struct TouchControlButton: View {
             if control.action.isPad { padVector = .zero; isDown = false }
             GyroTouchGate.shared.set(control.id, false)
             releaseLatch()
+            stopRapid(immediate: true)   // (touch-rapid) nor a repeating one
             releaseHeldNow()             // never leave a key down behind a removed control
             scrollToken &+= 1            // nor a scroll repeating
         }
         // The app leaving the foreground or the screen changing must not leave a latched key down.
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in releaseLatch() }
-        .onChange(of: screen) { _, _ in releaseLatch() }
-        .onChange(of: m.editing) { _, _ in releaseLatch(); if control.action.isPad { padVector = .zero; isDown = false } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            releaseLatch(); stopRapid(immediate: true)
+        }
+        .onChange(of: screen) { _, _ in releaseLatch(); stopRapid(immediate: true) }
+        .onChange(of: m.editing) { _, _ in releaseLatch(); stopRapid(immediate: true); if control.action.isPad { padVector = .zero; isDown = false } }
         .onChange(of: screen) { _, _ in if control.action.isPad { padVector = .zero; isDown = false } }
         .onChange(of: control.action) { old, new in
-            if latched { latched = false; send(old, down: false); if let e = extraAction { send(e, down: false) } }
+            if rapidRunning {            // (touch-rapid) the old action's repeat ends with it up
+                rapidRunning = false; rapidToken &+= 1; latched = false
+                if rapidPressed { rapidPressed = false; send(old, down: false); if let e = extraAction { send(e, down: false) } }
+            } else if latched { latched = false; send(old, down: false); if let e = extraAction { send(e, down: false) } }
             if old.isPad || new.isPad { padVector = .zero; isDown = false }
         }
+        .onChange(of: control.rapid) { _, _ in releaseLatch(); stopRapid(immediate: true) }
         // A gyro button never stays on behind edit mode or a changed action.
         .onChange(of: m.editing) { _, _ in GyroTouchGate.shared.set(control.id, false) }
         .onChange(of: control.action) { _, _ in GyroTouchGate.shared.set(control.id, false) }
@@ -6044,8 +6125,16 @@ struct TouchControlButton: View {
             if canLatch, control.latch == true {
                 guard down else { return }         // the lift does nothing; the next tap lets go
                 latched.toggle()
-                sendAll(down: latched)
+                if let r = rapidRate {             // (touch-rapid) Latch + Rapid fire: tap starts, tap stops
+                    if latched { startRapid(r) } else { stopRapid(immediate: false) }
+                } else {
+                    sendAll(down: latched)
+                }
                 LogStore.shared.log("[ctl-latch] \(latched ? "on" : "off") action=\(control.action.label)")
+                return
+            }
+            if let r = rapidRate {                 // (touch-rapid) repeats while the finger is down
+                if down { startRapid(r) } else { stopRapid(immediate: false) }
                 return
             }
             if down {
@@ -6054,17 +6143,7 @@ struct TouchControlButton: View {
                 sendAll(down: true)
                 return
             }
-            let left = Self.minimumHold - (CACurrentMediaTime() - downAt)
-            guard left > 0 else { sendAll(down: false); return }
-            let token = holdToken &+ 1
-            holdToken = token; heldAction = control.action
-            DispatchQueue.main.asyncAfter(deadline: .now() + left) {
-                // A newer press (or a removed control) has already sent this release.
-                guard holdToken == token, let action = heldAction else { return }
-                heldAction = nil
-                send(action, down: false)
-                if let e = extraAction { send(e, down: false) }
-            }
+            releaseAfterMinimumHold()
         case .keyboardToggle:
             if down { MetalBackedView.toggleKeyboard() }
         case .none, .joystickWASD, .joystickArrows:
@@ -6100,6 +6179,21 @@ struct TouchControlButton: View {
         }
     }
 
+    /// Lets go of the current press once it has been down for `minimumHold`.
+    private func releaseAfterMinimumHold() {
+        let left = Self.minimumHold - (CACurrentMediaTime() - downAt)
+        guard left > 0 else { sendAll(down: false); return }
+        let token = holdToken &+ 1
+        holdToken = token; heldAction = control.action
+        DispatchQueue.main.asyncAfter(deadline: .now() + left) {
+            // A newer press (or a removed control) has already sent this release.
+            guard holdToken == token, let action = heldAction else { return }
+            heldAction = nil
+            send(action, down: false)
+            if let e = extraAction { send(e, down: false) }
+        }
+    }
+
     /// Sends a release that is being held back, at once; the delayed one then
     /// finds its token stale and does nothing.
     private func releaseHeldNow() {
@@ -6114,7 +6208,7 @@ struct TouchControlButton: View {
     private func releaseLatch() {
         guard latched else { return }
         latched = false
-        sendAll(down: false)
+        if rapidRunning { stopRapid(immediate: true) } else { sendAll(down: false) }
         LogStore.shared.log("[ctl-latch] off (released) action=\(control.action.label)")
     }
 
@@ -6565,6 +6659,31 @@ struct MappingPanel: View {
                     default: EmptyView()
                     }
                 }
+                if TouchControlButton.rapidEnabled {
+                    switch control.action {
+                    case .key, .mouseLeft, .mouseRight, .mouseMiddle:
+                        optionToggle("Rapid fire (hold repeats)", TouchRapidFire.rate(control.rapid) != nil) { on in
+                            if let i = m.index(of: control.id) { m.controls[i].rapid = on ? TouchRapidFire.defaultRate : nil }
+                        }
+                        if let r = TouchRapidFire.rate(control.rapid) {
+                            HStack {
+                                Text("Presses a second").font(hig ? .subheadline : .system(size: 12))
+                                Slider(value: Binding(get: { r },
+                                                      set: { v in if let i = m.index(of: control.id) { m.controls[i].rapid = v.rounded() } }),
+                                       in: TouchRapidFire.minRate...TouchRapidFire.maxRate, step: 1)
+                                Text("\(Int(r))")
+                                    .font(hig ? .subheadline.monospacedDigit() : .system(size: 12).monospacedDigit())
+                                    .frame(width: 44, alignment: .trailing)
+                            }
+                            .frame(minHeight: hig ? 44 : 0)
+                            Text("Holding the button presses it again and again. With Latch on, one tap starts it and the next tap stops it.")
+                                .font(hig ? .caption : .system(size: 10))
+                                .foregroundStyle(captionStyle)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    default: EmptyView()
+                    }
+                }
                 if MadeiraConfig.flag("MADEIRA_GYRO_BUTTONS"), !control.action.isPad, !control.action.isPadStick,
                    control.action.stickKeys == nil {
                     optionToggle("Gyro button (hold to aim)", control.gyroHold ?? false) { on in
@@ -6586,7 +6705,9 @@ struct MappingPanel: View {
         let gyro = MadeiraConfig.flag("MADEIRA_GYRO_BUTTONS") && !a.isPad && !a.isPadStick && a.stickKeys == nil
         var drag = false
         switch a { case .key, .mouseLeft, .mouseRight, .mouseMiddle: drag = TouchControlButton.dragEnabled; default: break }
-        return style || latch || gyro || drag
+        var rapid = false
+        switch a { case .key, .mouseLeft, .mouseRight, .mouseMiddle: rapid = TouchControlButton.rapidEnabled; default: break }
+        return style || latch || gyro || drag || rapid
     }
 
     private func optionToggle(_ title: String, _ on: Bool, _ set: @escaping (Bool) -> Void) -> some View {

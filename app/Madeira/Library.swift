@@ -6751,6 +6751,11 @@ struct LibraryMetrics: View {
     /// swap file, MB served from the donor pool, the pool's registered size, and the
     /// takes its free-RAM guard refused.
     @State private var swapFileMB = 0
+    /// swap-disk-overlay: MB the swap file really occupies on storage (madeira_swap_disk_mb).
+    /// Shown as "SWAP"; swapFileMB (address space backed by the file) as "SWAP A/S".
+    /// Off line env.MADEIRA_SWAP_DISK_OVERLAY = 0 shows the old single "SWAP" figure.
+    @State private var swapDiskMB = 0
+    private static let swapDiskOverlay = MadeiraConfig.flag("MADEIRA_SWAP_DISK_OVERLAY")
     @State private var donatedMB = 0
     @State private var donorPoolMB = 0
     @State private var donorGuarded = 0
@@ -6802,7 +6807,12 @@ struct LibraryMetrics: View {
         if model.overlayFields.contains("RAM") { result.append(Cell(id: "ram", label: "MB", value: "\(memory)", width: 54)) }
         if model.overlayFields.contains("Swap & donor") && !ObeliskLinuxSession.shared.isGameSession {
             if donorPoolMB > 0 { result.append(Cell(id: "donor", label: "DONOR", value: "\(donatedMB)", width: 54)) }
-            result.append(Cell(id: "swap", label: "SWAP", value: "\(swapFileMB)", width: 54))
+            if Self.swapDiskOverlay {
+                result.append(Cell(id: "swap", label: "SWAP", value: "\(swapDiskMB)", width: 54))
+                result.append(Cell(id: "swapas", label: "SWAP A/S", value: "\(swapFileMB)", width: 62))
+            } else {
+                result.append(Cell(id: "swap", label: "SWAP", value: "\(swapFileMB)", width: 54))
+            }
         }
         if model.overlayFields.contains("Battery"), battery >= 0 { result.append(Cell(id: "bat", label: "BAT", value: "\(battery)%", width: 50)) }
         if model.overlayFields.contains("Thermal") {
@@ -6939,6 +6949,7 @@ struct LibraryMetrics: View {
                     var file: UInt64 = 0, donated: UInt64 = 0, pool: UInt64 = 0, guarded: UInt64 = 0
                     madeira_swap_overlay_stats(&file, &donated, &pool, &guarded)
                     swapFileMB = Int(file); donatedMB = Int(donated); donorPoolMB = Int(pool); donorGuarded = Int(guarded)
+                    if Self.swapDiskOverlay { swapDiskMB = Int(madeira_swap_disk_mb()) }
                 }
                 if model.overlayFields.contains("GPU") && !ObeliskLinuxSession.shared.isGameSession {
                     let busy = madeira_gpu_meter_busy_seconds(), buffers = madeira_gpu_meter_cmdbufs()
@@ -6980,7 +6991,7 @@ struct LibraryMetrics: View {
                 result.append(donorGuarded > 0 ? "Donated \(donatedMB)/\(donorPoolMB) MB (\(donorGuarded) guarded)"
                                                : "Donated \(donatedMB)/\(donorPoolMB) MB")
             }
-            result.append("Swap \(swapFileMB) MB")
+            result.append(Self.swapDiskOverlay ? "Swap \(swapDiskMB) MB (A/S \(swapFileMB) MB)" : "Swap \(swapFileMB) MB")
         }
         if model.overlayFields.contains("Battery"), battery >= 0 { result.append("\(battery)%") }
         if model.overlayFields.contains("Thermal") {

@@ -93,6 +93,7 @@ removed = [
      '4f0e8c7a1b2d43c5a6e7f8091a2b3c4d', '-AUTH_TYPE=exchange'),
     ('-epicenv=Prod -EpicPortal -epicusername=CoolGamer99 -epicuserid=5db9a1c2e3f4 -epiclocale=en', 'CoolGamer99', '-epiclocale=en'),
     ('-epicuserid=5db9a1c2e3f4a5b6 -epiclocale=en', '5db9a1c2e3f4a5b6', '-epiclocale=en'),
+    ('TrackmaniaNext.exe?epicsandboxid=abc&epicuid=5db9a1c2e3f4a5b6&epiclocale=en', '5db9a1c2e3f4a5b6', '&epiclocale=en'),
     ('\t"AccountName"\t\t"cool_gamer"', 'cool_gamer', '"AccountName"'),
     ('\t"PersonaName"\t\t"Cool Gamer Guy"', 'Cool Gamer Guy', '"PersonaName"'),
     ('{"refresh_token": "abc.def.ghi-123", "expires": 3600}', 'abc.def.ghi-123', '"expires": 3600'),

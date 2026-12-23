@@ -5252,6 +5252,9 @@ struct TouchControl: Codable, Identifiable, Equatable {
     /// (touch-rapid) Rapid fire: while held, a key or mouse button is pressed and released this
     /// many times a second (TouchRapidFire). nil = off; old layouts decode.
     var rapid: Double?
+    /// (touch-long-press) Seconds the finger must stay down before the button is held; a shorter
+    /// touch sends one tap when it lifts (TouchLongPress). nil = off; old layouts decode.
+    var longPress: Double?
 }
 
 // MARK: - Rapid fire (pure; also compiled by tests/host/check-touch-rapid.py)
@@ -5929,6 +5932,65 @@ struct TouchControlButton: View {
         guard wasDown else { return }
         if immediate { sendAll(down: false) } else { releaseAfterMinimumHold() }
     }
+    /// (touch-long-press) env.MADEIRA_TOUCH_LONG_PRESS = 0: the delay is not offered and saved ones act as plain buttons.
+    static var longPressEnabled: Bool { MadeiraConfig.flag("MADEIRA_TOUCH_LONG_PRESS", fallback: true) }
+    /// Buttons that can take a delay: keys, mouse buttons, scroll and controller buttons. Not sticks,
+    /// D-pad rollers or the keyboard button.
+    static func canLongPress(_ action: ControlAction) -> Bool {
+        guard longPressEnabled else { return false }
+        switch action {
+        case .key, .mouseLeft, .mouseRight, .mouseMiddle, .scrollUp, .scrollDown: return true
+        case .pad(let name): return TouchPadAction.latchable(name)
+        default: return false
+        }
+    }
+    private var longDelay: Double? { Self.canLongPress(control.action) ? TouchLongPress.delay(control.longPress) : nil }
+    @State private var long = TouchLongPress()
+    /// (touch-long-press) A key or mouse button with a delay. A latched one is let go by the next
+    /// touch at once; otherwise nothing is sent until the delay has passed (hold) or the lift (tap).
+    private func longPress(_ down: Bool, delay: Double) {
+        if down {
+            if latched {
+                latched = false
+                if rapidRunning { stopRapid(immediate: false) } else { sendAll(down: false) }
+                LogStore.shared.log("[ctl-latch] off action=\(control.action.label)")
+                return
+            }
+            let token = long.down()
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                if long.due(token) { startLongHold() }
+            }
+            return
+        }
+        switch long.up() {
+        case .none: break
+        case .tap:
+            pressNow()
+            releaseAfterMinimumHold(max(TouchLongPress.tapHold, Self.minimumHold))
+            LogStore.shared.log("[ctl-long] tap action=\(control.action.label)")
+        case .release:
+            if latched { break }                 // Latch keeps it down until the next touch
+            if rapidRunning { stopRapid(immediate: false) } else { releaseAfterMinimumHold() }
+        }
+    }
+    private func startLongHold() {
+        if m.hapticsEnabled { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        if canLatch, control.latch == true { latched = true }
+        if let r = rapidRate { startRapid(r) } else { pressNow() }
+        LogStore.shared.log("[ctl-long] hold action=\(control.action.label)\(latched ? " latch" : "")")
+    }
+    private func pressNow() {
+        releaseHeldNow()                         // a release still held back from the last tap goes first
+        downAt = CACurrentMediaTime()
+        sendAll(down: true)
+    }
+    /// (touch-long-press) Forgets a touch being timed and lets go of a plain long hold. Called before
+    /// releaseLatch and stopRapid, which let go of a latched or repeating one.
+    private func cancelLong(_ action: ControlAction? = nil) {
+        guard long.cancel(), !latched, !rapidRunning else { return }
+        send(action ?? control.action, down: false)
+        if let e = extraAction { send(e, down: false) }
+    }
     /// (button-drag) Where the finger was at the last drag step, and the fraction of a mouse count not sent yet.
     @State private var dragLast: CGSize?
     @State private var dragCarryX = 0.0
@@ -6098,7 +6160,8 @@ struct TouchControlButton: View {
         .overlay {
             if let action = control.action.padName, !m.editing {
                 TouchPadSurface(control: control.id, action: action,
-                                latch: Self.padLatchEnabled && control.latch == true) { vector, down in
+                                latch: Self.padLatchEnabled && control.latch == true,
+                                longDelay: longDelay) { vector, down in
                     padVector = vector; isDown = down
                 }
             }
@@ -6106,6 +6169,7 @@ struct TouchControlButton: View {
         .onDisappear {
             if control.action.isPad { padVector = .zero; isDown = false }
             GyroTouchGate.shared.set(control.id, false)
+            cancelLong()                 // (touch-long-press) nor one being timed or held
             releaseLatch()
             stopRapid(immediate: true)   // (touch-rapid) nor a repeating one
             releaseHeldNow()             // never leave a key down behind a removed control
@@ -6113,19 +6177,21 @@ struct TouchControlButton: View {
         }
         // The app leaving the foreground or the screen changing must not leave a latched key down.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            releaseLatch(); stopRapid(immediate: true)
+            cancelLong(); releaseLatch(); stopRapid(immediate: true)
         }
-        .onChange(of: screen) { _, _ in releaseLatch(); stopRapid(immediate: true) }
-        .onChange(of: m.editing) { _, _ in releaseLatch(); stopRapid(immediate: true); if control.action.isPad { padVector = .zero; isDown = false } }
+        .onChange(of: screen) { _, _ in cancelLong(); releaseLatch(); stopRapid(immediate: true) }
+        .onChange(of: m.editing) { _, _ in cancelLong(); releaseLatch(); stopRapid(immediate: true); if control.action.isPad { padVector = .zero; isDown = false } }
         .onChange(of: screen) { _, _ in if control.action.isPad { padVector = .zero; isDown = false } }
         .onChange(of: control.action) { old, new in
+            cancelLong(old)
             if rapidRunning {            // (touch-rapid) the old action's repeat ends with it up
                 rapidRunning = false; rapidToken &+= 1; latched = false
                 if rapidPressed { rapidPressed = false; send(old, down: false); if let e = extraAction { send(e, down: false) } }
             } else if latched { latched = false; send(old, down: false); if let e = extraAction { send(e, down: false) } }
             if old.isPad || new.isPad { padVector = .zero; isDown = false }
         }
-        .onChange(of: control.rapid) { _, _ in releaseLatch(); stopRapid(immediate: true) }
+        .onChange(of: control.rapid) { _, _ in cancelLong(); releaseLatch(); stopRapid(immediate: true) }
+        .onChange(of: control.longPress) { _, _ in cancelLong(); releaseLatch(); stopRapid(immediate: true) }
         // A gyro button never stays on behind edit mode or a changed action.
         .onChange(of: m.editing) { _, _ in GyroTouchGate.shared.set(control.id, false) }
         .onChange(of: control.action) { _, _ in GyroTouchGate.shared.set(control.id, false) }
@@ -6236,9 +6302,10 @@ struct TouchControlButton: View {
             scrollToken &+= 1
             if down {
                 send(control.action, down: true)      // one notch a tap
-                scrollRepeat(scrollToken, after: 0.4)
+                scrollRepeat(scrollToken, after: longDelay ?? 0.4)   // (touch-long-press) or the button's own delay
             }
         case .key, .mouseLeft, .mouseRight, .mouseMiddle:
+            if let d = longDelay { longPress(down, delay: d); return }   // (touch-long-press)
             if canLatch, control.latch == true {
                 guard down else { return }         // the lift does nothing; the next tap lets go
                 latched.toggle()
@@ -6297,8 +6364,8 @@ struct TouchControlButton: View {
     }
 
     /// Lets go of the current press once it has been down for `minimumHold`.
-    private func releaseAfterMinimumHold() {
-        let left = Self.minimumHold - (CACurrentMediaTime() - downAt)
+    private func releaseAfterMinimumHold(_ minimum: Double = TouchControlButton.minimumHold) {
+        let left = minimum - (CACurrentMediaTime() - downAt)
         guard left > 0 else { sendAll(down: false); return }
         let token = holdToken &+ 1
         holdToken = token; heldAction = control.action
@@ -6801,6 +6868,7 @@ struct MappingPanel: View {
                     default: EmptyView()
                     }
                 }
+                if TouchControlButton.canLongPress(control.action) { longPressRow }
                 if MadeiraConfig.flag("MADEIRA_GYRO_BUTTONS"), !control.action.isPad, !control.action.isPadStick,
                    control.action.stickKeys == nil {
                     optionToggle("Gyro button (hold to aim)", control.gyroHold ?? false) { on in
@@ -6809,6 +6877,37 @@ struct MappingPanel: View {
                 }
             }
         }
+    }
+
+    /// (touch-long-press) The delay slider; all the way left is Off.
+    @ViewBuilder private var longPressRow: some View {
+        let delay = TouchLongPress.delay(control.longPress)
+        let shown = delay.map { String(format: "%.2f s", $0) } ?? "Off"
+        let scrolls = control.action == .scrollUp || control.action == .scrollDown
+        let note: LocalizedStringKey = scrolls
+            ? "A tap scrolls once. Hold this long and it keeps scrolling."
+            : "A quick tap sends one short press when you lift. Hold this long and it becomes a held press. Latch and Rapid fire start at the long press too."
+        HStack {
+            Text("Long press delay").font(hig ? .subheadline : .system(size: 12))
+            Slider(value: Binding<Double>(get: { delay ?? 0 }, set: { v in setLongPress(v) }),
+                   in: 0...TouchLongPress.maxDelay, step: TouchLongPress.step)
+                .accessibilityLabel("Long press delay")
+                .accessibilityValue(shown)
+            Text(shown)
+                .font(hig ? .subheadline.monospacedDigit() : .system(size: 12).monospacedDigit())
+                .frame(width: 52, alignment: .trailing)
+        }
+        .frame(minHeight: hig ? 44 : 0)
+        if delay != nil {
+            Text(note)
+                .font(hig ? .caption : .system(size: 10))
+                .foregroundStyle(captionStyle)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    private func setLongPress(_ seconds: Double) {
+        guard let i = m.index(of: control.id) else { return }
+        m.controls[i].longPress = TouchLongPress.delay((seconds * 20).rounded() / 20)
     }
 
     /// Whether any option below would show (no empty header when every switch is off).
@@ -6824,7 +6923,7 @@ struct MappingPanel: View {
         switch a { case .key, .mouseLeft, .mouseRight, .mouseMiddle: drag = TouchControlButton.dragEnabled; default: break }
         var rapid = false
         switch a { case .key, .mouseLeft, .mouseRight, .mouseMiddle: rapid = TouchControlButton.rapidEnabled; default: break }
-        return style || latch || gyro || drag || rapid
+        return style || latch || gyro || drag || rapid || TouchControlButton.canLongPress(a)
     }
 
     private func optionToggle(_ title: String, _ on: Bool, _ set: @escaping (Bool) -> Void) -> some View {

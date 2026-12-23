@@ -1013,6 +1013,8 @@ OVERLAY = {
                 "note": "[touch-dpad8] On (default): the Controller list offers '8-way', one round D-pad that also presses diagonals (two D-pad buttons at once) and lets the thumb roll between directions. 0: not offered; saved ones still work."},
     "env.MADEIRA_TOUCH_RAPID": {"category": "Windows, display & input", "title": "Touch controls: Rapid fire on key and mouse buttons", "kind": "bool", "default": "1",
                 "note": "[ctl-rapid] On (default): key and mouse buttons offer 'Rapid fire (hold repeats)' with a presses-a-second slider (2-15): holding the button presses it again and again; with Latch, a tap starts and the next stops. 0: not offered; saved ones act as plain buttons."},
+    "env.MADEIRA_TOUCH_LONG_PRESS": {"category": "Windows, display & input", "title": "Touch controls: Long press delay", "kind": "bool", "default": "1",
+                "note": "[ctl-long] On (default): touch buttons offer a 'Long press delay' slider (Off to 1.5 s): a quick tap sends one short press, holding that long turns it into a held press; Latch and Rapid fire start at the long press. 0: not offered; saved ones act as plain buttons."},
     "env.MADEIRA_BUTTON_DRAG": {"category": "Windows, display & input", "title": "Touch controls: drag with a held button", "kind": "bool", "default": "0",
                 "note": "[ctl-button-drag] Off by default. 1: key and mouse buttons offer 'Drag moves the mouse': hold L or R and slide to drag with it pressed."},
     "env.MADEIRA_BUTTON_SIZE_TOOLS": {"category": "Windows, display & input", "title": "Touch controls: typed size, same size as, duplicate", "kind": "bool", "default": "0",

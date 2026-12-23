@@ -1,0 +1,174 @@
+diff --git a/app/Madeira/ConfigCatalog.generated.swift b/app/Madeira/ConfigCatalog.generated.swift
+index effb09af..e7a2cc6e 100644
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -36,6 +36,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_EXE", title: "Program to start at launch (Windows path or name)", kind: .text, defaultValue: "", category: "App & front end", note: "Pick which exe to run (env var override, default = cube.exe). Set MADEIRA_EXE=hello-x64.exe in env to launch the ARM64EC test path.", choices: [], sources: ["app/Madeira/WineProcessBridge.m"]),
+         ConfigOption(key: "env.MADEIRA_EXIT_REPORT", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Why a session ended by itself (not Quit): the program the app launched exited with a Windows error (wine_crash_exit_status, WineProcessBridge.m). MADEIRA_EXIT_REPORT=0 returns to the library without a message.", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_EXT_PROBE", title: "", kind: .bool, defaultValue: "0", category: "App & front end", note: "MADEIRA_EXT_PROBE=1: at session start the JIT helper extension reports the address space and memory limit its own process gets (ml1310 feasibility probe for extension processes)", choices: [], sources: ["app/Madeira/JITBuiltInHost.swift"]),
++        ConfigOption(key: "env.MADEIRA_EXTERNAL_VERIFY_CACHE", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "The drive check reads the disk, so it runs off the main thread and may reuse a 30 s pass (env.MADEIRA_EXTERNAL_VERIFY_CACHE = 0: the old in-line calls).", choices: [], sources: ["app/Madeira/ExternalDrives.swift", "app/Madeira/SteamOwnedLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_FAST_SERVER_START", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Wine starts as soon as the wineserver has finished starting up (its registry is loaded), normally within tens of milliseconds, instead of after a fixed 2 s pause. 0 restores the fixed pause.", choices: [], sources: ["app/Madeira/ContentView.swift"]),
+         ConfigOption(key: "env.MADEIRA_FRONTEND", title: "", kind: .text, defaultValue: "", category: "App & front end", note: "Which interface Madeira starts with: the library (the default) or the developer interface. The choice is made in either interface, stored in UserDefaults and read once per run, so a change applies at the next start. Without a stored choi...", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_FRONTEND_CONTROLLER", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "", choices: [], sources: ["app/Madeira/Library.swift"]),
+@@ -603,6 +604,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_INSTALL_SKIP_DOTNET", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "0: .NET Framework setups run too", choices: [], sources: ["app/Madeira/DockInstallers.swift"]),
+         ConfigOption(key: "env.MADEIRA_LIBRARY_COLLAPSE", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "MADEIRA_LIBRARY_COLLAPSE=0: the section titles do not collapse.", choices: [], sources: ["app/Madeira/SteamGames.swift"]),
+         ConfigOption(key: "env.MADEIRA_ONBOARDING", title: "First-run Steam setup", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_ONBOARDING = 0` (madeira.cfg or the environment) never opens setup and hides \"Run setup again\". On by default.", choices: [], sources: ["app/Madeira/Onboarding.swift"]),
++        ConfigOption(key: "env.MADEIRA_PARTIAL_ASYNC", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Same answer, read off the main thread: the downloading folder can be on a drive busy with a download (iOS killed Madeira for a main-thread read there, Nov 17). Off with `env.MADEIRA_PARTIAL_ASYNC = 0` (reads in line).", choices: [], sources: ["app/Madeira/SteamOwnedLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_ALLOW_CRASHPAD", title: "Steam web helper: allow its crash reporter", kind: .bool, defaultValue: "0", category: "Steam & Dock", note: "ml2210: 1 (the Steam Big Picture list) lets steamwebhelper.exe start exactly one kind of child, --type=crashpad-handler, with its command line unchanged; without it the 32-bit web helper ends itself at start (crash server failed to launch). Every other --type= child stays refused. Off (default): all are refused.", choices: [], sources: ["build/ntdll-unix/process_ios.c"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_CLOUD", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Whether Steam Cloud saves sync: Settings › Steam Cloud saves, kept in madeira.cfg as env.MADEIRA_STEAM_CLOUD (on unless it is 0; docs/STEAM_CLOUD.md). Turning it back on syncs the installed games at once.", choices: [], sources: ["app/Madeira/SteamGames.swift", "app/Madeira/SteamOwnedLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_CLOUD_AUTO", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_STEAM_CLOUD_AUTO = 0`: compare only; nothing is copied either way without the user asking on the game's page.", choices: [], sources: ["app/Madeira/SteamOwnedLibrary.swift"]),
+diff --git a/app/Madeira/ExternalDrives.swift b/app/Madeira/ExternalDrives.swift
+index 69f5deb5..9c632e85 100644
+--- a/app/Madeira/ExternalDrives.swift
++++ b/app/Madeira/ExternalDrives.swift
+@@ -38,6 +38,14 @@ final class ExternalDrives: ObservableObject {
+     private static var installTarget: String?
+     private static var installMissing: String?
+     private static var opened: [String: (root: URL, identity: String?)] = [:]
++    /// When each opened root last passed validateRoot (a directory read and a
++    /// marker-file read on the drive). A drive busy with a download can take
++    /// seconds to answer, and the Steam cloud check asked on the main thread
++    /// (iOS killed Madeira for that, 0x8BADF00D, Nov 17). Only callers that pass
++    /// `cached: true` (read-only Steam cloud lookups) reuse a pass, for 30 s.
++    /// Off with `env.MADEIRA_EXTERNAL_VERIFY_CACHE = 0`.
++    private static var verifiedAt: [String: Date] = [:]
++    private static let verifyCacheSeconds: TimeInterval = 30
+     private var loadFailure: Error?
+     static var steamLibraries: [String] { lock.lock(); defer { lock.unlock() }; return libraries }
+     /// The library Madeira's Steam downloads go to, or nil for drive_c's own.
+@@ -82,14 +90,20 @@ final class ExternalDrives: ObservableObject {
+         let next = Dictionary(uniqueKeysWithValues: folders.compactMap { folder in
+             mounted[folder.id].map { (folder.name, (root: $0, identity: folder.libraryID)) }
+         })
+-        Self.lock.lock(); Self.opened = next; Self.lock.unlock()
++        Self.lock.lock(); Self.opened = next; Self.verifiedAt = [:]; Self.lock.unlock()
+     }
+ 
+-    static func externalRoot(for relative: String) throws -> (root: URL, identity: String?)? {
++    static func externalRoot(for relative: String, cached: Bool = false) throws -> (root: URL, identity: String?)? {
+         guard let name = driveName(library: relative) else { return nil }
+         lock.lock(); let folder = opened[name]; lock.unlock()
+         guard let folder else { throw ExternalStorageError.unavailable }
++        let cacheOn = cached && MadeiraConfig.flag("MADEIRA_EXTERNAL_VERIFY_CACHE")
++        if cacheOn {
++            lock.lock(); let at = verifiedAt[folder.root.path]; lock.unlock()
++            if let at, Date().timeIntervalSince(at) < verifyCacheSeconds { return folder }
++        }
+         try validateRoot(folder.root, identity: folder.identity)
++        if cacheOn { lock.lock(); verifiedAt[folder.root.path] = Date(); lock.unlock() }
+         return folder
+     }
+ 
+@@ -99,9 +113,9 @@ final class ExternalDrives: ObservableObject {
+         if let identity { try ExternalStorageIdentity.verify(identity, root: root) }
+     }
+ 
+-    static func nativeURL(_ relative: String, write: Bool = false) throws -> URL {
++    static func nativeURL(_ relative: String, write: Bool = false, cached: Bool = false) throws -> URL {
+         _ = try ExternalStoragePath.components(relative)
+-        guard let external = try externalRoot(for: relative) else { return MadeiraDock.drive.appendingPathComponent(relative) }
++        guard let external = try externalRoot(for: relative, cached: cached) else { return MadeiraDock.drive.appendingPathComponent(relative) }
+         if write, try external.root.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly == true {
+             throw CocoaError(.fileWriteVolumeReadOnly)
+         }
+diff --git a/app/Madeira/SteamGames.swift b/app/Madeira/SteamGames.swift
+index f12840ab..525aa72e 100644
+--- a/app/Madeira/SteamGames.swift
++++ b/app/Madeira/SteamGames.swift
+@@ -1157,6 +1157,8 @@ struct SteamGameSheet: View {
+     @Environment(\.dismiss) private var dismiss
+     @State private var freeSpace: Int64?
+     @State private var partial = false
++    /// False until the partial-download check has answered (it runs off the main thread).
++    @State private var partialKnown = false
+     @State private var confirmCancel = false
+     @ObservedObject private var drives = ExternalDrives.shared
+     /// Where a new download goes (Install on); the setting's choice by default.
+@@ -1202,7 +1204,7 @@ struct SteamGameSheet: View {
+                             Picker("Install on", selection: Binding(get: { target ?? steam.library(for: appID) }, set: { target = $0 })) {
+                                 ForEach(choices, id: \.library) { Text($0.name).tag($0.library) }
+                             }
+-                            .disabled(steam.downloads[appID] != nil || partial)
++                            .disabled(steam.downloads[appID] != nil || partial || !partialKnown)
+                         }
+                         if item.installed == nil { SteamGameLanguagePicker(appID: appID) }
+                         if item.installed == nil { SteamBranchPicker(appID: appID) }
+@@ -1244,7 +1246,9 @@ struct SteamGameSheet: View {
+             .navigationTitle("Steam").navigationBarTitleDisplayMode(.inline)
+             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+             .task(id: "\(String(describing: steam.downloads[appID]?.state))\(target ?? "")") {
+-                partial = steam.hasPartialDownload(appID)
++                let found = await steam.hasPartialDownloadAsync(appID)
++                if Task.isCancelled { return }   // a newer run owns the answer
++                partial = found; partialKnown = true
+                 freeSpace = SteamOwnedLibrary.drive.appendingPathComponent(target ?? steam.library(for: appID)).freeSpace
+             }
+             .task(id: appID) { await steam.refreshBranches(appID) }
+@@ -1283,7 +1287,7 @@ struct SteamGameSheet: View {
+         } else if item.owned != nil {
+             Button { steam.install(appID, library: partial ? nil : target) } label: {
+                 steamActionLabel(partial ? "Resume download" : "Install", symbol: "arrow.down.circle.fill")
+-            }.buttonStyle(.borderedProminent).disabled(!steam.signedIn)
++            }.buttonStyle(.borderedProminent).disabled(!steam.signedIn || !partialKnown)
+         }
+     }
+ }
+diff --git a/app/Madeira/SteamOwnedLibrary.swift b/app/Madeira/SteamOwnedLibrary.swift
+index 4dd6b07c..c7de2a83 100644
+--- a/app/Madeira/SteamOwnedLibrary.swift
++++ b/app/Madeira/SteamOwnedLibrary.swift
+@@ -732,8 +732,20 @@ final class SteamOwnedLibrary: ObservableObject {
+         let steamID = session.steamID
+         guard let info = try await fetcher.fetchAppInfo(appID: UInt32(appID)) else { return nil }
+         let drive = Self.drive
+-        let external = try ExternalDrives.externalRoot(for: game.library)
+-        let install = try ExternalDrives.nativeURL(game.library + "/common/" + game.installDir)
++        // The drive check reads the disk, so it runs off the main thread and may
++        // reuse a 30 s pass (env.MADEIRA_EXTERNAL_VERIFY_CACHE = 0: the old in-line calls).
++        let library = game.library, installDir = game.installDir
++        let external: (root: URL, identity: String?)?
++        let install: URL
++        if SteamSignIn.flag("MADEIRA_EXTERNAL_VERIFY_CACHE", default: true) {
++            (external, install) = try await Task.detached(priority: .utility) {
++                (try ExternalDrives.externalRoot(for: library, cached: true),
++                 try ExternalDrives.nativeURL(library + "/common/" + installDir, cached: true))
++            }.value
++        } else {
++            external = try ExternalDrives.externalRoot(for: library)
++            install = try ExternalDrives.nativeURL(library + "/common/" + installDir)
++        }
+         let paths = SteamCloudPaths(
+             drive: drive, userFolder: user.url,
+             installFolder: install,
+@@ -1292,6 +1304,17 @@ final class SteamOwnedLibrary: ObservableObject {
+         DepotDownloader.hasPartialDownload(appID: UInt32(appID), steamApps: steamApps(for: appID))
+     }
+ 
++    /// Same answer, read off the main thread: the downloading folder can be on a
++    /// drive busy with a download (iOS killed Madeira for a main-thread read
++    /// there, Nov 17). Off with `env.MADEIRA_PARTIAL_ASYNC = 0` (reads in line).
++    func hasPartialDownloadAsync(_ appID: Int) async -> Bool {
++        guard SteamSignIn.flag("MADEIRA_PARTIAL_ASYNC", default: true) else { return hasPartialDownload(appID) }
++        let apps = steamApps(for: appID)
++        return await Task.detached(priority: .utility) {
++            DepotDownloader.hasPartialDownload(appID: UInt32(appID), steamApps: apps)
++        }.value
++    }
++
+     /// Installs or updates a game: queues it and starts when nothing else downloads.
+     /// `library` picks where a new download goes; nil keeps the earlier choice
+     /// (or the default from Settings › External drives).
+diff --git a/app/Madeira/SwiftSteam/Content/DepotDownloader.swift b/app/Madeira/SwiftSteam/Content/DepotDownloader.swift
+index 937c3e5d..21d9e9e6 100644
+--- a/app/Madeira/SwiftSteam/Content/DepotDownloader.swift
++++ b/app/Madeira/SwiftSteam/Content/DepotDownloader.swift
+@@ -377,7 +377,7 @@ final class DepotDownloader {
+     }
+ 
+     /// Whether a previous attempt left resumable progress for this app.
+-    static func hasPartialDownload(appID: UInt32, steamApps: URL) -> Bool {
++    nonisolated static func hasPartialDownload(appID: UInt32, steamApps: URL) -> Bool {
+         let dir = steamApps.appendingPathComponent("downloading/\(appID)", isDirectory: true)
+         return ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).contains { $0.hasSuffix(".journal") }
+     }

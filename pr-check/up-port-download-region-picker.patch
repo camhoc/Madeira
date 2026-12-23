@@ -1,0 +1,198 @@
+diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/project.pbxproj
+index cf86a5a9..70c7d118 100644
+--- a/app/Madeira.xcodeproj/project.pbxproj
++++ b/app/Madeira.xcodeproj/project.pbxproj
+@@ -67,6 +67,7 @@
+ 		A1000600 /* SteamInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000600 /* SteamInstall.swift */; };
+ 		A1000609 /* SwiftSteam/Content/ContentDecryptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000609 /* ContentDecryptor.swift */; };
+ 		A100060A /* SwiftSteam/Content/DepotDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060A /* DepotDownloader.swift */; };
++		A1000B01 /* SwiftSteam/Content/SteamDownloadRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000B01 /* SteamDownloadRegion.swift */; };
+ 		A1000660 /* SwiftSteam/Content/SteamLANPeer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000660 /* SteamLANPeer.swift */; };
+ 		A100060B /* SwiftSteam/Content/DepotManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060B /* DepotManifest.swift */; };
+ 		A100060E /* SwiftSteam/Install/AppManifestWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060E /* AppManifestWriter.swift */; };
+@@ -347,6 +348,7 @@
+ 		A2000600 /* SteamInstall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SteamInstall.swift"; sourceTree = "<group>"; };
+ 		A2000609 /* ContentDecryptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/ContentDecryptor.swift"; sourceTree = "<group>"; };
+ 		A200060A /* DepotDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/DepotDownloader.swift"; sourceTree = "<group>"; };
++		A2000B01 /* SteamDownloadRegion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/SteamDownloadRegion.swift"; sourceTree = "<group>"; };
+ 		A2000660 /* SteamLANPeer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/SteamLANPeer.swift"; sourceTree = "<group>"; };
+ 		A200060B /* DepotManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Content/DepotManifest.swift"; sourceTree = "<group>"; };
+ 		A200060E /* AppManifestWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Install/AppManifestWriter.swift"; sourceTree = "<group>"; };
+@@ -676,6 +678,7 @@
+ 				A2000609 /* ContentDecryptor.swift */,
+ 				A200060A /* DepotDownloader.swift */,
+ 				A2000660 /* SteamLANPeer.swift */,
++				A2000B01 /* SteamDownloadRegion.swift */,
+ 				A200060B /* DepotManifest.swift */,
+ 				A200060E /* AppManifestWriter.swift */,
+ 				A200060F /* chunk_zip.c */,
+@@ -1144,6 +1147,7 @@
+ 				A1000609 /* SwiftSteam/Content/ContentDecryptor.swift in Sources */,
+ 				A100060A /* SwiftSteam/Content/DepotDownloader.swift in Sources */,
+ 				A1000660 /* SwiftSteam/Content/SteamLANPeer.swift in Sources */,
++				A1000B01 /* SwiftSteam/Content/SteamDownloadRegion.swift in Sources */,
+ 				A100060B /* SwiftSteam/Content/DepotManifest.swift in Sources */,
+ 				A100060E /* SwiftSteam/Install/AppManifestWriter.swift in Sources */,
+ 				A100060F /* SwiftSteam/chunk_zip.c in Sources */,
+diff --git a/app/Madeira/ConfigCatalog.generated.swift b/app/Madeira/ConfigCatalog.generated.swift
+index effb09af..8b069a5e 100644
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -599,6 +599,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_DOCK_VULKAN_STANDIN", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "0: a Vulkan loader an installer wrote stays in system32", choices: [], sources: ["app/Madeira/DockInstallers.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOTNET_FUSION", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "", choices: [], sources: ["app/Madeira/DockInstallers.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOWNLOAD_NOTIFICATIONS", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Local notifications when a Steam download finishes, fails or pauses while Madeira is in the background (permission asked at the first download). 0: none, and no permission request.", choices: [], sources: ["app/Madeira/SteamDownloadBackground.swift"]),
++        ConfigOption(key: "env.MADEIRA_DOWNLOAD_REGION_PICKER", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "", choices: [], sources: ["app/Madeira/SwiftSteam/Content/SteamDownloadRegion.swift"]),
+         ConfigOption(key: "env.MADEIRA_INSTALL_DEFAULT_KEY", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "The install scripts' programs of a game: its own folder (one level down) and the shared redistributables Steam keeps next to it, and how many scripts were read.", choices: [], sources: ["app/Madeira/DockInstallers.swift"]),
+         ConfigOption(key: "env.MADEIRA_INSTALL_SKIP_DOTNET", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "0: .NET Framework setups run too", choices: [], sources: ["app/Madeira/DockInstallers.swift"]),
+         ConfigOption(key: "env.MADEIRA_LIBRARY_COLLAPSE", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "MADEIRA_LIBRARY_COLLAPSE=0: the section titles do not collapse.", choices: [], sources: ["app/Madeira/SteamGames.swift"]),
+diff --git a/app/Madeira/Onboarding.swift b/app/Madeira/Onboarding.swift
+index f7730447..617f4cc3 100644
+--- a/app/Madeira/Onboarding.swift
++++ b/app/Madeira/Onboarding.swift
+@@ -748,6 +748,8 @@ struct SteamSettingsSection: View {
+     @State private var confirmSignOut = false
+     /// Settings › Steam › Game language (SteamLanguage); "" follows the device.
+     @State private var language = SteamLanguage.chosen ?? ""
++    /// Settings › Steam › Download server (SteamDownloadRegion); 0 is Automatic.
++    @State private var region = SteamDownloadRegion.chosen
+     /// Settings › Steam › Downloads from PCs on this network (SteamLANSetting).
+     @State private var lanOn = SteamLANSetting.enabled
+     /// A fixed PC address; "" finds the PC through Steam.
+@@ -770,6 +772,14 @@ struct SteamSettingsSection: View {
+             }
+             .pickerStyle(.navigationLink)
+             .onChange(of: language) { _, value in SteamLanguage.choose(value.isEmpty ? nil : value) }
++            // (download-region-picker) Off: env.MADEIRA_DOWNLOAD_REGION_PICKER = 0.
++            if SteamDownloadRegion.enabled {
++                Picker("Download server", selection: $region) {
++                    ForEach(SteamDownloadRegion.choices(including: region), id: \.self) { Text(SteamDownloadRegion.title($0)).tag($0) }
++                }
++                .pickerStyle(.navigationLink)
++                .onChange(of: region) { _, value in SteamDownloadRegion.choose(value) }
++            }
+             // Off: no Steam Cloud checks, transfers or prompts before Play (docs/STEAM_CLOUD.md).
+             if SteamOwnedLibrary.enabled {
+                 Toggle("Steam Cloud saves", isOn: $cloud.on)
+diff --git a/app/Madeira/SwiftSteam/Content/DepotDownloader.swift b/app/Madeira/SwiftSteam/Content/DepotDownloader.swift
+index 937c3e5d..5293b944 100644
+--- a/app/Madeira/SwiftSteam/Content/DepotDownloader.swift
++++ b/app/Madeira/SwiftSteam/Content/DepotDownloader.swift
+@@ -1163,7 +1163,8 @@ final class DepotDownloader {
+     private func contentServers(appID: UInt32) async throws -> [String] {
+         var hosts: [String] = []
+         do {
+-            guard let url = URL(string: "https://api.steampowered.com/IContentServerDirectoryService/GetServersForSteamPipe/v1/?cell_id=\(session.cellID)&max_servers=20") else {
++            let cell = SteamDownloadRegion.cell(signedIn: session.cellID)   // Settings › Steam › Download server
++            guard let url = URL(string: "https://api.steampowered.com/IContentServerDirectoryService/GetServersForSteamPipe/v1/?cell_id=\(cell)&max_servers=20") else {
+                 throw SteamError.chunkDownloadFailed("Bad content directory URL")
+             }
+             let (data, response) = try await Self.http.data(from: url)
+diff --git a/app/Madeira/SwiftSteam/Content/SteamDownloadRegion.swift b/app/Madeira/SwiftSteam/Content/SteamDownloadRegion.swift
+new file mode 100644
+index 00000000..fbeba158
+--- /dev/null
++++ b/app/Madeira/SwiftSteam/Content/SteamDownloadRegion.swift
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright 2026 Madeira contributors
++// Madeira Converter Exception: see LICENSE-EXCEPTION.md
++//
++import Foundation
++
++/// Settings › Steam › Download server (download-region-picker).
++///
++/// Madeira's own Steam downloader asks Steam's content directory
++/// (IContentServerDirectoryService/GetServersForSteamPipe) for servers near a
++/// "cell id". Steam normally picks the cell from the sign-in. This lets the
++/// person pick a region instead; Automatic keeps Steam's choice.
++///
++/// The choice is stored in the same key DepotDownloader.contentServers already
++/// asks for (cell(signedIn:)), env.MADEIRA_STEAM_CELL_ID in madeira.cfg.
++/// Cell ids are Valve's own; the list is the set known to exist (Steam's
++/// Download Region menu shows more names than there are cells). Off switch:
++/// env.MADEIRA_DOWNLOAD_REGION_PICKER = 0 hides the row (a cell id already in
++/// madeira.cfg keeps working either way).
++enum SteamDownloadRegion {
++    struct Region { let cell: UInt32; let name: String }
++
++    static let key = "env.MADEIRA_STEAM_CELL_ID"
++
++    /// Cell ids Valve's content directory is known to serve, by city.
++    static let all: [Region] = [
++        Region(cell: 1, name: "Chicago"), Region(cell: 4, name: "London"), Region(cell: 5, name: "Frankfurt"),
++        Region(cell: 14, name: "Paris"), Region(cell: 15, name: "Amsterdam"), Region(cell: 25, name: "São Paulo"),
++        Region(cell: 31, name: "Seattle"), Region(cell: 32, name: "Japan"), Region(cell: 33, name: "Hong Kong"),
++        Region(cell: 35, name: "Singapore"), Region(cell: 38, name: "Poland"), Region(cell: 40, name: "Madrid"),
++        Region(cell: 50, name: "Atlanta"), Region(cell: 52, name: "Sydney"), Region(cell: 63, name: "Washington, DC"),
++        Region(cell: 64, name: "Los Angeles"), Region(cell: 65, name: "Dallas–Fort Worth"), Region(cell: 66, name: "Stockholm"),
++        Region(cell: 92, name: "Vienna"),
++    ]
++
++    static var enabled: Bool { MadeiraConfig.flag("MADEIRA_DOWNLOAD_REGION_PICKER") }
++
++    /// The cell id in madeira.cfg, or 0 for Automatic.
++    static var chosen: UInt32 {
++        guard let raw = MadeiraConfig.get(key), let v = UInt32(raw.trimmingCharacters(in: .whitespaces)) else { return 0 }
++        return v
++    }
++
++    /// The cell the downloader asks for: the chosen one, else the one Steam picked from the sign-in.
++    static func cell(signedIn: UInt32) -> UInt32 {
++        guard chosen != 0 else { return signedIn }
++        SteamLog.event("[steam-cdn] cell id override \(chosen) (signed in as \(signedIn))")
++        return chosen
++    }
++
++    static func choose(_ cell: UInt32) {
++        MadeiraConfig.set(key, cell == 0 ? nil : String(cell))
++        SteamLog.event("[steam-cdn] download region set to \(cell == 0 ? "Automatic" : (all.first { $0.cell == cell }?.name ?? "cell \(cell)")) (cell \(cell))")
++    }
++
++    /// Picker values: 0 (Automatic), the known cells, and a cell already in madeira.cfg that is not on the list.
++    static func choices(including current: UInt32) -> [UInt32] {
++        var out: [UInt32] = [0] + all.map { $0.cell }
++        if current != 0, !out.contains(current) { out.append(current) }
++        return out
++    }
++
++    static func title(_ cell: UInt32) -> String {
++        if cell == 0 { return "Automatic" }
++        return all.first { $0.cell == cell }?.name ?? "Custom (cell \(cell))"
++    }
++}
+diff --git a/tests/host/check-steam-library.py b/tests/host/check-steam-library.py
+index f153ca41..61f51c65 100644
+--- a/tests/host/check-steam-library.py
++++ b/tests/host/check-steam-library.py
+@@ -552,6 +552,7 @@ enum SteamSignIn {
+ nonisolated(unsafe) var configValues: [String: String] = ["env.MADEIRA_STEAM_LANGUAGE": "english"]
+ enum MadeiraConfig {
+     static func get(_ key: String) -> String? { configValues[key] }
++    static func flag(_ name: String, fallback: Bool = true) -> Bool { configValues["env.\(name)"].map { $0 != "0" } ?? fallback }
+     @discardableResult static func set(_ key: String, _ value: String?) -> Bool { configValues[key] = value; return true }
+ }
+ enum SteamRuntimeFiles {
+@@ -1271,7 +1272,7 @@ try:
+     (work / 'downloader.swift').write_text(downloader_host)
+     production = [steam / 'Proto/SteamProtoMessages.swift', steam / 'Core/SteamError.swift', steam / 'Core/SteamProtocol.swift',
+                   steam / 'Core/SteamMessageCodec.swift', steam / 'Core/SteamCMSession.swift',
+-                  steam / 'Content/ContentDecryptor.swift', steam / 'Content/DepotManifest.swift', steam / 'Content/SteamLANPeer.swift',
++                  steam / 'Content/ContentDecryptor.swift', steam / 'Content/DepotManifest.swift', steam / 'Content/SteamLANPeer.swift', steam / 'Content/SteamDownloadRegion.swift',
+                   steam / 'Library/SteamAppInfo.swift', steam / 'Library/SteamLibraryFetcher.swift',
+                   steam / 'Install/AppManifestWriter.swift', app / 'SteamInstall.swift', app / 'SteamKeyValues.swift', app / 'ExternalStorage.swift']
+     exe = work / 'check'
+diff --git a/tests/host/check-steam-signin-native.py b/tests/host/check-steam-signin-native.py
+index be9ca489..f80e83c1 100644
+--- a/tests/host/check-steam-signin-native.py
++++ b/tests/host/check-steam-signin-native.py
+@@ -60,7 +60,8 @@ signin_files = {'SteamSignIn.swift', 'SteamSignInView.swift', 'SteamAuthAPI.swif
+ # The owned library and downloads (docs/STEAM_LIBRARY.md). SteamError and SteamProtoMessages are shared.
+ library_files = {'CMServerList.swift', 'LicenseListBox.swift', 'SteamCMSession.swift', 'SteamConnection.swift', 'SteamMessageCodec.swift',
+                  'SteamProtocol.swift', 'SteamSession.swift', 'ContentDecryptor.swift', 'DepotDownloader.swift',
+-                 'DepotManifest.swift', 'SteamLANPeer.swift', 'SteamAppInfo.swift', 'SteamLibraryFetcher.swift', 'AppManifestWriter.swift'}
++                 'DepotManifest.swift', 'SteamLANPeer.swift', 'SteamAppInfo.swift', 'SteamLibraryFetcher.swift', 'AppManifestWriter.swift',
++                 'SteamDownloadRegion.swift'}
+ shared_files = {'SteamError.swift', 'SteamProtoMessages.swift'}
+ require(signin_files <= {f.name for f in files} <= signin_files | library_files,
+         'SwiftSteam holds the sign-in files and, besides them, only the library files (check-steam-library.py lists those)')

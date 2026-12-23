@@ -1,0 +1,617 @@
+diff --git a/app/Madeira/ConfigCatalog.generated.swift b/app/Madeira/ConfigCatalog.generated.swift
+index effb09af..65cb001a 100644
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -53,7 +53,9 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_LAUNCH_FLOOD", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "0: the starting screen fades in without growing out of the Play button", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_LAUNCH_WIDE", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "0: the starting screen is one centred column in landscape too", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_LIBRARY_AMBIENT", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "The library's ambient light: a glow behind every grid card that has reported its frame (only the cards the lazy grids have built). MADEIRA_LIBRARY_AMBIENT=0 turns it off.", choices: [], sources: ["app/Madeira/Library.swift"]),
++        ConfigOption(key: "env.MADEIRA_LIBRARY_COVER_CACHE", title: "Library covers from the cover cache", kind: .bool, defaultValue: "1", category: "App & front end", note: "On by default: the SwiftUI cards (list layouts, the original grid, the GOG, itch.io, Epic Games and EA sections) take their covers from the zoomable grid's cover cache: downsampled off the main thread, kept in memory and on disk, so a big library scrolls without covers popping in again. 0: AsyncImage, as before. Read at app start.", choices: [], sources: ["app/Madeira/LibraryCoverCache.swift"]),
+         ConfigOption(key: "env.MADEIRA_LIBRARY_HIDE_ENDED_DESKTOP", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "", choices: [], sources: ["app/Madeira/Library.swift"]),
++        ConfigOption(key: "env.MADEIRA_LIBRARY_INFO", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Settings' status line, at its far right (after JIT, Memory+ and Ready to play, in Ready to play's font): the installed Madeira (BuildStamp) and the free space on the drive games go to. Players asked for both in an easy place; Cameron wan...", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_LIBRARY_TABS", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "The library's store tabs: with Group by Platform, a segmented control at the top of the page shows one store's section at a time (Steam, the games you added, GOG, itch.io, Epic Games, EA app) or All of them. Only the sections the page wo...", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_LIQUID_METAL", title: "", kind: .bool, defaultValue: "0", category: "App & front end", note: "Whether the app's liquid metal is on: Settings › Appearance › Liquid metal, kept in madeira.cfg as env.MADEIRA_LIQUID_METAL (off, plain Liquid Glass, unless it is 1). It covers the Desktop button's fill (LiquidMetalFill) and the bars' gl...", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_LOG_VIA_STDERR", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Once Wine points stderr at madeira-log.txt, the app's own log lines are written through stderr too (appendToFile); 0 keeps a per-call file handle.", choices: [], sources: ["app/Madeira/LogStore.swift"]),
+diff --git a/app/Madeira/EAGames.swift b/app/Madeira/EAGames.swift
+index 1c83f45b..79b9e9bb 100644
+--- a/app/Madeira/EAGames.swift
++++ b/app/Madeira/EAGames.swift
+@@ -87,7 +87,7 @@ struct EAGamesSection: View {
+                 }
+                 if ea.signedIn && !others.isEmpty {
+                     Button {
+-                        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.2)) { showUninstalled.toggle() }
++                        var instant = Transaction(); instant.disablesAnimations = true; withTransaction(instant) { showUninstalled.toggle() }   // at once (Cameron, Nov 7)
+                     } label: {
+                         HStack {
+                             Text("Not installed").font(.headline)
+@@ -178,6 +178,9 @@ struct EAGameArtwork: View {
+     var body: some View {
+         if let entry = library.entries.first(where: { $0.eaOfferID == item.id }), entry.coverFile != nil {
+             LibraryArtwork(entry: entry)
++        } else if LibraryCachedArtwork.enabled {
++            // Downsampled, kept in memory and on disk (LibraryCoverCache.swift).
++            LibraryCachedArtwork(source: .store("ea", "\(item.id)", item.cover))
+         } else {
+             GeometryReader { geometry in
+                 ZStack {
+diff --git a/app/Madeira/EpicGames.swift b/app/Madeira/EpicGames.swift
+index f1905202..86786b79 100644
+--- a/app/Madeira/EpicGames.swift
++++ b/app/Madeira/EpicGames.swift
+@@ -90,7 +90,7 @@ struct EpicGamesSection: View {
+                 }
+                 if epic.signedIn && !others.isEmpty {
+                     Button {
+-                        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.2)) { showUninstalled.toggle() }
++                        var instant = Transaction(); instant.disablesAnimations = true; withTransaction(instant) { showUninstalled.toggle() }   // at once (Cameron, Nov 7)
+                     } label: {
+                         HStack {
+                             Text("Not installed").font(.headline)
+@@ -181,6 +181,9 @@ struct EpicGameArtwork: View {
+     var body: some View {
+         if let entry = library.entries.first(where: { $0.epicAppName == item.id }), entry.coverFile != nil {
+             LibraryArtwork(entry: entry)
++        } else if LibraryCachedArtwork.enabled {
++            // Downsampled, kept in memory and on disk (LibraryCoverCache.swift).
++            LibraryCachedArtwork(source: .store("epic", "\(item.id)", item.cover))
+         } else {
+             GeometryReader { geometry in
+                 ZStack {
+diff --git a/app/Madeira/GOGGames.swift b/app/Madeira/GOGGames.swift
+index 6f4eb9f8..9f66f6c8 100644
+--- a/app/Madeira/GOGGames.swift
++++ b/app/Madeira/GOGGames.swift
+@@ -89,7 +89,7 @@ struct GOGGamesSection: View {
+                 }
+                 if gog.signedIn && !others.isEmpty {
+                     Button {
+-                        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.2)) { showUninstalled.toggle() }
++                        var instant = Transaction(); instant.disablesAnimations = true; withTransaction(instant) { showUninstalled.toggle() }   // at once (Cameron, Nov 7)
+                     } label: {
+                         HStack {
+                             Text("Not installed").font(.headline)
+@@ -180,6 +180,9 @@ struct GOGGameArtwork: View {
+     var body: some View {
+         if let entry = library.entries.first(where: { $0.gogProductID == item.id }), entry.coverFile != nil {
+             LibraryArtwork(entry: entry)
++        } else if LibraryCachedArtwork.enabled {
++            // Downsampled, kept in memory and on disk (LibraryCoverCache.swift).
++            LibraryCachedArtwork(source: .store("gog", "\(item.id)", item.cover))
+         } else {
+             GeometryReader { geometry in
+                 ZStack {
+diff --git a/app/Madeira/ItchGames.swift b/app/Madeira/ItchGames.swift
+index 6de57db9..43ba4019 100644
+--- a/app/Madeira/ItchGames.swift
++++ b/app/Madeira/ItchGames.swift
+@@ -108,7 +108,7 @@ struct ItchGamesSection: View {
+                 }
+                 if itch.signedIn && !others.isEmpty {
+                     Button {
+-                        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.2)) { showUninstalled.toggle() }
++                        var instant = Transaction(); instant.disablesAnimations = true; withTransaction(instant) { showUninstalled.toggle() }   // at once (Cameron, Nov 7)
+                     } label: {
+                         HStack {
+                             Text("Not installed").font(.headline)
+@@ -185,6 +185,9 @@ struct ItchGameArtwork: View {
+     var body: some View {
+         if let entry = library.entries.first(where: { $0.itchGameID == item.id }), entry.coverFile != nil {
+             LibraryArtwork(entry: entry)
++        } else if LibraryCachedArtwork.enabled {
++            // Downsampled, kept in memory and on disk (LibraryCoverCache.swift).
++            LibraryCachedArtwork(source: .store("itch", "\(item.id)", item.cover))
+         } else {
+             GeometryReader { geometry in
+                 ZStack {
+diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
+index 651c0d25..d66aef48 100644
+--- a/app/Madeira/Library.swift
++++ b/app/Madeira/Library.swift
+@@ -2361,6 +2361,15 @@ struct LibraryArtwork: View {
+     let entry: LibraryEntry
+     var backdrop = false
+     var body: some View {
++        // A card's cover from the cache (LibraryCoverCache.swift): the cover file was decoded at full size on the main thread
++        // every time the card drew. The backdrop (Game details) stays as it was.
++        if !backdrop, LibraryCachedArtwork.enabled, let source = LibraryCoverCache.Source.entry(entry) {
++            LibraryCachedArtwork(source: source, glyph: entry.desktop == true ? "desktopcomputer" : "gamecontroller.fill")
++        } else {
++            plain
++        }
++    }
++    private var plain: some View {
+         GeometryReader { geometry in
+         ZStack {
+             Color(uiColor: .secondarySystemFill)
+@@ -2875,6 +2884,38 @@ struct LibraryBadges: View {
+     }
+ }
+ 
++/// Settings' status line, at its far right (after JIT, Memory+ and Ready to play, in Ready to
++/// play's font): the installed Madeira (BuildStamp) and the free space on the drive games go to.
++/// Players asked for both in an easy place; Cameron wanted them here rather than on the library
++/// page (Wave 7). Read when Settings appears and every 30 s. env.MADEIRA_LIBRARY_INFO = 0 hides it.
++struct LibraryInfoLine: View {
++    @State private var free: Int64?
++    let ticks = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
++    static let shown = MadeiraConfig.flag("MADEIRA_LIBRARY_INFO")
++    static func freeText(_ bytes: Int64?) -> String? {
++        guard let bytes, bytes >= 0 else { return nil }
++        return String(format: L("%@ free"), ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
++    }
++    var body: some View {
++        if Self.shown {
++            VStack(alignment: .trailing, spacing: 1) {
++                Text(verbatim: "Madeira \(BuildStamp.text)").lineLimit(1).minimumScaleFactor(0.7)
++                if let text = Self.freeText(free) { Text(text).lineLimit(1) }
++            }
++            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
++            .accessibilityElement(children: .combine)
++            .onAppear { update() }.onReceive(ticks) { _ in update() }
++        }
++    }
++    private func update() {
++        let drive = LibraryModel.drive
++        DispatchQueue.global(qos: .utility).async {
++            let bytes = drive.freeSpace
++            DispatchQueue.main.async { free = bytes }
++        }
++    }
++}
++
+ /// JIT and Memory+ at the top of Settings, each with a green check or a red cross (the
+ /// developer interface's badges), and "Ready to play" beside them once both are there.
+ /// Checked every 2 s.
+@@ -2891,6 +2932,9 @@ struct LibraryStatus: View {
+                     Text("Ready to play").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                         .padding(.leading, 4)
+                 }
++                // The build and the free space, at the line's far right (settings-info-right).
++                Spacer(minLength: 8)
++                LibraryInfoLine()
+             }
+             if !memory {
+                 Text("Memory+ requires the Increased Memory Limit entitlement in this signed copy of Madeira. Enabling JIT does not grant it. Check that your signing tool enables this capability for Madeira, then sign and install the updated app without deleting your existing installation.")
+@@ -2925,7 +2969,9 @@ struct LibrarySectionHeader<Trailing: View>: View {
+         if let collapsed {
+             HStack(alignment: .firstTextBaseline) {
+                 Button {
+-                    withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.2)) { collapsed.wrappedValue.toggle() }
++                    // At once (Cameron, Nov 7: "Yes, instant").
++                    var instant = Transaction(); instant.disablesAnimations = true
++                    withTransaction(instant) { collapsed.wrappedValue.toggle() }
+                 } label: {
+                     HStack(alignment: .firstTextBaseline, spacing: 8) {
+                         Text(title).font(.title2.bold())
+@@ -3004,7 +3050,7 @@ struct LibraryStoreTabBar: View {
+ 
+     private var picked: Binding<LibraryStoreTab> {
+         Binding(get: { LibraryStoreTab.current(selection, in: tabs) },
+-                set: { tab in withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.2)) { selection = tab.rawValue } })
++                set: { tab in var instant = Transaction(); instant.disablesAnimations = true; withTransaction(instant) { selection = tab.rawValue } })
+     }
+ 
+     var body: some View {
+@@ -3646,23 +3692,6 @@ struct LibraryView: View {
+                                       part: .installed, open: { selected = $0 })
+                 }
+                 if SteamGamesSection.shown {
+-                    if tab.shows(.other) {
+-                        VStack(alignment: .leading, spacing: 14) {
+-                            // Games are added with the + in the navigation bar.
+-                            LibrarySectionHeader(title: L("Other games"), count: entries.count,
+-                                                 collapsed: SteamGamesSection.collapsible ? $hideOthers : nil) { EmptyView() }
+-                            if hideOthers && SteamGamesSection.collapsible {
+-                                EmptyView()
+-                            } else if entries.isEmpty {
+-                                Text(search.isEmpty
+-                                     ? L("Copy a game's folder into Madeira › wine › drive_c with the Files app, then tap + and choose its .exe.")
+-                                     : L("No other games match your search."))
+-                                    .foregroundStyle(.secondary)
+-                            } else {
+-                                cells(entries, width: viewport.size.width)
+-                            }
+-                        }
+-                    }
+                     if MadeiraDock.enabled && tab.shows(.steam) {
+                         SteamGamesSection(search: search, layout: layout, sort: sort, width: viewport.size.width,
+                                           part: steamFirst ? .notInstalled : .all, open: { selected = $0 })
+@@ -3693,6 +3722,25 @@ struct LibraryView: View {
+                 if EALibrary.enabled && tab.shows(.ea) {
+                     EAGamesSection(search: search, layout: layout, width: viewport.size.width, open: { selected = $0 })
+                 }
++                // The games you added, last (other-games-last): below Steam's Not installed and the stores' sections
++                // (Cameron, Nov 7). Without the Steam section they stay where they were, as the page's own grid.
++                if SteamGamesSection.shown && tab.shows(.other) {
++                    VStack(alignment: .leading, spacing: 14) {
++                        // Games are added with the + in the navigation bar.
++                        LibrarySectionHeader(title: L("Other games"), count: entries.count,
++                                             collapsed: SteamGamesSection.collapsible ? $hideOthers : nil) { EmptyView() }
++                        if hideOthers && SteamGamesSection.collapsible {
++                            EmptyView()
++                        } else if entries.isEmpty {
++                            Text(search.isEmpty
++                                 ? L("Copy a game's folder into Madeira › wine › drive_c with the Files app, then tap + and choose its .exe.")
++                                 : L("No other games match your search."))
++                                .foregroundStyle(.secondary)
++                        } else {
++                            cells(entries, width: viewport.size.width)
++                        }
++                    }
++                }
+                 }
+             }
+             // Ambient light behind the grid cards, in the content's own space so it scrolls with them.
+diff --git a/app/Madeira/LibraryCoverCache.swift b/app/Madeira/LibraryCoverCache.swift
+index 835698f0..95844b4a 100644
+--- a/app/Madeira/LibraryCoverCache.swift
++++ b/app/Madeira/LibraryCoverCache.swift
+@@ -193,6 +193,26 @@ final class LibraryCoverCache {
+         for key in keys { if let job = loading[key], job.lane == .ahead, job.cancelable { cancel(job) } }
+     }
+ 
++    /// A SwiftUI card scrolled away before its cover landed (LibraryCachedArtwork): its request stops holding a place ahead
++    /// of the cards now on screen. A view's requests are high priority and were never dropped, so a fast scroll through a big
++    /// library queued every card it passed, the cards it stopped on waited behind them, and the backlog of decodes and
++    /// downloads made the page lag (Cameron, Wave 7). A load already decoding, or one a zoom asked to reconsider, finishes.
++    /// (cover-withdraw)
++    func withdraw(_ source: Source) {
++        guard let job = loading[source.key], job.lane == .demand, !job.reconsider, !job.decodingDownload,
++              !(job.op?.isExecuting ?? false) else { return }
++        job.demanded = false
++        if job.cancelable { cancel(job) }
++    }
++
++    /// The SwiftUI cards (LibraryCachedArtwork) keep about `cards` covers of `pixelWidth` resident, so scrolling back finds
++    /// them in memory instead of decoding them again; never below what the zoomable grid set, never above the ceiling.
++    func keepAtLeast(cards: Int, pixelWidth: Int) {
++        let bucket = Self.bucket(pixelWidth)
++        let bytes = min(Self.budgetCeiling, bucket * bucket * 3 / 2 * 4 * cards)
++        if bytes > budgetBytes { setBudget(bytes) }
++    }
++
+     func dropIdle() {
+         prefetchQueue = []
+         let idle = loading.values.filter { $0.lane == .demand && $0.priority == .veryLow && $0.cancelable }
+@@ -629,3 +649,63 @@ extension LibraryCoverCache.Source {
+         return (url, "file-\(leaf)-\(Int(time * 1000))")
+     }
+ }
++
++// MARK: - SwiftUI cards
++
++/// A cover for the SwiftUI cards (the list layouts, the original grid, and the GOG, itch.io, Epic Games and EA sections, which
++/// the zoomable grid also draws in SwiftUI). They used AsyncImage: every card decoded the full-size image on the main thread,
++/// nothing was kept on disk, and a card that scrolled away fetched its cover again when it came back, so a big library
++/// stuttered and covers kept popping in. This asks LibraryCoverCache instead: a downsampled bitmap at the card's pixel width
++/// (decoded off the main thread), resident in memory under its budget and kept on disk, and the best size already resident
++/// while the exact one loads. env.MADEIRA_LIBRARY_COVER_CACHE = 0 keeps AsyncImage.
++struct LibraryCachedArtwork: View {
++    let source: LibraryCoverCache.Source?
++    /// The glyph while there is no cover (nil: none, as for a not-downloaded Steam game, whose card draws its own).
++    var glyph: String? = "gamecontroller.fill"
++    @Environment(\.displayScale) private var scale
++    @State private var image: UIImage?
++    @State private var shownKey: String?
++
++    static let enabled = MadeiraConfig.flag("MADEIRA_LIBRARY_COVER_CACHE")
++
++    var body: some View {
++        GeometryReader { geometry in
++            let pixels = Int((geometry.size.width * scale).rounded(.up))
++            ZStack {
++                Color(uiColor: .secondarySystemFill)
++                if let image, shownKey == source?.variant {
++                    Image(uiImage: image).resizable().scaledToFill()
++                        .frame(width: geometry.size.width, height: geometry.size.height).clipped()
++                } else if let glyph {
++                    Image(systemName: glyph).font(.largeTitle).foregroundStyle(.secondary)
++                }
++            }
++            .frame(width: geometry.size.width, height: geometry.size.height).clipped()
++            .onAppear { refresh(pixels) }
++            // Off screen before its cover landed: the request gives way to the cards now on screen (cover-withdraw).
++            .onDisappear { if let source, shownKey != source.variant { LibraryCoverCache.shared.withdraw(source) } }
++            .onChange(of: pixels) { _, now in refresh(now) }
++            .onChange(of: source?.variant) { _, _ in refresh(pixels) }
++            .onReceive(LibraryCoverCache.shared.updates) { key in if key == source?.variant { refresh(pixels) } }
++        }
++        .accessibilityHidden(true)
++    }
++
++    private func refresh(_ pixels: Int) {
++        guard let source, pixels > 0 else { image = nil; shownKey = nil; return }
++        LibraryCoverCache.shared.keepAtLeast(cards: 150, pixelWidth: pixels)
++        if let found = LibraryCoverCache.shared.image(for: source, pixelWidth: pixels) {
++            image = found.image; shownKey = source.variant
++        } else if shownKey != source.variant {
++            image = nil; shownKey = nil
++        }
++    }
++}
++
++extension LibraryCoverCache.Source {
++    /// A store's own cover (GOG, itch.io, Epic Games, EA), keyed by store and game.
++    static func store(_ store: String, _ id: String, _ url: URL?) -> Self? {
++        guard let url else { return nil }
++        return Self(key: "\(store)-\(id)", urls: [url])
++    }
++}
+diff --git a/app/Madeira/Localizable.xcstrings b/app/Madeira/Localizable.xcstrings
+index 25536bad..07fcaa09 100644
+--- a/app/Madeira/Localizable.xcstrings
++++ b/app/Madeira/Localizable.xcstrings
+@@ -16681,6 +16681,46 @@
+         }
+       }
+     },
++    "%@ free": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "%1$@ frei"
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "%1$@ libres"
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "%1$@ 남음"
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "%1$@ livres"
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Свободно: %1$@"
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "可用 %1$@"
++          }
++        }
++      }
++    },
+     "Pair Again": {
+       "localizations": {
+         "de": {
+diff --git a/app/Madeira/SteamGames.swift b/app/Madeira/SteamGames.swift
+index f12840ab..47880080 100644
+--- a/app/Madeira/SteamGames.swift
++++ b/app/Madeira/SteamGames.swift
+@@ -586,7 +586,7 @@ struct SteamGamesSection: View {
+                     }
+                     if part != .installed && signedIn && !groups.notInstalled.isEmpty {
+                         Button {
+-                            withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.2)) { showUninstalled.toggle() }
++                            var instant = Transaction(); instant.disablesAnimations = true; withTransaction(instant) { showUninstalled.toggle() }   // at once (Cameron, Nov 7)
+                         } label: {
+                             HStack {
+                                 Text("Not installed").font(.headline)
+@@ -682,6 +682,21 @@ struct SteamGameArtwork: View {
+     @State private var index = 0
+ 
+     var body: some View {
++        if LibraryCachedArtwork.enabled {
++            // The cache's copy, the blur spot baked in for a not-downloaded game as the zoomable grid draws it (LibraryCoverCache.swift).
++            LibraryCachedArtwork(source: cachedSource, glyph: notDownloaded ? nil : "gamecontroller.fill")
++        } else {
++            asyncArtwork
++        }
++    }
++
++    private var cachedSource: LibraryCoverCache.Source {
++        var source = LibraryCoverCache.Source.steam(appID)
++        source.spot = notDownloaded
++        return source
++    }
++
++    @ViewBuilder private var asyncArtwork: some View {
+         let urls = SteamGamesRules.artwork(appID: appID) { steam.game($0) }
+         GeometryReader { geometry in
+             ZStack {
+diff --git a/build/tools/gen-config-catalog.py b/build/tools/gen-config-catalog.py
+index 928bc678..a8cc15c5 100644
+--- a/build/tools/gen-config-catalog.py
++++ b/build/tools/gen-config-catalog.py
+@@ -46,6 +46,11 @@ INT_READERS = {"madeira_cfg_int", "mad_cfg_int_pe"}
+ # "choices" are (value, label); the empty value means "remove the key".
+ OVERLAY = {
+     # Madeira in the background (app/Madeira/BackgroundRun.swift, build/ntdll-unix/audio_null_ios.c).
++    "env.MADEIRA_LIBRARY_COVER_CACHE": {"category": "App & front end", "title": "Library covers from the cover cache", "kind": "bool", "default": "1",
++                "note": "On by default: the SwiftUI cards (list layouts, the original grid, the GOG, itch.io, Epic Games and EA "
++                        "sections) take their covers from the zoomable grid's cover cache: downsampled off the main thread, kept "
++                        "in memory and on disk, so a big library scrolls without covers popping in again. 0: AsyncImage, as before. "
++                        "Read at app start."},
+     "background-run": {"category": "App & front end", "title": "Keep a game running in the background (minutes)",
+                 "kind": "int", "default": "10", "sources": ["app/Madeira/BackgroundRun.swift"],
+                 "note": "Minutes a running game keeps going after you switch apps or lock the screen, so a long load "
+diff --git a/tests/host/check-library-cover-cache.py b/tests/host/check-library-cover-cache.py
+new file mode 100644
+index 00000000..51b5f57b
+--- /dev/null
++++ b/tests/host/check-library-cover-cache.py
+@@ -0,0 +1,68 @@
++#!/usr/bin/env python3
++"""The SwiftUI cards take their covers from LibraryCoverCache (LibraryCachedArtwork), not AsyncImage. A big
++library (370 Steam games) stuttered and covers kept popping in: AsyncImage decoded every full-size cover on the main
++thread, kept nothing on disk and fetched a cover again when its card scrolled back. Read from the sources.
++
++1. LibraryCachedArtwork asks the cache at the card's pixel width, redraws when its key lands, and keeps the shown
++   bitmap only for its own key (a reused card never shows another game's cover).
++2. The Steam, GOG, itch.io, Epic Games and EA artwork views and LibraryArtwork (cards, not the backdrop) use it while
++   env.MADEIRA_LIBRARY_COVER_CACHE is on; AsyncImage stays as the fallback.
++3. A not-downloaded Steam card gets the cache's baked blur spot (Source.spot), not three live blurred copies.
++"""
++from pathlib import Path
++import sys
++
++root = Path(__file__).resolve().parents[2]
++app = root / "app/Madeira"
++cache = (app / "LibraryCoverCache.swift").read_text(encoding="utf-8")
++steam = (app / "SteamGames.swift").read_text(encoding="utf-8")
++lib = (app / "Library.swift").read_text(encoding="utf-8")
++cat = (app / "ConfigCatalog.generated.swift").read_text(encoding="utf-8")
++ok = True
++
++
++def check(what, cond):
++    global ok
++    print(("ok   " if cond else "FAIL ") + what)
++    ok &= bool(cond)
++
++
++start = cache.index("struct LibraryCachedArtwork: View {")
++view = cache[start:cache.index("\n}\n", start)]
++check("asks the cache at the card's pixel width",
++      "geometry.size.width * scale" in view and "LibraryCoverCache.shared.image(for: source, pixelWidth: pixels)" in view)
++check("redraws when its cover lands", "LibraryCoverCache.shared.updates" in view and "key == source?.variant" in view)
++check("shows a bitmap only for its own key", "shownKey == source?.variant" in view and "onChange(of: source?.variant)" in view)
++check("switch", 'MadeiraConfig.flag("MADEIRA_LIBRARY_COVER_CACHE")' in view)
++check("a card off screen before its cover landed withdraws its request (cover-withdraw)",
++      ".onDisappear { if let source, shownKey != source.variant { LibraryCoverCache.shared.withdraw(source) } }" in view)
++start = cache.index("    func withdraw(_ source: Source) {")
++wd = cache[start:cache.index("\n    }\n", start)]
++check("withdraw drops only a waiting view request (not decoding, not a reconsider, not the ahead lane)",
++      "job.lane == .demand, !job.reconsider, !job.decodingDownload" in wd and "!(job.op?.isExecuting ?? false)" in wd
++      and "job.demanded = false" in wd and "if job.cancelable { cancel(job) }" in wd)
++check("the SwiftUI cards keep about 150 covers resident, up to the ceiling, never lowering the grid's budget",
++      "keepAtLeast(cards: 150, pixelWidth: pixels)" in view and "min(Self.budgetCeiling," in cache and "if bytes > budgetBytes { setBudget(bytes) }" in cache)
++check("store sources keyed by store and game", 'Self(key: "\\(store)-\\(id)", urls: [url])' in cache)
++
++for name, store in [("EpicGames", "epic"), ("GOGGames", "gog"), ("ItchGames", "itch"), ("EAGames", "ea")]:
++    src = (app / f"{name}.swift").read_text(encoding="utf-8")
++    use = f'LibraryCachedArtwork(source: .store("{store}", "\\(item.id)", item.cover))'
++    check(f"{name}: cached cover, AsyncImage as fallback",
++          "} else if LibraryCachedArtwork.enabled {" in src and use in src
++          and src.index(use) < src.index("AsyncImage(url: item.cover)"))
++
++start = steam.index("struct SteamGameArtwork: View {")
++art = steam[start:steam.index("\n}\n", start)]
++check("Steam: cached cover with the baked spot when not downloaded",
++      "LibraryCoverCache.Source.steam(appID)" in art and "source.spot = notDownloaded" in art
++      and "glyph: notDownloaded ? nil" in art and art.index("LibraryCachedArtwork(") < art.index("AsyncImage("))
++start = lib.index("struct LibraryArtwork: View {")
++art = lib[start:lib.index("\n}\n", start)]
++check("LibraryArtwork: cards cached, the backdrop as before",
++      "if !backdrop, LibraryCachedArtwork.enabled, let source = LibraryCoverCache.Source.entry(entry) {" in art
++      and "UIImage(contentsOfFile:" in art.split("private var plain")[1])
++check("catalog lists the switch", 'key: "env.MADEIRA_LIBRARY_COVER_CACHE", title: "Library covers from the cover cache"' in cat)
++
++print("PASS" if ok else "FAIL")
++sys.exit(0 if ok else 1)
+diff --git a/tests/host/check-library-info-line.py b/tests/host/check-library-info-line.py
+new file mode 100644
+index 00000000..09500c79
+--- /dev/null
++++ b/tests/host/check-library-info-line.py
+@@ -0,0 +1,45 @@
++#!/usr/bin/env python3
++"""Settings' status line shows the installed Madeira and the free space (LibraryInfoLine), at its far right in
++Ready to play's font (Cameron moved it there from the library page, Wave 7). Read from the sources.
++
++1. LibraryStatus's line (JIT, Memory+, Ready to play) ends with it; the library page no longer has it.
++2. It shows BuildStamp.text and the free space of LibraryModel.drive, read off the main
++   thread when the library appears and every 30 s; env.MADEIRA_LIBRARY_INFO = 0 hides it.
++3. "%@ free" is translated; the catalog lists the switch.
++"""
++from pathlib import Path
++import json, sys
++
++root = Path(__file__).resolve().parents[2]
++lib = (root / "app/Madeira/Library.swift").read_text(encoding="utf-8")
++grid = (root / "app/Madeira/LibraryGridPage.swift").read_text(encoding="utf-8")
++cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text(encoding="utf-8")
++strings = json.loads((root / "app/Madeira/Localizable.xcstrings").read_text(encoding="utf-8"))["strings"]
++ok = True
++
++
++def check(what, cond):
++    global ok
++    print(("ok   " if cond else "FAIL ") + what)
++    ok &= bool(cond)
++
++
++start = lib.index("struct LibraryStatus: View {")
++status = lib[start:lib.index("\n}\n", start)]
++check("Settings' status line ends with it, at the far right (settings-info-right)",
++      'Text("Ready to play")' in status and
++      status.index('Text("Ready to play")') < status.index("Spacer(minLength: 8)\n                LibraryInfoLine()"))
++check("no longer on the library page", lib.count("LibraryInfoLine()") == 1)
++start = lib.index("struct LibraryInfoLine: View {")
++view = lib[start:lib.index("\n}\n", start)]
++check("the build and the free space", 'Text(verbatim: "Madeira \\(BuildStamp.text)")' in view and "freeText(free)" in view)
++check("free space of the games' drive, off the main thread",
++      "LibraryModel.drive" in view and "DispatchQueue.global(qos: .utility).async" in view and "drive.freeSpace" in view)
++check("Ready to play's font", ".font(.footnote.weight(.semibold)).foregroundStyle(.secondary)" in view)
++check("on appear and every 30 s", "onAppear { update() }" in view and "Timer.publish(every: 30" in view)
++check("switch", 'MadeiraConfig.flag("MADEIRA_LIBRARY_INFO")' in view and "if Self.shown {" in view)
++check('"%@ free" translated', "%@ free" in strings and len(strings["%@ free"]["localizations"]) >= 6)
++check("catalog lists the switch", 'key: "env.MADEIRA_LIBRARY_INFO"' in cat)
++
++print("PASS" if ok else "FAIL")
++sys.exit(0 if ok else 1)
+diff --git a/tests/host/check-library-sections.py b/tests/host/check-library-sections.py
+index 63ba9615..daab5b30 100644
+--- a/tests/host/check-library-sections.py
++++ b/tests/host/check-library-sections.py
+@@ -6,8 +6,8 @@
+ 
+ Source checks that the library page is laid out as the fork's sectioned library:
+ Steam (the games being downloaded and the games Steam installed, collapsed by the
+-title), its Not installed group (folding on its own), then Other games (the
+-games you added, with Add a game); one grid without the Steam section; the
++title), its Not installed group (folding on its own), the store sections, then Other games
++last (the games you added; other-games-last, Cameron Nov 7); one grid without the Steam section; the
+ texts; the collapse switch MADEIRA_LIBRARY_COLLAPSE and the remembered states;
+ search and layout apply to every section; pull to refresh; the log line.
+ The rules behind the groups and the sort are compiled and run by
+@@ -47,22 +47,25 @@ body = between(section, '    var body: some View {', '    private func cell(')
+ steam_at = page.index('SteamGamesSection(search: search, layout: layout, sort: sort, width: viewport.size.width,')
+ others_at = page.index('LibrarySectionHeader(title: L("Other games")')
+ # The Desktop button is LibraryView.desktopButton (both grids show it).
+-require(page.index('desktopButton') < steam_at < others_at and 'Label("Desktop", systemImage: "desktopcomputer")' in view,
+-        'page order: Desktop, then Steam, then Other games')
++not_installed_at = page.index('part: steamFirst ? .notInstalled : .all, open: { selected = $0 })')
++stores_at = page.index('EAGamesSection(search: search, layout: layout, width: viewport.size.width, open: { selected = $0 })')
++require(page.index('desktopButton') < steam_at < not_installed_at < stores_at < others_at
++        and 'Label("Desktop", systemImage: "desktopcomputer")' in view,
++        'page order: Desktop, Steam, its Not installed, the store sections, then Other games last (other-games-last)')
+ require('let steamFirst = MadeiraDock.enabled && SteamGamesSection.hasInstalled' in page[:steam_at]
+-        and 'part: .installed, open: { selected = $0 })' in page[steam_at:others_at]
+-        and 'if SteamGamesSection.shown {' in page[steam_at:others_at],
++        and 'part: .installed, open: { selected = $0 })' in page[steam_at:not_installed_at]
++        and 'if SteamGamesSection.shown && tab.shows(.other) {' in page[stores_at:others_at],
+         'Other games is a section exactly when the Steam section is shown; installed Steam games come first')
+-require('part: steamFirst ? .notInstalled : .all, open: { selected = $0 })' in page[others_at:]
+-        and 'if MadeiraDock.enabled && tab.shows(.steam) {' in page[others_at:],
+-        'Not installed follows Other games; with nothing installed the whole Steam section does')
+-single = page[others_at:]
++require('if MadeiraDock.enabled && tab.shows(.steam) {' in page[steam_at:not_installed_at] or
++        'if MadeiraDock.enabled && tab.shows(.steam) {' in page[:not_installed_at],
++        'with nothing installed the whole Steam section takes the Not installed place')
++single = page[not_installed_at:]
+ require('ContentUnavailableView("Make yourself at home"' in single and single.count('cells(entries, width: viewport.size.width)') == 2,
+         'without the Steam section: one grid of the games you added, or the empty-library message')
+ require('.refreshable { await SteamGamesSection.refresh() }' in page, 'pull down on the library refreshes the Steam section')
+ 
+ # ------------------------------------------------------------------ Other games
+-others = between(page, 'LibrarySectionHeader(title: L("Other games")', '} else if model.entries.filter(')
++others = between(page, 'LibrarySectionHeader(title: L("Other games")', '// Ambient light behind the grid cards')
+ require('count: entries.count' in others and 'collapsed: SteamGamesSection.collapsible ? $hideOthers : nil' in others,
+         'Other games: count and a collapsible title (MADEIRA_LIBRARY_COLLAPSE)')
+ require('Label("Add a game"' not in others and '{ EmptyView() }' in others and 'browser = true' in page,

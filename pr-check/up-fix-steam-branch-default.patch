@@ -1,0 +1,90 @@
+diff --git a/app/Madeira/ConfigCatalog.generated.swift b/app/Madeira/ConfigCatalog.generated.swift
+index effb09af..8bfe0d0e 100644
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -604,6 +604,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_LIBRARY_COLLAPSE", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "MADEIRA_LIBRARY_COLLAPSE=0: the section titles do not collapse.", choices: [], sources: ["app/Madeira/SteamGames.swift"]),
+         ConfigOption(key: "env.MADEIRA_ONBOARDING", title: "First-run Steam setup", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_ONBOARDING = 0` (madeira.cfg or the environment) never opens setup and hides \"Run setup again\". On by default.", choices: [], sources: ["app/Madeira/Onboarding.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_ALLOW_CRASHPAD", title: "Steam web helper: allow its crash reporter", kind: .bool, defaultValue: "0", category: "Steam & Dock", note: "ml2210: 1 (the Steam Big Picture list) lets steamwebhelper.exe start exactly one kind of child, --type=crashpad-handler, with its command line unchanged; without it the 32-bit web helper ends itself at start (crash server failed to launch). Every other --type= child stays refused. Off (default): all are refused.", choices: [], sources: ["build/ntdll-unix/process_ios.c"]),
++        ConfigOption(key: "env.MADEIRA_STEAM_BRANCH_DEFAULT", title: "", kind: .bool, defaultValue: "0", category: "Steam & Dock", note: "madeira steam-branch-default (camhawk): the Steam branch a game installs on when the player has not picked one, for games whose public build does not run here but an older branch does. Only branches Steam lists without a password. RimWor...", choices: [], sources: ["app/Madeira/SwiftSteam/Library/SteamAppInfo.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_CLOUD", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Whether Steam Cloud saves sync: Settings › Steam Cloud saves, kept in madeira.cfg as env.MADEIRA_STEAM_CLOUD (on unless it is 0; docs/STEAM_CLOUD.md). Turning it back on syncs the installed games at once.", choices: [], sources: ["app/Madeira/SteamGames.swift", "app/Madeira/SteamOwnedLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_CLOUD_AUTO", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_STEAM_CLOUD_AUTO = 0`: compare only; nothing is copied either way without the user asking on the game's page.", choices: [], sources: ["app/Madeira/SteamOwnedLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_CLOUD_PLAY_CHECK", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Saves that need the user's choice (count).", choices: [], sources: ["app/Madeira/SteamOwnedLibrary.swift"]),
+diff --git a/app/Madeira/SteamOwnedLibrary.swift b/app/Madeira/SteamOwnedLibrary.swift
+index 4dd6b07c..3fb0eb23 100644
+--- a/app/Madeira/SteamOwnedLibrary.swift
++++ b/app/Madeira/SteamOwnedLibrary.swift
+@@ -1417,6 +1417,9 @@ final class SteamOwnedLibrary: ObservableObject {
+             let ownedApps = Self.dlcEnabled ? Set((game(appID)?.dlc ?? []).map { UInt32($0.id) }) : []
+             let dlcDepots = Set(info.depots.filter { $0.dlcAppID.map { ownedApps.contains($0) } ?? false }.map(\.depotID))
+             // The version the player picked (SteamBranch); a beta code is checked with Steam again.
++            if let fallback = SteamBranch.defaultBranch(appID), fallback == SteamBranch.chosen(appID) {
++                SteamLog.event("[steam-branch] app=\(appID) default=\(fallback)")
++            }
+             try await fetcher.applyBranch(&info, branch: SteamBranch.chosen(appID), code: SteamBranch.code(appID))
+             let steamApps = try ExternalDrives.nativeURL(library, write: true)
+             let common = try ExternalDrives.nativeURL(library + "/common", write: true)
+diff --git a/app/Madeira/SwiftSteam/Library/SteamAppInfo.swift b/app/Madeira/SwiftSteam/Library/SteamAppInfo.swift
+index 40a207b3..4cfabe2b 100644
+--- a/app/Madeira/SwiftSteam/Library/SteamAppInfo.swift
++++ b/app/Madeira/SwiftSteam/Library/SteamAppInfo.swift
+@@ -763,16 +763,32 @@ enum SteamBranch {
+     private static let codesKey = "steam-beta-codes"
+     private static let unlockedKey = "steam-beta-unlocked"
+ 
+-    /// The branch the game's downloads take.
++    /// madeira steam-branch-default (camhawk): the Steam branch a game installs
++    /// on when the player has not picked one, for games whose public build does
++    /// not run here but an older branch does. Only branches Steam lists without
++    /// a password. RimWorld 1.7 (Dec 3 2026) moved to a .NET/Vulkan engine that
++    /// dies at start; its "version-1.6" branch ("Latest 1.6 version") still runs.
++    /// Off line: env.MADEIRA_STEAM_BRANCH_DEFAULT = 0 (default off until tested).
++    static let gameDefaults: [Int: String] = [294100: "version-1.6"]
++
++    static func defaultBranch(_ appID: Int) -> String? {
++        guard MadeiraConfig.flag("MADEIRA_STEAM_BRANCH_DEFAULT", fallback: false) else { return nil }
++        return gameDefaults[appID].flatMap { SteamAppInfo.validBranchName($0) ? $0 : nil }
++    }
++
++    /// The branch the game's downloads take: the player's pick (an explicit
++    /// "public" included), else the game's default above, else public.
+     static func chosen(_ appID: Int) -> String {
+         let value = (UserDefaults.standard.dictionary(forKey: chosenKey) as? [String: String])?[String(appID)]
+-        return value.flatMap { SteamAppInfo.validBranchName($0) ? $0 : nil } ?? SteamAppInfo.publicBranch
++        if let picked = value.flatMap({ SteamAppInfo.validBranchName($0) ? $0 : nil }) { return picked }
++        return defaultBranch(appID) ?? SteamAppInfo.publicBranch
+     }
+ 
+     static func choose(_ branch: String, for appID: Int) {
+         guard SteamAppInfo.validBranchName(branch) else { return }
+         var all = UserDefaults.standard.dictionary(forKey: chosenKey) as? [String: String] ?? [:]
+-        all[String(appID)] = branch == SteamAppInfo.publicBranch ? nil : branch
++        // With a game default, "public" is kept as a pick so it wins over the default.
++        all[String(appID)] = branch == SteamAppInfo.publicBranch && defaultBranch(appID) == nil ? nil : branch
+         UserDefaults.standard.set(all, forKey: chosenKey)
+         SteamLog.event("[steam-branch] app=\(appID) choice=\(branch)")
+     }
+diff --git a/tests/host/check-steam-games.py b/tests/host/check-steam-games.py
+index 2d5d7303..1a8de16d 100644
+--- a/tests/host/check-steam-games.py
++++ b/tests/host/check-steam-games.py
+@@ -207,6 +207,7 @@ enum SteamSignIn {
+ enum SteamLog { static func event(_ m: String) {}; static func trace(_ m: @autoclosure () -> String) {} }
+ // SteamLanguage (SteamAppInfo.swift) reads and writes the madeira.cfg language key.
+ enum MadeiraConfig {
++    static func flag(_ name: String, fallback: Bool = true) -> Bool { getenv(name).map { String(cString: $0) != "0" } ?? fallback }
+     static func get(_ key: String) -> String? { nil }
+     static func set(_ key: String, _ value: String?) {}
+     static func gameValue(_ key: String) -> String? { nil }
+diff --git a/tests/host/check-steam-library.py b/tests/host/check-steam-library.py
+index f153ca41..d949f087 100644
+--- a/tests/host/check-steam-library.py
++++ b/tests/host/check-steam-library.py
+@@ -552,6 +552,7 @@ enum SteamSignIn {
+ nonisolated(unsafe) var configValues: [String: String] = ["env.MADEIRA_STEAM_LANGUAGE": "english"]
+ enum MadeiraConfig {
+     static func get(_ key: String) -> String? { configValues[key] }
++    static func flag(_ name: String, fallback: Bool = true) -> Bool { configValues["env.\(name)"].map { $0 != "0" } ?? fallback }
+     @discardableResult static func set(_ key: String, _ value: String?) -> Bool { configValues[key] = value; return true }
+ }
+ enum SteamRuntimeFiles {

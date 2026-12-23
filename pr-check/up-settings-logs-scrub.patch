@@ -1,0 +1,1395 @@
+diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/project.pbxproj
+index cf86a5a9..4dc195db 100644
+--- a/app/Madeira.xcodeproj/project.pbxproj
++++ b/app/Madeira.xcodeproj/project.pbxproj
+@@ -191,7 +191,9 @@
+ 		A1000990 /* GameIniFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000990 /* GameIniFiles.swift */; };
+ 		A1009C01 /* GameSetupShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2009C01 /* GameSetupShare.swift */; };
+ 		A1009C04 /* SteamAchievements.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2009C04 /* SteamAchievements.swift */; };
++		A100CA04 /* LogsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200CA04 /* LogsView.swift */; };
+ 		A100CA01 /* ClaudeHelp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200CA01 /* ClaudeHelp.swift */; };
++		A100CA02 /* PrivacyScrub.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200CA02 /* PrivacyScrub.swift */; };
+ 		A1000208 /* GameProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000208 /* GameProfiles.swift */; };
+ 		A1000911 /* GameRecommendations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000911 /* GameRecommendations.swift */; };
+ 		A1000912 /* GameRecommendationsApply.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000912 /* GameRecommendationsApply.swift */; };
+@@ -487,7 +489,9 @@
+ 		A2000990 /* GameIniFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameIniFiles.swift; sourceTree = "<group>"; };
+ 		A2009C01 /* GameSetupShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameSetupShare.swift; sourceTree = "<group>"; };
+ 		A2009C04 /* SteamAchievements.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamAchievements.swift; sourceTree = "<group>"; };
++		A200CA04 /* LogsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogsView.swift; sourceTree = "<group>"; };
+ 		A200CA01 /* ClaudeHelp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeHelp.swift; sourceTree = "<group>"; };
++		A200CA02 /* PrivacyScrub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyScrub.swift; sourceTree = "<group>"; };
+ 		A2000208 /* GameProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameProfiles.swift; sourceTree = "<group>"; };
+ 		A2000911 /* GameRecommendations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameRecommendations.swift; sourceTree = "<group>"; };
+ 		A2000912 /* GameRecommendationsApply.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameRecommendationsApply.swift; sourceTree = "<group>"; };
+@@ -730,7 +734,9 @@
+ 				A2000990 /* GameIniFiles.swift */,
+ 				A2009C01 /* GameSetupShare.swift */,
+ 				A2009C04 /* SteamAchievements.swift */,
++				A200CA04 /* LogsView.swift */,
+ 				A200CA01 /* ClaudeHelp.swift */,
++				A200CA02 /* PrivacyScrub.swift */,
+ 				A2000208 /* GameProfiles.swift */,
+ 				A2000911 /* GameRecommendations.swift */,
+ 				A2000912 /* GameRecommendationsApply.swift */,
+@@ -1195,7 +1201,9 @@
+ 				A1000990 /* GameIniFiles.swift in Sources */,
+ 				A1009C01 /* GameSetupShare.swift in Sources */,
+ 				A1009C04 /* SteamAchievements.swift in Sources */,
++				A100CA04 /* LogsView.swift in Sources */,
+ 				A100CA01 /* ClaudeHelp.swift in Sources */,
++				A100CA02 /* PrivacyScrub.swift in Sources */,
+ 				A1000208 /* GameProfiles.swift in Sources */,
+ 				A1000911 /* GameRecommendations.swift in Sources */,
+ 				A1000912 /* GameRecommendationsApply.swift in Sources */,
+diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
+index 651c0d25..36880c3c 100644
+--- a/app/Madeira/Library.swift
++++ b/app/Madeira/Library.swift
+@@ -3526,6 +3526,9 @@ struct LibraryView: View {
+                     Toggle("Extended logging", isOn: $input.diagnostics)
+                     // ClaudeHelp.swift: the fixes guide, logs and madeira.cfg to a chat.
+                     ClaudeHelpButton(entry: nil)
++                    NavigationLink { Form { LogsSection() }.navigationTitle("Logs") } label: {
++                        Label("Logs", systemImage: "doc.text.magnifyingglass")      // LogsView.swift
++                    }
+                 } header: { Text("Diagnostics") } footer: {
+                     Text("Get Help from Claude shares a guide to known fixes, the last logs and madeira.cfg. For one game's config too, use the button on its Game details page.")
+                 }
+diff --git a/app/Madeira/Localizable.xcstrings b/app/Madeira/Localizable.xcstrings
+index 25536bad..9df3cfb4 100644
+--- a/app/Madeira/Localizable.xcstrings
++++ b/app/Madeira/Localizable.xcstrings
+@@ -2921,6 +2921,46 @@
+         }
+       }
+     },
++    "Could not make the logs file": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Die Protokolldatei konnte nicht erstellt werden"
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "No se pudo crear el archivo de registros"
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "로그 파일을 만들 수 없습니다"
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Não foi possível criar o arquivo de registros"
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Не удалось создать файл журналов"
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "无法生成日志文件"
++          }
++        }
++      }
++    },
+     "CPU": {
+       "localizations": {
+         "de": {
+@@ -6681,6 +6721,46 @@
+         }
+       }
+     },
++    "Each game session's own log, newest first. Tap one to read its end. The same files are in the Files app: On My iPhone or On My iPad > Madeira.": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Das eigene Protokoll jeder Spielsitzung, das neueste zuerst. Tippe auf eines, um sein Ende zu lesen. Dieselben Dateien findest du in der Dateien-App: Auf meinem iPhone oder Auf meinem iPad > Madeira."
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "El registro propio de cada sesión de juego, el más reciente primero. Toca uno para leer el final. Los mismos archivos están en la app Archivos: En mi iPhone o En mi iPad > Madeira."
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "게임 세션마다 남는 로그이며 최신 순입니다. 하나를 탭하면 끝부분을 볼 수 있습니다. 같은 파일이 파일 앱의 나의 iPhone 또는 나의 iPad > Madeira에도 있습니다."
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "O registro próprio de cada sessão de jogo, o mais recente primeiro. Toque em um para ler o final. Os mesmos arquivos estão no app Arquivos: No Meu iPhone ou No Meu iPad > Madeira."
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Собственный журнал каждого игрового сеанса, сначала новые. Нажмите на журнал, чтобы прочитать его конец. Те же файлы есть в приложении «Файлы»: «На iPhone» или «На iPad» > Madeira."
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "每次游戏会话自己的日志，最新的在前。轻点一个可查看结尾。同样的文件也在「文件」App 中：我的 iPhone 或我的 iPad > Madeira。"
++          }
++        }
++      }
++    },
+     "ECO": {
+       "localizations": {
+         "de": {
+@@ -9241,6 +9321,46 @@
+         }
+       }
+     },
++    "Game sessions": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Spielsitzungen"
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Sesiones de juego"
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "게임 세션"
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Sessões de jogo"
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Игровые сеансы"
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "游戏会话"
++          }
++        }
++      }
++    },
+     "Games download directly from GOG with your account into C:\\GOG Games, with the DLC you own. Keep Madeira open while it downloads: in the background iOS allows only a short time, then the download pauses and continues when you return. A download also pauses while a game is running.": {
+       "localizations": {
+         "de": {
+@@ -13001,6 +13121,46 @@
+         }
+       }
+     },
++    "Logs": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Protokolle"
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Registros"
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "로그"
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Registros"
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Журналы"
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "日志"
++          }
++        }
++      }
++    },
+     "Looking for .ini files": {
+       "localizations": {
+         "de": {
+@@ -14601,6 +14761,46 @@
+         }
+       }
+     },
++    "No logs yet. Play a game once and its log shows here.": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Noch keine Protokolle. Spiele einmal ein Spiel, dann erscheint sein Protokoll hier."
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Aún no hay registros. Juega una vez a un juego y su registro aparecerá aquí."
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "아직 로그가 없습니다. 게임을 한 번 실행하면 여기에 로그가 표시됩니다."
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Ainda não há registros. Jogue um jogo uma vez e o registro dele aparece aqui."
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Журналов пока нет. Запустите игру один раз, и её журнал появится здесь."
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "还没有日志。玩一次游戏后，它的日志会显示在这里。"
++          }
++        }
++      }
++    },
+     "No Steam games are installed yet.": {
+       "localizations": {
+         "de": {
+@@ -21321,6 +21521,126 @@
+         }
+       }
+     },
++    "Share": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Teilen"
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Compartir"
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "공유"
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Compartilhar"
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Поделиться"
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "分享"
++          }
++        }
++      }
++    },
++    "Share Logs": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Protokolle teilen"
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Compartir registros"
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "로그 공유"
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Compartilhar registros"
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Поделиться журналами"
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "分享日志"
++          }
++        }
++      }
++    },
++    "Share Logs makes one .zip with the session summary, the last game log, this run's log and madeira.cfg, with personal details taken out. Post it with your bug report.": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Protokolle teilen erstellt eine .zip-Datei mit der Sitzungszusammenfassung, dem letzten Spielprotokoll, dem Protokoll dieses Starts und madeira.cfg, ohne persönliche Daten. Hänge sie an deinen Fehlerbericht an."
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Compartir registros crea un .zip con el resumen de la sesión, el último registro de juego, el registro de esta ejecución y madeira.cfg, sin datos personales. Adjúntalo a tu informe de error."
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "로그 공유는 세션 요약, 마지막 게임 로그, 이번 실행의 로그와 madeira.cfg를 담은 .zip 파일 하나를 만들며 개인 정보는 제거됩니다. 버그 신고에 첨부하세요."
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Compartilhar registros cria um .zip com o resumo da sessão, o último registro de jogo, o registro desta execução e o madeira.cfg, sem dados pessoais. Anexe-o ao seu relato de erro."
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "«Поделиться журналами» создаёт один .zip со сводкой сеанса, последним журналом игры, журналом этого запуска и madeira.cfg, без личных данных. Приложите его к сообщению об ошибке."
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "「分享日志」会生成一个 .zip：会话摘要、上次游戏日志、本次运行日志和 madeira.cfg，并去除个人信息。请把它附在错误报告里。"
++          }
++        }
++      }
++    },
+     "Shortcuts › Open URLs › paste › Add to Home Screen.": {
+       "localizations": {
+         "de": {
+@@ -21561,6 +21881,46 @@
+         }
+       }
+     },
++    "Showing the last %lld lines, with personal details taken out.": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Die letzten %1$lld Zeilen, ohne persönliche Daten."
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Se muestran las últimas %1$lld líneas, sin datos personales."
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "개인 정보를 제거한 마지막 %1$lld줄입니다."
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Mostrando as últimas %1$lld linhas, sem dados pessoais."
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Последние строки (%1$lld), без личных данных."
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "显示最后 %1$lld 行，已去除个人信息。"
++          }
++        }
++      }
++    },
+     "Shows the Windows desktop": {
+       "localizations": {
+         "de": {
+diff --git a/app/Madeira/LogsView.swift b/app/Madeira/LogsView.swift
+new file mode 100644
+index 00000000..a2e6a534
+--- /dev/null
++++ b/app/Madeira/LogsView.swift
+@@ -0,0 +1,341 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright 2026 ft7t8drgwf-wq
++// Madeira Converter Exception: see LICENSE-EXCEPTION.md
++//
++//  Settings › Logs: every log Madeira keeps, in one place, to read or share.
++//
++//  Players kept asking where their logs are. They are in Documents, which the
++//  Files app shows (On My iPhone/iPad › Madeira), but few people find that,
++//  and a whole log carries personal details (PrivacyScrub.swift says which).
++//  This page lists them: the session summary, the last log with a game in it,
++//  this run's and the previous run's log, and each game session's own log
++//  (Documents/logs, LogStore.startSessionLog). Tapping one shows its end;
++//  Share sends a copy with personal details taken out.
++//
++//  Share Logs (here and on Game details) makes one .zip for a bug report: the
++//  summary, the last game log, this run's log and madeira.cfg, scrubbed and
++//  deflated (a 20 MB log is about 2 MB zipped, under Discord's 10 MB limit).
++//  Nothing is sent anywhere by Madeira itself.
++//
++
++import Foundation
++import SwiftUI
++import zlib
++
++enum LogFiles {
++    struct Item: Identifiable, Hashable {
++        let url: URL
++        let title: String
++        var id: String { url.path }
++    }
++
++    static var documents: URL? { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first }
++
++    /// The fixed logs in Documents, then Documents/logs newest first.
++    static func items() -> (main: [Item], sessions: [Item]) {
++        guard let docs = documents else { return ([], []) }
++        let fm = FileManager.default
++        var main: [Item] = []
++        let game = lastGame(in: docs)
++        for (name, title) in [(LogSummary.fileName, "Session summary"),
++                              (LogSummary.gameLogName, "Last game log" + (game.map { " (\($0))" } ?? "")),
++                              ("madeira-log.txt", "This run's log"),
++                              ("madeira-log.prev.txt", "Previous run's log")] {
++            let url = docs.appendingPathComponent(name)
++            if fm.fileExists(atPath: url.path) { main.append(Item(url: url, title: title)) }
++        }
++        let folder = docs.appendingPathComponent("logs", isDirectory: true)
++        let sessions = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
++            .filter { $0.pathExtension == "txt" }
++            .sorted { modified($0) > modified($1) }
++            .map { Item(url: $0, title: $0.deletingPathExtension().lastPathComponent) }
++        return (main, sessions)
++    }
++
++    static func modified(_ url: URL) -> Date {
++        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
++    }
++
++    static func detail(_ url: URL) -> String {
++        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
++        let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
++        return size + " · " + modified(url).formatted(date: .abbreviated, time: .shortened)
++    }
++
++    /// The "Program:" line of madeira-summary.txt: the game the last game log is from.
++    static func lastGame(in docs: URL) -> String? {
++        guard let text = try? String(contentsOf: docs.appendingPathComponent(LogSummary.fileName), encoding: .utf8) else { return nil }
++        return text.split(separator: "\n").first { $0.hasPrefix("Program: ") }
++            .map { String($0.dropFirst("Program: ".count).prefix { $0 != "(" }).trimmingCharacters(in: .whitespaces) }
++    }
++
++    static var shareFolder: URL {
++        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SharedLogs", isDirectory: true)
++        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
++        return folder
++    }
++
++    /// A scrubbed copy to share, under the same name.
++    static func scrubbedCopy(of url: URL) throws -> URL {
++        let out = shareFolder.appendingPathComponent(url.lastPathComponent)
++        let changed = try PrivacyScrub.copy(from: url, to: out)
++        LogStore.shared.log("[logs] share \(url.lastPathComponent) (\(changed) lines with personal details taken out)")
++        return out
++    }
++
++    /// The end of a log, scrubbed, for the viewer: at most `lines` lines from its last 512 KB.
++    static func tail(of url: URL, lines: Int = 600) -> [String] {
++        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0
++        var ring: [String] = []
++        LogLines.forEach(in: url, fromByte: size > 512 * 1024 ? size - 512 * 1024 : 0) { line in
++            ring.append(line.count > 400 ? String(line.prefix(400)) + " ..." : line)
++            if ring.count > lines { ring.removeFirst(ring.count - lines) }
++        }
++        return ring.map(PrivacyScrub.line)
++    }
++
++    /// One .zip for a bug report: the summary, the last game log, this run's log
++    /// and madeira.cfg, each scrubbed.
++    static func bundle() throws -> URL {
++        guard let docs = documents else { throw CocoaError(.fileNoSuchFile) }
++        let fm = FileManager.default
++        let stamp = DateFormatter()
++        stamp.dateFormat = "yyyy-MM-dd_HH-mm"
++        let zipURL = shareFolder.appendingPathComponent("Madeira-logs-\(stamp.string(from: Date())).zip")
++        try? fm.removeItem(at: zipURL)
++        let zip = try LogZip(url: zipURL)
++        var names: [String] = []
++        for name in [LogSummary.fileName, LogSummary.gameLogName, "madeira-log.txt", MadeiraConfig.fileName] {
++            let source = docs.appendingPathComponent(name)
++            guard fm.fileExists(atPath: source.path) else { continue }
++            let entry = name.hasSuffix(".cfg") ? name + ".txt" : name
++            let copy = shareFolder.appendingPathComponent(entry)
++            try PrivacyScrub.copy(from: source, to: copy)
++            try zip.add(name: entry, data: Data(contentsOf: copy, options: .alwaysMapped))
++            try? fm.removeItem(at: copy)
++            names.append(entry)
++        }
++        try zip.finish()
++        LogStore.shared.log("[logs] bundle \(zipURL.lastPathComponent): \(names.joined(separator: ", "))")
++        return zipURL
++    }
++}
++
++/// A deflated zip, written one entry at a time (no zip64: logs are far below 4 GB).
++final class LogZip {
++    private let handle: FileHandle
++    private var central = Data()
++    private var count = 0
++    private var offset: UInt32 = 0
++
++    init(url: URL) throws {
++        _ = FileManager.default.createFile(atPath: url.path, contents: nil)
++        handle = try FileHandle(forWritingTo: url)
++    }
++
++    private static func le16(_ v: Int) -> Data { var x = UInt16(truncatingIfNeeded: v).littleEndian; return Data(bytes: &x, count: 2) }
++    private static func le32(_ v: UInt32) -> Data { var x = v.littleEndian; return Data(bytes: &x, count: 4) }
++
++    /// Raw deflate (no zlib header), as zip's method 8 expects.
++    static func deflate(_ input: Data) throws -> Data {
++        var stream = z_stream()
++        guard deflateInit2_(&stream, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION,
++                            Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw CocoaError(.fileWriteUnknown) }
++        defer { deflateEnd(&stream) }
++        var out = Data()
++        var chunk = [UInt8](repeating: 0, count: 1 << 16)
++        var status = Z_OK
++        try input.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
++            stream.next_in = UnsafeMutablePointer(mutating: raw.bindMemory(to: Bytef.self).baseAddress)
++            stream.avail_in = uInt(raw.count)
++            repeat {
++                status = chunk.withUnsafeMutableBufferPointer { buffer -> Int32 in
++                    stream.next_out = buffer.baseAddress
++                    stream.avail_out = uInt(buffer.count)
++                    return zlib.deflate(&stream, Z_FINISH)
++                }
++                guard status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR else { throw CocoaError(.fileWriteUnknown) }
++                out.append(chunk, count: chunk.count - Int(stream.avail_out))
++            } while status != Z_STREAM_END
++        }
++        return out
++    }
++
++    func add(name: String, data: Data) throws {
++        let n = Data(name.utf8)
++        let crc = data.withUnsafeBytes { raw -> UInt32 in
++            UInt32(crc32(0, raw.bindMemory(to: Bytef.self).baseAddress, uInt(raw.count)))
++        }
++        let packed = try Self.deflate(data)
++        // Version 2.0, UTF-8 names (bit 11), deflate, 1980-01-01 00:00.
++        func header(central: Bool) -> Data {
++            var h = Data()
++            h += Self.le32(central ? 0x0201_4b50 : 0x0403_4b50)
++            if central { h += Self.le16(20) }
++            h += Self.le16(20); h += Self.le16(0x0800); h += Self.le16(8)
++            h += Self.le16(0); h += Self.le16(0x21)
++            h += Self.le32(crc); h += Self.le32(UInt32(packed.count)); h += Self.le32(UInt32(data.count))
++            h += Self.le16(n.count); h += Self.le16(0)
++            if central {
++                h += Self.le16(0); h += Self.le16(0); h += Self.le16(0); h += Self.le32(0); h += Self.le32(offset)
++            }
++            return h + n
++        }
++        let local = header(central: false)
++        central += header(central: true)
++        try handle.write(contentsOf: local)
++        try handle.write(contentsOf: packed)
++        offset += UInt32(local.count + packed.count)
++        count += 1
++    }
++
++    func finish() throws {
++        var end = Data()
++        end += Self.le32(0x0605_4b50); end += Self.le16(0); end += Self.le16(0)
++        end += Self.le16(count); end += Self.le16(count)
++        end += Self.le32(UInt32(central.count)); end += Self.le32(offset); end += Self.le16(0)
++        try handle.write(contentsOf: central)
++        try handle.write(contentsOf: end)
++        try handle.close()
++    }
++}
++
++private struct SharedLogs: Identifiable {
++    let id = UUID()
++    let urls: [URL]
++}
++
++/// "Share Logs": the bug-report .zip, made in the background.
++struct ShareLogsButton: View {
++    @State private var shared: SharedLogs?
++    @State private var busy = false
++    @State private var failed: String?
++    var body: some View {
++        Button {
++            guard !busy else { return }
++            busy = true
++            DispatchQueue.global(qos: .userInitiated).async {
++                let result = Result { try LogFiles.bundle() }
++                DispatchQueue.main.async {
++                    busy = false
++                    switch result {
++                    case .success(let url): shared = SharedLogs(urls: [url])
++                    case .failure(let error): failed = error.localizedDescription
++                    }
++                }
++            }
++        } label: {
++            HStack {
++                Label("Share Logs", systemImage: "doc.zipper")
++                if busy { Spacer(); ProgressView() }
++            }
++        }
++        .disabled(busy)
++        .sheet(item: $shared) { ActivitySheet(items: $0.urls) }
++        .alert("Could not make the logs file", isPresented: Binding(get: { failed != nil }, set: { if !$0 { failed = nil } })) {
++            Button("OK", role: .cancel) {}
++        } message: { Text(failed ?? "") }
++    }
++}
++
++/// Settings › Logs.
++struct LogsSection: View {
++    @State private var main: [LogFiles.Item] = []
++    @State private var sessions: [LogFiles.Item] = []
++
++    var body: some View {
++        Section {
++            ShareLogsButton()
++        } footer: {
++            Text("Share Logs makes one .zip with the session summary, the last game log, this run's log and madeira.cfg, with personal details taken out. Post it with your bug report.")
++        }
++        .onAppear { reload() }
++        Section {
++            if main.isEmpty { Text("No logs yet. Play a game once and its log shows here.").foregroundStyle(.secondary) }
++            ForEach(main) { row($0) }
++        }
++        if !sessions.isEmpty {
++            Section {
++                ForEach(sessions) { row($0) }
++            } header: { Text("Game sessions") } footer: {
++                Text("Each game session's own log, newest first. Tap one to read its end. The same files are in the Files app: On My iPhone or On My iPad > Madeira.")
++            }
++        }
++    }
++
++    private func reload() {
++        DispatchQueue.global(qos: .userInitiated).async {
++            let found = LogFiles.items()
++            DispatchQueue.main.async { main = found.main; sessions = found.sessions }
++        }
++    }
++
++    private func row(_ item: LogFiles.Item) -> some View {
++        NavigationLink { LogViewer(item: item) } label: {
++            VStack(alignment: .leading, spacing: 2) {
++                Text(verbatim: item.title).lineLimit(1)
++                Text(verbatim: LogFiles.detail(item.url)).font(.caption).foregroundStyle(.secondary)
++            }
++        }
++    }
++}
++
++/// The end of one log, scrubbed, with Share for a scrubbed copy of the whole file.
++struct LogViewer: View {
++    let item: LogFiles.Item
++    @State private var lines: [String]?
++    @State private var shared: SharedLogs?
++    @State private var busy = false
++
++    var body: some View {
++        Group {
++            if let lines {
++                ScrollViewReader { proxy in
++                    ScrollView {
++                        LazyVStack(alignment: .leading, spacing: 0) {
++                            Text("Showing the last \(lines.count) lines, with personal details taken out.")
++                                .font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
++                            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
++                                Text(verbatim: line).font(.system(.caption2, design: .monospaced))
++                                    .frame(maxWidth: .infinity, alignment: .leading).id(index)
++                            }
++                        }
++                        .textSelection(.enabled)
++                        .padding()
++                    }
++                    .onAppear { if !lines.isEmpty { proxy.scrollTo(lines.count - 1, anchor: .bottom) } }
++                }
++            } else {
++                ProgressView()
++            }
++        }
++        .navigationTitle(Text(verbatim: item.title)).navigationBarTitleDisplayMode(.inline)
++        .toolbar {
++            ToolbarItem(placement: .primaryAction) {
++                Button {
++                    guard !busy else { return }
++                    busy = true
++                    let url = item.url
++                    DispatchQueue.global(qos: .userInitiated).async {
++                        let copy = try? LogFiles.scrubbedCopy(of: url)
++                        DispatchQueue.main.async {
++                            busy = false
++                            if let copy { shared = SharedLogs(urls: [copy]) }
++                        }
++                    }
++                } label: {
++                    if busy { ProgressView() } else { Label("Share", systemImage: "square.and.arrow.up") }
++                }
++            }
++        }
++        .sheet(item: $shared) { ActivitySheet(items: $0.urls) }
++        .onAppear {
++            guard lines == nil else { return }
++            let url = item.url
++            DispatchQueue.global(qos: .userInitiated).async {
++                let tail = LogFiles.tail(of: url)
++                DispatchQueue.main.async { lines = tail }
++            }
++        }
++    }
++}
+diff --git a/app/Madeira/PrivacyScrub.swift b/app/Madeira/PrivacyScrub.swift
+new file mode 100644
+index 00000000..bf0f02da
+--- /dev/null
++++ b/app/Madeira/PrivacyScrub.swift
+@@ -0,0 +1,224 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright 2026 ft7t8drgwf-wq
++// Madeira Converter Exception: see LICENSE-EXCEPTION.md
++//
++//  Takes personal details out of text before Madeira hands it to someone
++//  else: Get Help from Claude's report (ClaudeHelp.swift) and the logs a
++//  player shares from Settings. Players post these files in public Discord
++//  channels, and the logs carry more than they look like they do: Epic's
++//  one-time sign-in code and account name on the game's command line
++//  (-AUTH_PASSWORD=, -epicusername=), Steam IDs inside save paths, the
++//  Windows user folder of a prefix copied from a Mac, and the app's
++//  container path, which is unique to one install.
++//
++//  Each rule is a pattern and what replaces it. A rule runs on a line only
++//  when the line holds one of its hints (lower-cased), so most lines of a
++//  30 MB log cost one lower-casing and a few substring checks.
++//  tests/host/check-privacy-scrub.py runs every pattern on sample lines.
++//
++//  What is kept on purpose: loopback, LAN and VPN addresses (127.x, 10.x,
++//  172.16-31.x, 192.168.x: they say nothing about who someone is and
++//  LocalDevVPN's 10.7.x.x matters for JIT), version numbers that look
++//  like addresses (v1.9.7.17, 6.0.0.0, EOSSDK-Win64-Shipping-1.17.1.3.dll),
++//  Wine's generic user names (mobile, steamuser), COM GUIDs, memory
++//  addresses, shader and symbol names, and values Madeira already wrote as
++//  <redacted>.
++//
++
++import Foundation
++
++enum PrivacyScrub {
++    struct Rule {
++        let name: String
++        /// The rule runs only on a line that holds one of these (lower-cased);
++        /// empty runs it on every line.
++        let hints: [String]
++        let regex: NSRegularExpression
++        let template: String
++        /// The shortest text the pattern can match (UTF-8 bytes): a shorter line skips it.
++        let minLength: Int
++
++        init(_ name: String, hints: [String], _ pattern: String, _ template: String, caseInsensitive: Bool = false,
++             minLength: Int = 0) {
++            self.name = name
++            self.hints = hints
++            self.minLength = minLength
++            // The patterns are fixed and checked by the host test, so a bad one is a bug.
++            self.regex = try! NSRegularExpression(pattern: pattern, options: caseInsensitive ? [.caseInsensitive] : [])
++            self.template = template
++        }
++    }
++
++    /// Windows user names that belong to Wine, not to a person.
++    static let genericUsers = "mobile|steamuser|crossover|wineuser|public|default|default user|all users"
++
++    /// In order: a container path before the home-folder rule, a URL login
++    /// before the e-mail rule (both have an @), field values before long ids.
++    static let rules: [Rule] = [
++        // RULE container
++        Rule("container", hints: ["/containers/"],
++             #"(?:/private)?/var/mobile/Containers/(?:Data|Shared/AppGroup|Bundle)/(?:Application/|PluginKitPlugin/)?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"#,
++             "<app>", caseInsensitive: true),
++        // RULE unix-home
++        Rule("unix-home", hints: ["/users/", "/home/"],
++             #"(/(?:Users|home)/)(?!(?:mobile|steamuser|crossover|wineuser|Shared|Public|Default)(?=[/"'\s]|$))[^/\\\s"':]+"#,
++             "$1<user>", caseInsensitive: true),
++        // RULE windows-user
++        Rule("windows-user", hints: ["users\\"],
++             #"([A-Za-z]:\\+users\\+)(?!(?:mobile|steamuser|crossover|wineuser|public|default user|default|all users)(?=[\\"'\s]|$))[^\\/\s"':]+"#,
++             "$1<user>", caseInsensitive: true),
++        // RULE url-login
++        Rule("url-login", hints: ["://"],
++             #"(://)[^/\s:@"']+:[^/\s@"']+@"#,
++             "$1<login>@"),
++        // RULE email
++        Rule("email", hints: ["@"],
++             #"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9])"#,
++             "<email>"),
++        // RULE bearer
++        Rule("bearer", hints: ["bearer"],
++             #"(Bearer\s+)[A-Za-z0-9._~+/=-]+"#,
++             "$1<token>", caseInsensitive: true),
++        // RULE jwt
++        Rule("jwt", hints: ["eyj"],
++             #"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+"#,
++             "<token>"),
++        // RULE secret-field: key=value, key: value, "key": "value", "key" "value" (Steam's .vdf files), -key=value
++        Rule("secret-field", hints: ["pass", "token", "secret", "user", "account", "persona", "display", "steamid", "steam_id",
++                                     "appleid", "apple_id", "email", "cookie", "session", "ticket", "apikey", "api_key",
++                                     "authorization", "exchange", "refresh"],
++             #"((?:^|[^A-Za-z0-9])"?[A-Za-z_-]*(?:password|passwd|token|secret|username|user_name|userid|user_id|accountid|account_id|accountname|account_name|personaname|persona_name|displayname|display_name|steamid|steam_id|appleid|apple_id|email|cookie|sessionid|session_id|ticket|apikey|api_key|authorization|exchangecode|exchange_code)"?(?:\s*[=:]\s*"?|"\s+"))(?!(?:\d{1,4}|true|false|yes|no|none|null|nil|ok|unused|empty|<[a-z-]+>)(?=[\s"&,;)]|$))(?:(?<=")[^"\r\n]+|[^\s"&,;)]+)"#,
++             "$1<hidden>", caseInsensitive: true),
++        // RULE steam-login
++        Rule("steam-login", hints: ["logging in user", "logged in as", "signed in as"],
++             #"((?:Logging in user|logged in as|signed in as)\s+'?)[^'\s,;]+"#,
++             "$1<user>", caseInsensitive: true),
++        // RULE steam-id64
++        Rule("steam-id64", hints: ["7656119"],
++             #"(?<![0-9])7656119[0-9]{10}(?![0-9])"#,
++             "<steam-id>"),
++        // RULE steam-id3
++        Rule("steam-id3", hints: ["u:1:"],
++             #"\[U:1:[0-9]+\]"#,
++             "[U:1:<steam-id>]", caseInsensitive: true),
++        // RULE steam-id2
++        Rule("steam-id2", hints: ["steam_"],
++             #"\bSTEAM_[0-5]:[01]:[0-9]+\b"#,
++             "<steam-id>"),
++        // RULE ipv4: public addresses only; not after a v or "version", not ending in .0
++        Rule("ipv4", hints: ["."],
++             #"(?<![0-9.A-Za-z_-])(?<!version )(?<!Version )(?!(?:0|10|127|169\.254|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|22[4-9]|2[3-5][0-9])\.)(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]?)(?!\.?[0-9]|\.[A-Za-z])"#,
++             "<ip>", minLength: 7),
++        // RULE ipv6-full
++        Rule("ipv6-full", hints: [":"],
++             #"(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![0-9A-Za-z:])"#,
++             "<ip>", minLength: 15),
++        // RULE ipv6-short: has "::", a digit, and is not loopback or link-local
++        Rule("ipv6-short", hints: ["::"],
++             #"(?<![0-9A-Za-z:])(?=[0-9A-Fa-f:]*[0-9])(?!fe80:)(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4}(?![0-9A-Za-z:])"#,
++             "<ip>", caseInsensitive: true),
++        // RULE mac
++        Rule("mac", hints: [":", "-"],
++             #"(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])"#,
++             "<mac>", minLength: 17),
++        // RULE long-hex: 48+ random-looking hex digits (session tickets; addresses and
++        // hashes are shorter, and memory dumps have runs of zeros)
++        Rule("long-hex", hints: [],
++             #"(?<![0-9A-Fa-f])(?![0-9A-Fa-f]*0000)[0-9A-Fa-f]{48,}(?![0-9A-Fa-f])"#,
++             "<long-id>", minLength: 48),
++    ]
++
++    /// One line, scrubbed.
++    static func line(_ text: String) -> String {
++        var out = text
++        var lower = text.lowercased()
++        let length = text.utf8.count
++        // The ipv4, ipv6, mac and long-hex hints (".", ":", "-", none) are on most lines,
++        // so the length check is what spares a short line those patterns.
++        for rule in rules where length >= rule.minLength
++            && (rule.hints.isEmpty || rule.hints.contains(where: { lower.contains($0) })) {
++            let range = NSRange(out.startIndex..., in: out)
++            let replaced = rule.regex.stringByReplacingMatches(in: out, range: range, withTemplate: rule.template)
++            if replaced != out { out = replaced; lower = out.lowercased() }
++        }
++        return out
++    }
++
++    /// Several lines, scrubbed one by one.
++    static func text(_ text: String) -> String {
++        text.split(separator: "\n", omittingEmptySubsequences: false).map { line(String($0)) }.joined(separator: "\n")
++    }
++
++    /// Writes a scrubbed copy of `source` to `target`, line by line (a log can be tens of MB).
++    /// `fromByte` skips the start of the file: the copy then begins at the next whole line.
++    @discardableResult
++    static func copy(from source: URL, to target: URL, fromByte: UInt64 = 0) throws -> Int {
++        let fm = FileManager.default
++        try? fm.removeItem(at: target)
++        guard fm.createFile(atPath: target.path, contents: nil) else {
++            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: target.path])
++        }
++        let out = try FileHandle(forWritingTo: target)
++        defer { try? out.close() }
++        var buffer = Data()
++        var changed = 0
++        LogLines.forEach(in: source, fromByte: fromByte) { raw in
++            let clean = line(raw)
++            if clean != raw { changed += 1 }
++            buffer.append(contentsOf: clean.utf8)
++            buffer.append(0x0A)
++            if buffer.count >= 1 << 20 { out.write(buffer); buffer.removeAll(keepingCapacity: true) }
++        }
++        if !buffer.isEmpty { out.write(buffer) }
++        return changed
++    }
++}
++
++/// Reads a log a line at a time in 1 MB chunks, the way LogSummary does: logs
++/// are too big to load whole, and a line longer than 1 MB is dropped.
++enum LogLines {
++    static func forEach(in url: URL, fromByte: UInt64 = 0, _ body: (String) -> Void) {
++        scan(in: url, fromByte: fromByte) { body($0); return true }
++    }
++
++    /// Whether any line matches; stops reading at the first one.
++    static func contains(in url: URL, where match: (String) -> Bool) -> Bool {
++        var found = false
++        scan(in: url) { line in
++            if match(line) { found = true; return false }
++            return true
++        }
++        return found
++    }
++
++    /// Calls `body` for each line until it returns false.
++    static func scan(in url: URL, fromByte: UInt64 = 0, _ body: (String) -> Bool) {
++        guard let handle = try? FileHandle(forReadingFrom: url) else { return }
++        defer { try? handle.close() }
++        var skipPartial = false
++        if fromByte > 0 {
++            if (try? handle.seek(toOffset: fromByte)) == nil { return }
++            skipPartial = true
++        }
++        var carry = Data()
++        var droppingLongLine = false
++        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty {
++            carry.append(chunk)
++            var start = carry.startIndex
++            while let nl = carry[start...].firstIndex(of: 0x0A) {
++                if skipPartial {
++                    skipPartial = false
++                } else if !droppingLongLine {
++                    var line = String(decoding: carry[start..<nl], as: UTF8.self)
++                    if line.hasSuffix("\r") { line.removeLast() }
++                    if !body(line) { return }
++                }
++                droppingLongLine = false
++                start = carry.index(after: nl)
++            }
++            carry = Data(carry[start...])
++            if carry.count > 1 << 20 { carry.removeAll(keepingCapacity: true); droppingLongLine = true; skipPartial = false }
++        }
++        if !skipPartial, !droppingLongLine, !carry.isEmpty { _ = body(String(decoding: carry, as: UTF8.self)) }
++    }
++}
+diff --git a/app/Madeira/SettingsPages.swift b/app/Madeira/SettingsPages.swift
+index 646eb055..2aa233a3 100644
+--- a/app/Madeira/SettingsPages.swift
++++ b/app/Madeira/SettingsPages.swift
+@@ -16,7 +16,7 @@ enum SettingsPages {
+ 
+     enum Page: Hashable, CaseIterable {
+         case steam, gog, itch, epic, ea, runtimes, graphics, display, memory, pointer, jit, signing, saves, drives,
+-             appearance, advanced, credits
++             appearance, advanced, logs, credits
+ 
+         var title: String {
+             switch self {
+@@ -36,6 +36,7 @@ enum SettingsPages {
+             case .drives: return "External drives"
+             case .appearance: return "Appearance"
+             case .advanced: return "Advanced"
++            case .logs: return "Logs"
+             case .credits: return "Credits"
+             }
+         }
+@@ -58,6 +59,7 @@ enum SettingsPages {
+             case .drives: return "externaldrive"
+             case .appearance: return "paintpalette"
+             case .advanced: return "wrench.and.screwdriver"
++            case .logs: return "doc.text.magnifyingglass"
+             case .credits: return "heart"
+             }
+         }
+@@ -83,7 +85,7 @@ enum SettingsPages {
+         ("Getting games", [.steam, .gog, .itch, .epic, .ea, .runtimes]),
+         ("Running games", [.graphics, .display, .memory, .pointer]),
+         ("Device", [.jit, .signing, .saves, .drives]),
+-        (nil, [.appearance, .advanced, .credits]),
++        (nil, [.appearance, .advanced, .logs, .credits]),
+     ]
+ }
+ 
+@@ -186,6 +188,9 @@ struct SettingsPageView: View {
+                 Toggle("Extended logging", isOn: $input.diagnostics)
+                 // ClaudeHelp.swift: the fixes guide, logs and madeira.cfg to a chat.
+                 ClaudeHelpButton(entry: nil)
++                NavigationLink { Form { LogsSection() }.navigationTitle("Logs") } label: {
++                    Label("Logs", systemImage: "doc.text.magnifyingglass")      // LogsView.swift
++                }
+             } header: { Text("Diagnostics") } footer: {
+                 Text("Get Help from Claude shares a guide to known fixes, the last logs and madeira.cfg. For one game's config too, use the button on its Game details page.")
+             }
+@@ -194,6 +199,7 @@ struct SettingsPageView: View {
+             } footer: {
+                 Text("Every option Madeira reads from madeira.cfg, by subsystem.")
+             }
++        case .logs: LogsSection()
+         case .credits: SettingsCreditsSection()
+         }
+     }
+diff --git a/tests/host/check-logs-section.py b/tests/host/check-logs-section.py
+new file mode 100644
+index 00000000..56ed3423
+--- /dev/null
++++ b/tests/host/check-logs-section.py
+@@ -0,0 +1,107 @@
++#!/usr/bin/env python3
++"""Settings › Logs and Share Logs (app/Madeira/LogsView.swift).
++
++Checks:
++  * the Logs page is in Settings (pages and the long page), Diagnostics links
++    to it, and Game details offers Share Logs next to Get Help from Claude;
++  * every log that is viewed or shared goes through PrivacyScrub first, and
++    the work happens off the main thread (logs can be tens of MB);
++  * the bug-report .zip holds the summary, the last game log, this run's log
++    and madeira.cfg, deflated;
++  * the new UI strings are in Localizable.xcstrings in all six languages;
++  * LogsView.swift is compiled into the app.
++Where a Swift compiler is installed, LogZip is compiled on its own and its
++.zip is opened with Python's zipfile (SKIP without one; --require-swift makes
++that a failure).
++"""
++from pathlib import Path
++import json, os, re, shutil, subprocess, sys, tempfile, zipfile
++
++root = Path(__file__).resolve().parents[2]
++app = root / 'app/Madeira'
++view = (app / 'LogsView.swift').read_text(encoding='utf-8')
++pages = (app / 'SettingsPages.swift').read_text(encoding='utf-8')
++library = (app / 'Library.swift').read_text(encoding='utf-8')
++project = (app.parent / 'Madeira.xcodeproj/project.pbxproj').read_text(encoding='utf-8')
++strings = json.loads((app / 'Localizable.xcstrings').read_text(encoding='utf-8'))['strings']
++failures = 0
++
++
++def check(condition, label):
++    global failures
++    print(('PASS: ' if condition else 'FAIL: ') + label)
++    if not condition:
++        failures += 1
++
++
++check(project.count('/* LogsView.swift in Sources */') == 2 and project.count('/* LogsView.swift */') == 3,
++      'LogsView.swift is compiled into the app')
++check('case .logs: return "Logs"' in pages and '.advanced, .logs, .credits' in pages and 'case .logs: LogsSection()' in pages,
++      'Settings lists a Logs page')
++link = 'NavigationLink { Form { LogsSection() }.navigationTitle("Logs") }'
++check(pages.count(link) == 1 and library.count(link) == 1, 'Diagnostics links to Logs, on the pages and on the long page')
++
++check('PrivacyScrub.copy(from: url, to: out)' in view and 'try PrivacyScrub.copy(from: source, to: copy)' in view
++      and 'ring.map(PrivacyScrub.line)' in view,
++      'shared copies, the .zip and the viewer all go through PrivacyScrub')
++check(view.count('DispatchQueue.global(') >= 4, 'listing, viewing, sharing and zipping run off the main thread')
++bundle = view[view.index('static func bundle()'):view.index('/// A deflated zip')]
++for name in ('LogSummary.fileName', 'LogSummary.gameLogName', '"madeira-log.txt"', 'MadeiraConfig.fileName'):
++    check(name in bundle, f'the .zip holds {name}')
++check('deflateInit2_(&stream, 6, Z_DEFLATED, -15' in view and 'h += Self.le16(8)' in view,
++      'the .zip is raw-deflated (method 8), so a 20 MB log fits under chat upload limits')
++for name in ('LogSummary.fileName', 'LogSummary.gameLogName', '"madeira-log.txt"', '"madeira-log.prev.txt"', '"logs"'):
++    check(name in view, f'the Logs page lists {name}')
++
++keys = set(re.findall(r'(?:Text|Label|Button|alert)\("((?:[^"\\]|\\.)+)"', view))
++keys = {k.replace('\\(lines.count)', '%lld') for k in keys} | {'Logs', 'Share Logs'}
++langs = {'de', 'es', 'ko', 'pt-BR', 'ru', 'zh-Hans'}
++missing = sorted(k for k in keys if k not in strings or set(strings[k].get('localizations', {})) != langs)
++check(not missing, f'every new UI string is translated into {sorted(langs)} (missing: {missing})')
++
++SWIFTC = os.environ.get('SWIFTC') or shutil.which('swiftc') or str(Path.home() / '.local/share/swiftly/bin/swiftc')
++if not Path(SWIFTC).exists():
++    if '--require-swift' in sys.argv:
++        check(False, 'Swift compiler available')
++    else:
++        print('SKIP: Swift compiler unavailable locally')
++else:
++    writer = view[view.index('final class LogZip {'):view.index('private struct SharedLogs')]
++    program = 'import Foundation\nimport zlib\n' + writer + r'''
++let out = URL(fileURLWithPath: CommandLine.arguments[1])
++let zip = try! LogZip(url: out)
++var big = ""
++for i in 0..<200_000 { big += "[14:09:00.000] [xp] 14:09 +\(i) dt=325 cpu=137\n" }
++try! zip.add(name: "madeira-last-game-log.txt", data: Data(big.utf8))
++try! zip.add(name: "madeira-summary.txt", data: Data("Program: game.exe\n".utf8))
++try! zip.add(name: "empty.txt", data: Data())
++try! zip.finish()
++'''
++    with tempfile.TemporaryDirectory(prefix='madeira-logs-') as directory:
++        main = Path(directory) / 'main.swift'
++        main.write_text(program)
++        binary = Path(directory) / 'check'
++        args = [SWIFTC, str(main), '-o', str(binary)]
++        if sys.platform.startswith('linux'):
++            # Linux has no zlib module: a module map over the system zlib.h.
++            shim = Path(directory) / 'zlib'
++            shim.mkdir()
++            (shim / 'module.modulemap').write_text('module zlib [system] {\n  header "/usr/include/zlib.h"\n  link "z"\n  export *\n}\n')
++            args += ['-I', directory]
++        built = subprocess.run(args)
++        check(built.returncode == 0, 'LogZip compiles')
++        if built.returncode == 0:
++            zpath = Path(directory) / 'logs.zip'
++            ran = subprocess.run([str(binary), str(zpath)])
++            check(ran.returncode == 0, 'LogZip writes a .zip')
++            with zipfile.ZipFile(zpath) as z:
++                check(z.testzip() is None and z.namelist() == ['madeira-last-game-log.txt', 'madeira-summary.txt', 'empty.txt'],
++                      f'Python opens it and every entry checks out ({z.namelist()})')
++                info = z.getinfo('madeira-last-game-log.txt')
++                check(info.compress_type == zipfile.ZIP_DEFLATED and info.compress_size * 5 < info.file_size,
++                      f'the log is deflated ({info.file_size} -> {info.compress_size} bytes)')
++                check(z.read('madeira-summary.txt') == b'Program: game.exe\n' and z.read('empty.txt') == b'',
++                      'small and empty entries read back exactly')
++
++print('PASS' if failures == 0 else f'FAIL ({failures})')
++sys.exit(1 if failures else 0)
+diff --git a/tests/host/check-privacy-scrub.py b/tests/host/check-privacy-scrub.py
+new file mode 100644
+index 00000000..1399db5b
+--- /dev/null
++++ b/tests/host/check-privacy-scrub.py
+@@ -0,0 +1,172 @@
++#!/usr/bin/env python3
++"""PrivacyScrub (app/Madeira/PrivacyScrub.swift): personal details out of shared text.
++
++Runs every rule, in the app's order and with its hints, on sample lines shaped
++like the ones in logs players posted in Discord (Oct 30 - Nov 5, 2026):
++  * personal details are replaced: e-mail and public IP addresses, MAC
++    addresses, the app's container path, home and Windows user folders,
++    Steam IDs, Epic's sign-in code and account name, tokens and passwords;
++  * what a fix needs is kept: loopback, LAN and LocalDevVPN addresses, version
++    numbers, Wine's own user names, memory addresses, Windows error codes.
++The patterns are ICU (NSRegularExpression); the ones used here mean the same
++in Python's re.
++
++Optional: pass log files or folders to scrub them and report anything that
++still looks personal (used on the Discord logs; not part of the default run).
++"""
++from pathlib import Path
++import re, sys
++
++root = Path(__file__).resolve().parents[2]
++source = (root / 'app/Madeira/PrivacyScrub.swift').read_text(encoding='utf-8')
++failures = 0
++
++
++def check(condition, label):
++    global failures
++    print(('PASS: ' if condition else 'FAIL: ') + label)
++    if not condition:
++        failures += 1
++
++
++rule_re = re.compile(
++    r'Rule\("([a-z0-9-]+)", hints: \[(.*?)\],\s*#"(.*?)"#,\s*"([^"]*)"(, caseInsensitive: true)?(?:, minLength: (\d+))?\)', re.S)
++rules = []
++for name, hints, pattern, template, ci, min_length in rule_re.findall(source):
++    hint_list = re.findall(r'"((?:[^"\\]|\\.)*)"', hints)
++    hint_list = [h.replace('\\\\', '\\') for h in hint_list]
++    try:
++        regex = re.compile(pattern, re.I if ci else 0)
++    except re.error as e:
++        check(False, f'rule {name} compiles ({e})')
++        continue
++    rules.append((name, hint_list, regex, template, int(min_length or 0)))
++
++declared = re.findall(r'// RULE ([a-z0-9-]+)', source)
++check(len(rules) == len(declared) and len(rules) >= 14,
++      f'every rule was read from the Swift source ({len(rules)} read, {len(declared)} declared)')
++
++
++# A rule's minLength (lines shorter skip it) must not exceed the shortest text it matches.
++for name, hints, regex, template, min_length in rules:
++    shortest = {'ipv4': '1.2.3.4', 'ipv6-full': '1:2:3:4:5:6:7:8', 'mac': '00:11:22:33:44:55', 'long-hex': 'a' * 48}.get(name)
++    if min_length:
++        check(shortest is not None and len(shortest) == min_length and regex.search(shortest) is not None,
++              f'rule {name}: minLength {min_length} is its shortest match')
++
++
++def expand(template):
++    return lambda m: re.sub(r'\$(\d)', lambda g: m.group(int(g.group(1))) or '', template)
++
++
++def scrub(line):
++    lower = line.lower()
++    for name, hints, regex, template, min_length in rules:
++        if len(line.encode()) < min_length:
++            continue
++        if hints and not any(h in lower for h in hints):
++            continue
++        new = regex.sub(expand(template), line)
++        if new != line:
++            line, lower = new, new.lower()
++    return line
++
++
++# (input, text that must be gone, text that must remain)
++removed = [
++    ('[steam] signed in as somebody@example.com ok', 'somebody@example.com', 'signed in as'),
++    ('connect to 84.17.33.201:27036 failed', '84.17.33.201', ':27036 failed'),
++    ('peer 2a02:6b8:a::12:fe2 port 443', '2a02:6b8:a::12:fe2', 'port 443'),
++    ('peer 2001:0db8:85a3:0000:0000:8a2e:0370:7334 up', '2001:0db8:85a3:0000:0000:8a2e:0370:7334', ' up'),
++    ('wifi bssid=3c:22:fb:12:ab:9e', '3c:22:fb:12:ab:9e', 'bssid='),
++    ("[main-exe] open_dll_file('/var/mobile/Containers/Data/Application/C4650DA9-9FB4-4B3E-93A8-B20433D25453/Documents/x.dll')",
++     'C4650DA9-9FB4-4B3E-93A8-B20433D25453', '<app>/Documents/x.dll'),
++    ('/private/var/mobile/Containers/Shared/AppGroup/0A1B2C3D-0000-4111-8222-ABCDEFABCDEF/cache', '0A1B2C3D-0000-4111-8222-ABCDEFABCDEF', '/cache'),
++    (r'image=L"C:\users\Tyler\AppData\Local\Temp\setup.exe"', 'Tyler', r'C:\users\<user>\AppData'),
++    (r'cmdline=L"C:\\users\\mythic\\AppData\\Local\\Temp\\infinst.exe"', 'mythic', r'C:\\users\\<user>\\AppData'),
++    ('loading /Users/jsmith/Library/Prefix/drive_c/game.exe', 'jsmith', '/Users/<user>/Library'),
++    ('drive_c/users/Tyler/Documents/My Games', 'Tyler', 'drive_c/users/<user>/Documents'),
++    ('/AppData/Roaming/Glaiel Games/Mewgenics/76561198012345678/logs/debug.txt', '76561198012345678', '/logs/debug.txt'),
++    ('steamid [U:1:52079950] connected', '52079950', '[U:1:<steam-id>]'),
++    ('owner STEAM_0:1:26039975', '26039975', 'owner '),
++    (r'PlayGTAV.exe\" -AUTH_LOGIN=unused -AUTH_PASSWORD=4f0e8c7a1b2d43c5a6e7f8091a2b3c4d -AUTH_TYPE=exchange',
++     '4f0e8c7a1b2d43c5a6e7f8091a2b3c4d', '-AUTH_TYPE=exchange'),
++    ('-epicenv=Prod -EpicPortal -epicusername=CoolGamer99 -epicuserid=5db9a1c2e3f4 -epiclocale=en', 'CoolGamer99', '-epiclocale=en'),
++    ('-epicuserid=5db9a1c2e3f4a5b6 -epiclocale=en', '5db9a1c2e3f4a5b6', '-epiclocale=en'),
++    ('\t"AccountName"\t\t"cool_gamer"', 'cool_gamer', '"AccountName"'),
++    ('\t"PersonaName"\t\t"Cool Gamer Guy"', 'Cool Gamer Guy', '"PersonaName"'),
++    ('{"refresh_token": "abc.def.ghi-123", "expires": 3600}', 'abc.def.ghi-123', '"expires": 3600'),
++    ('Authorization: Bearer ya29.a0AfH6SMBx-Long_Token', 'ya29.a0AfH6SMBx-Long_Token', 'Authorization'),
++    ('id_token eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r', 'eyJhbGciOiJSUzI1NiJ9', 'id_token'),
++    ('GET https://bob:hunter2@cdn.example.net/file', 'hunter2', 'https://<login>@cdn.example.net'),
++    ('Logging in user \'cool_gamer\' to Steam Public...', 'cool_gamer', 'to Steam Public'),
++    ('ticket blob 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef end', '0123456789abcdef0123456789abcdef0123456789abcdef', ' end'),
++    ('apikey=AbC123dEf456GhI789jKl012MnO345pQr678StU9 ok', 'AbC123dEf456GhI789jKl012MnO345pQr678StU9', ' ok'),
++]
++for line, gone, kept in removed:
++    out = scrub(line)
++    check(gone not in out and kept in out, f'removed: {gone[:40]!r} -> {out[:110]!r}')
++
++unchanged = [
++    '[14:08:51.586] [INFO] [build] v0.2.0 (5)',
++    '[14:08:51.586] [INFO] [device] model=iPhone18,1 idiom=phone os=iOS Version 27.0 (Build 24A437) ram=11722MB available=6106MB cores=6',
++    '[jit-pool] EXHAUSTED (anon RWX): want=0xf88000 bump=0x151e8000/0x27548000 tail_resv=0x12008000 freelist=0',
++    '0178:err:seh:NtRaiseException Unhandled exception code c0000005 flags 0 addr 0x132cf2913',
++    'D 178 Exception: Code: C0000005 Address: 16D71C1B8 AV WRITE of 121C798F8',
++    r'image=L"C:\users\mobile\AppData\Local\Temp\x.exe"',
++    r'C:\\users\\steamuser\\Documents',
++    '/users/mobile/AppData/Local',
++    'listening on 127.0.0.1:27060',
++    'LocalDevVPN tunnel 10.7.0.1 -> 10.7.1.1)',
++    'lan peer 192.168.1.20 and 172.20.1.4',
++    'SSDP 239.255.255.250:1900',
++    'System.Runtime (6.0.0.0)',
++    'mono v0.40.4.0 and v1.9.7.17 loaded',
++    "'2.4.0.296' and 10.0.19041.1",
++    '{00020400-0000-0000-C000-000000000046}',
++    'Wine exited with code 0 at 04:46:12.123',
++    '[dock-report] probe-result=0 launch-client-error=0 ticket=0',
++    '-AUTH_LOGIN=unused -AUTH_TYPE=exchange',
++    'session_id=1 token=none password=empty',
++    'std::vector<int>::size and Face::Render',
++    '[madeira-d3d12] CheckFeatureSupport(feature 48, 40 bytes) refused: not implemented (x4)',
++    'wine: Call from 00000001601F5C9C to unimplemented function COMCTL32.dll.345, aborting',
++    'game-cfg MADEIRA_JIT_POOL_MB=1024 pool-split = 1',
++    'module=L"EOSSDK-Win64-Shipping-1.17.1.3.dll" base=00000073C',
++    'PS_VehicleTextured_Eight_2217dd95_Wrapped and $s7Madeira44F996987440283C1BLL7profileyAA12LibraryEntryVSg_tFyyYbcfU4_',
++    'dump 000000000000000000000000000000000000000000000100000002000000',
++    '[WineProc] argv[6] = -AUTH_PASSWORD=<redacted>',
++]
++for line in unchanged:
++    out = scrub(line)
++    check(out == line, f'kept as is: {line[:70]!r}' + ('' if out == line else f' -> {out[:110]!r}'))
++
++check('rule.hints.isEmpty || rule.hints.contains(where: { lower.contains($0) })' in source,
++      'a rule runs only on lines that hold one of its hints (most lines of a big log skip every regex)')
++check('if buffer.count >= 1 << 20' in source and 'read(upToCount: 1 << 20)' in source,
++      'a scrubbed copy is read and written in 1 MB pieces')
++
++# Optional: scrub real logs and list what still looks personal.
++if len(sys.argv) > 1:
++    leaks = {'email': re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}'),
++             'container': re.compile(r'/Containers/[A-Za-z/]+/[0-9A-F]{8}-'),
++             'steam-id': re.compile(r'7656119\d{10}'),
++             'win-user': re.compile(r'(?i)users\\+(?!mobile|steamuser|public|default|all users|<user>)\w+'),
++             'secret': re.compile(r'(?i)(password|exchangecode|epicusername)=(?!<hidden>|<redacted>|unused)\S+')}
++    files = []
++    for arg in sys.argv[1:]:
++        p = Path(arg)
++        files += [f for f in p.rglob('*.txt')] if p.is_dir() else [p]
++    found = {}
++    for f in files:
++        with open(f, 'rb') as fh:
++            for raw in fh:
++                out = scrub(raw.decode('utf-8', 'replace').rstrip('\r\n'))
++                for k, r in leaks.items():
++                    for m in r.findall(out):
++                        found.setdefault(k, set()).add(m if isinstance(m, str) else m[0])
++    for k in leaks:
++        print(f'LEAK-CHECK {k}: {len(found.get(k, ()))} distinct left in {len(files)} files')
++
++print('PASS' if failures == 0 else f'FAIL ({failures})')
++sys.exit(1 if failures else 0)

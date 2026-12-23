@@ -1,0 +1,120 @@
+diff --git a/app/Madeira/ConfigCatalog.generated.swift b/app/Madeira/ConfigCatalog.generated.swift
+index effb09af..10d973d9 100644
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -36,6 +36,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_EXE", title: "Program to start at launch (Windows path or name)", kind: .text, defaultValue: "", category: "App & front end", note: "Pick which exe to run (env var override, default = cube.exe). Set MADEIRA_EXE=hello-x64.exe in env to launch the ARM64EC test path.", choices: [], sources: ["app/Madeira/WineProcessBridge.m"]),
+         ConfigOption(key: "env.MADEIRA_EXIT_REPORT", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Why a session ended by itself (not Quit): the program the app launched exited with a Windows error (wine_crash_exit_status, WineProcessBridge.m). MADEIRA_EXIT_REPORT=0 returns to the library without a message.", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_EXT_PROBE", title: "", kind: .bool, defaultValue: "0", category: "App & front end", note: "MADEIRA_EXT_PROBE=1: at session start the JIT helper extension reports the address space and memory limit its own process gets (ml1310 feasibility probe for extension processes)", choices: [], sources: ["app/Madeira/JITBuiltInHost.swift"]),
++        ConfigOption(key: "env.MADEIRA_EXTERNAL_STAT_VALIDATE", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "MARK: external-validate-stat Dec 6 2026, build 190, iPad16,8: 0x8BADF00D (scene watchdog) with the exFAT drive plugged in. The crash report shows madeira.external-mount-launch inside __getattrlist <- URL.resourceValues <- validateRoot ho...", choices: [], sources: ["app/Madeira/ExternalDrives.swift"]),
+         ConfigOption(key: "env.MADEIRA_FAST_SERVER_START", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "Wine starts as soon as the wineserver has finished starting up (its registry is loaded), normally within tens of milliseconds, instead of after a fixed 2 s pause. 0 restores the fixed pause.", choices: [], sources: ["app/Madeira/ContentView.swift"]),
+         ConfigOption(key: "env.MADEIRA_FRONTEND", title: "", kind: .text, defaultValue: "", category: "App & front end", note: "Which interface Madeira starts with: the library (the default) or the developer interface. The choice is made in either interface, stored in UserDefaults and read once per run, so a change applies at the next start. Without a stored choi...", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_FRONTEND_CONTROLLER", title: "", kind: .bool, defaultValue: "1", category: "App & front end", note: "", choices: [], sources: ["app/Madeira/Library.swift"]),
+diff --git a/app/Madeira/ExternalDrives.swift b/app/Madeira/ExternalDrives.swift
+index 69f5deb5..bccf6651 100644
+--- a/app/Madeira/ExternalDrives.swift
++++ b/app/Madeira/ExternalDrives.swift
+@@ -93,9 +93,23 @@ final class ExternalDrives: ObservableObject {
+         return folder
+     }
+ 
++    // MARK: external-validate-stat
++    // Dec 6 2026, build 190, iPad16,8: 0x8BADF00D (scene watchdog) with the exFAT drive plugged in. The crash report shows
++    // madeira.external-mount-launch inside __getattrlist <- URL.resourceValues <- validateRoot holding CoreServices'
++    // MountInfo lock, and the main thread plus 4 other threads (a cache write, cover-cache trim, crash-report scan,
++    // scene persistence) all waiting on that lock in MountInfoPrepare. URL resource values take that process-wide lock;
++    // plain stat()/lstat() do not, so a stuck drive now blocks only the thread that asked about it.
++    // Off: env.MADEIRA_EXTERNAL_STAT_VALIDATE = 0 (the old URL calls).
++    static var statValidate: Bool { MadeiraConfig.flag("MADEIRA_EXTERNAL_STAT_VALIDATE") }
++
+     private static func validateRoot(_ root: URL, identity: String?) throws {
+-        guard try root.checkResourceIsReachable(),
+-              try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw ExternalStorageError.unavailable }
++        if statValidate {
++            var info = stat()
++            guard stat(root.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { throw ExternalStorageError.unavailable }
++        } else {
++            guard try root.checkResourceIsReachable(),
++                  try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw ExternalStorageError.unavailable }
++        }
+         if let identity { try ExternalStorageIdentity.verify(identity, root: root) }
+     }
+ 
+diff --git a/app/Madeira/ExternalStorage.swift b/app/Madeira/ExternalStorage.swift
+index c1da3b07..783cf55f 100644
+--- a/app/Madeira/ExternalStorage.swift
++++ b/app/Madeira/ExternalStorage.swift
+@@ -80,9 +80,18 @@ enum ExternalStorageIdentity {
+ 
+     static func verify(_ id: String, root: URL) throws {
+         let url = try ExternalStoragePath.native(marker, root: root)
+-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+-        guard values.isRegularFile == true, values.isSymbolicLink != true,
+-              (values.fileSize ?? 1024) <= 128,
++        // (external-validate-stat) lstat(), not URL resource values: those take CoreServices' process-wide MountInfo lock,
++        // which a stuck drive holds for good. Off: env.MADEIRA_EXTERNAL_STAT_VALIDATE = 0.
++        let regular: Bool, symlink: Bool, size: Int
++        if ExternalDrives.statValidate {
++            var info = stat()
++            guard lstat(url.path, &info) == 0 else { throw ExternalStorageError.identityMismatch }
++            regular = (info.st_mode & S_IFMT) == S_IFREG; symlink = false; size = Int(info.st_size)
++        } else {
++            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
++            regular = values.isRegularFile == true; symlink = values.isSymbolicLink == true; size = values.fileSize ?? 1024
++        }
++        guard regular, !symlink, size <= 128,
+               try String(contentsOf: url, encoding: .utf8) == id else {
+             throw ExternalStorageError.identityMismatch
+         }
+diff --git a/tests/host/check-external-storage.py b/tests/host/check-external-storage.py
+index 59a5d191..40f606e4 100644
+--- a/tests/host/check-external-storage.py
++++ b/tests/host/check-external-storage.py
+@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory() as tmp:
+     start = drives.index('private static func validate(')
+     end = drives.index('\n    private func save(', start)
+     validate = drives[start:end].replace('private static func', 'static func', 1)
+-    source.write_text('import Foundation\n' + folder + '\nenum RegistrationFixture {\n' + validate + '\n}\n' + main)
++    source.write_text('import Foundation\nenum ExternalDrives { static var statValidate: Bool { true } }\n' + folder + '\nenum RegistrationFixture {\n' + validate + '\n}\n' + main)
+     executable = Path(tmp) / 'check'
+     subprocess.run([swiftc, '-swift-version', '5', '-sanitize=address', str(source),
+                     *[str(app / name) for name in ['ExternalStorage.swift', 'SteamInstall.swift', 'SteamKeyValues.swift']],
+diff --git a/tests/host/check-steam-games.py b/tests/host/check-steam-games.py
+index 2d5d7303..e93dcc71 100644
+--- a/tests/host/check-steam-games.py
++++ b/tests/host/check-steam-games.py
+@@ -194,7 +194,7 @@ head = dock[dock.index('enum DockPerformancePolicy {'):dock.index('enum MadeiraD
+ body = (dock[dock.index('enum MadeiraDock {'):dock.index('    @MainActor private static var lastReport =')] +
+         dock[dock.index("    /// The host's environment for one launch."):])
+ stubs = r'''
+-enum ExternalDrives { static var steamLibraries: [String] { [] } }
++enum ExternalDrives { static var steamLibraries: [String] { [] }; static var statValidate: Bool { true } }
+ import Foundation
+ #if canImport(Glibc)
+ import Glibc
+diff --git a/tests/host/check-steam-library.py b/tests/host/check-steam-library.py
+index f153ca41..0556c6c1 100644
+--- a/tests/host/check-steam-library.py
++++ b/tests/host/check-steam-library.py
+@@ -534,7 +534,7 @@ size_t compression_decode_buffer(uint8_t *dst, size_t dst_size, const uint8_t *s
+ DECODERS_H = '#include "{app}/SwiftSteam/lzma_shim.h"\n'
+ 
+ STUBS = r'''
+-enum ExternalDrives { static var steamLibraries: [String] { [] } }
++enum ExternalDrives { static var steamLibraries: [String] { [] }; static var statValidate: Bool { true } }
+ import Foundation
+ #if canImport(FoundationNetworking)
+ import FoundationNetworking
+diff --git a/tests/host/check-steam-workshop.py b/tests/host/check-steam-workshop.py
+index 67cb7f0a..34d3ed0e 100644
+--- a/tests/host/check-steam-workshop.py
++++ b/tests/host/check-steam-workshop.py
+@@ -81,7 +81,7 @@ import Darwin
+ #endif
+ 
+ enum SteamLog { static func event(_ m: String) {}; static func trace(_ m: @autoclosure () -> String) {} }
+-enum ExternalDrives { static var steamLibraries: [String] { [] } }
++enum ExternalDrives { static var steamLibraries: [String] { [] }; static var statValidate: Bool { true } }
+ enum MadeiraConfig { static func get(_ key: String) -> String? { nil } }
+ 
+ var failures = 0

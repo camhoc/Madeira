@@ -1,0 +1,166 @@
+diff --git a/app/Madeira/ConfigCatalog.generated.swift b/app/Madeira/ConfigCatalog.generated.swift
+index effb09af..55e1ae3f 100644
+--- a/app/Madeira/ConfigCatalog.generated.swift
++++ b/app/Madeira/ConfigCatalog.generated.swift
+@@ -575,6 +575,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_BIG_PICTURE_LIBRARIES", title: "Big Picture: list Madeira's Steam games", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "ml2230: on (default): before each Big Picture start, Big Picture's libraryfolders.vdf (config/ and steamapps/) gets Madeira's Steam library (the Dock client's folder) and the libraries on connected drives, beside the client's own entries, so the games Madeira installed show as installed. 0: the files are left alone.", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_BIG_PICTURE_PIN", title: "Big Picture: keep the installed 32-bit client", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "ml2210: on (default): once Big Picture's folder holds the 32-bit client's web helper (bin/cef/cef.win7), steam.exe starts with -nobootstrapperupdate -skipinitialbootstrap, so it cannot move itself to the 64-bit client, whose CEF pools do not fit the address space. 0: Steam updates itself at every start, as before.", choices: [], sources: ["app/Madeira/Library.swift"]),
+         ConfigOption(key: "env.MADEIRA_CEF_VERBOSE", title: "Steam web helper: verbose CEF log", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "ml2230: on (default): steamwebhelper.exe gets --enable-logging=file --v=1 --log-severity=verbose, CEF's verbose file log. 0 (the Steam Big Picture list): Steam's own log level, which saves the UI threads the writes.", choices: [], sources: ["build/ntdll-unix/process_ios.c"]),
++        ConfigOption(key: "env.MADEIRA_DLC_SIZE_TOTAL", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_DLC_SIZE_TOTAL = 0`: the size rows show the game alone, as 0.2.85.", choices: [], sources: ["app/Madeira/SteamGames.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOCK", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_DOCK = 0` hides Dock. Without a built dockhost.exe it is hidden too.", choices: [], sources: ["app/Madeira/MadeiraDock.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOCK_AUTO_REVEAL", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "0: a window that may need the user never reveals the desktop by itself (Show desktop still does)", choices: [], sources: ["app/Madeira/DockStartScreen.swift"]),
+         ConfigOption(key: "env.MADEIRA_DOCK_CEG", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "The install record lists per-user executables: Dock asks Valve's client to prepare them before it launches. env.MADEIRA_DOCK_CEG = 0 never asks.", choices: [], sources: ["app/Madeira/MadeiraDock.swift"]),
+@@ -603,6 +604,7 @@ extension ConfigCatalog {
+         ConfigOption(key: "env.MADEIRA_INSTALL_SKIP_DOTNET", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "0: .NET Framework setups run too", choices: [], sources: ["app/Madeira/DockInstallers.swift"]),
+         ConfigOption(key: "env.MADEIRA_LIBRARY_COLLAPSE", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "MADEIRA_LIBRARY_COLLAPSE=0: the section titles do not collapse.", choices: [], sources: ["app/Madeira/SteamGames.swift"]),
+         ConfigOption(key: "env.MADEIRA_ONBOARDING", title: "First-run Steam setup", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_ONBOARDING = 0` (madeira.cfg or the environment) never opens setup and hides \"Run setup again\". On by default.", choices: [], sources: ["app/Madeira/Onboarding.swift"]),
++        ConfigOption(key: "env.MADEIRA_PAUSE_FILLED", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_PAUSE_FILLED = 0`: Pause is the light bordered button again, as 0.2.85.", choices: [], sources: ["app/Madeira/SteamGames.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_ALLOW_CRASHPAD", title: "Steam web helper: allow its crash reporter", kind: .bool, defaultValue: "0", category: "Steam & Dock", note: "ml2210: 1 (the Steam Big Picture list) lets steamwebhelper.exe start exactly one kind of child, --type=crashpad-handler, with its command line unchanged; without it the 32-bit web helper ends itself at start (crash server failed to launch). Every other --type= child stays refused. Off (default): all are refused.", choices: [], sources: ["build/ntdll-unix/process_ios.c"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_CLOUD", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "Whether Steam Cloud saves sync: Settings › Steam Cloud saves, kept in madeira.cfg as env.MADEIRA_STEAM_CLOUD (on unless it is 0; docs/STEAM_CLOUD.md). Turning it back on syncs the installed games at once.", choices: [], sources: ["app/Madeira/SteamGames.swift", "app/Madeira/SteamOwnedLibrary.swift"]),
+         ConfigOption(key: "env.MADEIRA_STEAM_CLOUD_AUTO", title: "", kind: .bool, defaultValue: "1", category: "Steam & Dock", note: "`env.MADEIRA_STEAM_CLOUD_AUTO = 0`: compare only; nothing is copied either way without the user asking on the game's page.", choices: [], sources: ["app/Madeira/SteamOwnedLibrary.swift"]),
+diff --git a/app/Madeira/Localizable.xcstrings b/app/Madeira/Localizable.xcstrings
+index 25536bad..20aed41b 100644
+--- a/app/Madeira/Localizable.xcstrings
++++ b/app/Madeira/Localizable.xcstrings
+@@ -5281,6 +5281,46 @@
+         }
+       }
+     },
++    "DLC you own downloads with the game, as in Steam. Turn one off to leave its files out; a change applies when the download next starts or resumes. The sizes above include the DLC that is on.": {
++      "localizations": {
++        "de": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "DLCs, die du besitzt, werden mit dem Spiel heruntergeladen, wie bei Steam. Schalte einen aus, um seine Dateien auszulassen; eine Änderung gilt, wenn der Download das nächste Mal startet oder fortgesetzt wird. Die Größen oben enthalten die eingeschalteten DLCs."
++          }
++        },
++        "es": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Los DLC que tienes se descargan con el juego, como en Steam. Desactiva uno para omitir sus archivos; el cambio se aplica cuando la descarga vuelva a empezar o se reanude. Los tamaños de arriba incluyen los DLC activados."
++          }
++        },
++        "ko": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "보유한 DLC는 Steam처럼 게임과 함께 다운로드됩니다. 끄면 해당 파일이 빠지며, 변경 사항은 다음에 다운로드가 시작되거나 재개될 때 적용됩니다. 위의 크기에는 켜져 있는 DLC가 포함됩니다."
++          }
++        },
++        "pt-BR": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Os DLCs que você tem são baixados com o jogo, como na Steam. Desative um para deixar seus arquivos de fora; a mudança vale quando o download começar ou retomar de novo. Os tamanhos acima incluem os DLCs ativados."
++          }
++        },
++        "ru": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "Ваши DLC скачиваются вместе с игрой, как в Steam. Выключите одно, чтобы пропустить его файлы; изменение применится при следующем старте или продолжении загрузки. Размеры выше включают включённые DLC."
++          }
++        },
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "你拥有的 DLC 会随游戏一起下载，如同 Steam。关掉某个就不下载它的文件；改动在下次开始或继续下载时生效。上面的体积包含已打开的 DLC。"
++          }
++        }
++      }
++    },
+     "DXMT (default)": {
+       "localizations": {
+         "de": {
+diff --git a/app/Madeira/SteamGames.swift b/app/Madeira/SteamGames.swift
+index f12840ab..e5f1daeb 100644
+--- a/app/Madeira/SteamGames.swift
++++ b/app/Madeira/SteamGames.swift
+@@ -1159,8 +1159,45 @@ struct SteamGameSheet: View {
+     @State private var partial = false
+     @State private var confirmCancel = false
+     @ObservedObject private var drives = ExternalDrives.shared
++    /// Redraws the sizes when a DLC switch changes (dlc-size-total).
++    @ObservedObject private var dlcChoices = SteamDLCChoices.shared
+     /// Where a new download goes (Install on); the setting's choice by default.
+     @State private var target: String?
++    /// `env.MADEIRA_DLC_SIZE_TOTAL = 0`: the size rows show the game alone, as 0.2.85.
++    static let dlcSizeTotal = MadeiraConfig.flag("MADEIRA_DLC_SIZE_TOTAL")
++    /// `env.MADEIRA_PAUSE_FILLED = 0`: Pause is the light bordered button again, as 0.2.85.
++    static let pauseFilled = MadeiraConfig.flag("MADEIRA_PAUSE_FILLED")
++
++    /// The DLC that downloads with the game (owned, has files, switched on): bytes to download and on disk,
++    /// and whether every one of them states a size.
++    private func dlcOn(_ game: SteamOwnedGame) -> (download: UInt64, install: UInt64, downloadKnown: Bool, installKnown: Bool) {
++        guard Self.dlcSizeTotal, SteamOwnedLibrary.dlcEnabled, let dlc = game.dlc else { return (0, 0, true, true) }
++        let off = SteamDLC.off(appID)
++        var download: UInt64 = 0, install: UInt64 = 0, downloadKnown = true, installKnown = true
++        for item in dlc where !item.depots.isEmpty && !off.contains(item.id) {
++            download = download.addingReportingOverflow(item.downloadBytes).overflow ? .max : download + item.downloadBytes
++            install = install.addingReportingOverflow(item.installBytes).overflow ? .max : install + item.installBytes
++            if item.downloadBytes == 0 { downloadKnown = false }
++            if item.installBytes == 0 { installKnown = false }
++        }
++        return (download, install, downloadKnown, installKnown)
++    }
++
++    /// "About 97.69 GB", with "Game 28.78 GB + DLC 68.91 GB" under it when DLC is on.
++    @ViewBuilder private func sizeRow(_ title: String, game: UInt64, dlc: UInt64, allKnown: Bool) -> some View {
++        if dlc == 0 {
++            LabeledContent(title, value: (allKnown ? "About " : "At least ") + formatBytes(Int64(clamping: game)))
++        } else {
++            let sum = game.addingReportingOverflow(dlc)
++            LabeledContent(title) {
++                VStack(alignment: .trailing, spacing: 2) {
++                    Text((allKnown ? "About " : "At least ") + formatBytes(Int64(clamping: sum.overflow ? UInt64.max : sum.partialValue)))
++                    Text("Game \(formatBytes(Int64(clamping: game))) + DLC \(formatBytes(Int64(clamping: dlc)))")
++                        .font(.caption).foregroundStyle(.secondary)
++                }
++            }
++        }
++    }
+ 
+     var body: some View {
+         let owned = SteamOwnedLibrary.enabled ? steam.owned : []
+@@ -1207,11 +1244,12 @@ struct SteamGameSheet: View {
+                         if item.installed == nil { SteamGameLanguagePicker(appID: appID) }
+                         if item.installed == nil { SteamBranchPicker(appID: appID) }
+                         if item.installed == nil, let game = steam.game(appID) {
++                            let dlc = dlcOn(game)
+                             if let bytes = game.downloadBytes {
+-                                LabeledContent("Download size", value: "About " + formatBytes(Int64(clamping: bytes)))
++                                sizeRow("Download size", game: bytes, dlc: dlc.download, allKnown: dlc.downloadKnown)
+                             }
+                             if let bytes = game.installBytes {
+-                                LabeledContent("Size on this device", value: "About " + formatBytes(Int64(clamping: bytes)))
++                                sizeRow("Size on this device", game: bytes, dlc: dlc.install, allKnown: dlc.installKnown)
+                             }
+                             if game.downloadBytes == nil && game.installBytes == nil {
+                                 Text("Steam states no size for this game. Refresh your Steam library to read it again.")
+@@ -1228,7 +1266,11 @@ struct SteamGameSheet: View {
+                         } header: {
+                             Text("DLC")
+                         } footer: {
+-                            Text("DLC you own downloads with the game, as in Steam. Turn one off to leave its files out; a change applies when the download next starts or resumes. The sizes above are the game's alone.")
++                            if Self.dlcSizeTotal {
++                                Text("DLC you own downloads with the game, as in Steam. Turn one off to leave its files out; a change applies when the download next starts or resumes. The sizes above include the DLC that is on.")
++                            } else {
++                                Text("DLC you own downloads with the game, as in Steam. Turn one off to leave its files out; a change applies when the download next starts or resumes. The sizes above are the game's alone.")
++                            }
+                         }
+                     }
+                     Section {
+@@ -1271,8 +1313,14 @@ struct SteamGameSheet: View {
+         } else if let download = steam.downloads[appID] {
+             switch download.state {
+             case .active, .queued:
+-                Button { steam.pause(appID) } label: { steamActionLabel("Pause", symbol: "pause.fill") }
+-                    .buttonStyle(.bordered)
++                if Self.pauseFilled {
++                    // A light bordered button over the blurred cover read as faded or turned off (Cameron, 0.2.84).
++                    Button { steam.pause(appID) } label: { steamActionLabel("Pause", symbol: "pause.fill") }
++                        .buttonStyle(.borderedProminent)
++                } else {
++                    Button { steam.pause(appID) } label: { steamActionLabel("Pause", symbol: "pause.fill") }
++                        .buttonStyle(.bordered)
++                }
+             case .paused:
+                 Button { steam.install(appID) } label: { steamActionLabel("Resume", symbol: "arrow.down.circle.fill") }
+                     .buttonStyle(.borderedProminent)

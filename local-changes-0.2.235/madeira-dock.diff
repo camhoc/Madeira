@@ -116,6 +116,19 @@ index 751820a..a2e5b99 100644
 +RequestCustomBinaries check) and a name check for every moved slot. Device
 +behaviour is unproven until a device runs Dock on this client.
 +
+diff --git a/docs/HISTORY.md b/docs/HISTORY.md
+index 717066b..11f98fd 100644
+--- a/docs/HISTORY.md
++++ b/docs/HISTORY.md
+@@ -250,7 +250,7 @@ authentication/ownership checks are unchanged. Device login remains unproven.
+ Log 60 confirms client loading works after ml1850. Its normal return 30 was
+ the exact-client gate: the device has the official January DLL rather than the
+ previous PC build. Dock now selects one of two exact, independently inspected
+-layouts. See [CLIENT_LAYOUTS.md](docs/CLIENT_LAYOUTS.md) for provenance, ABI
++layouts. See [CLIENT_LAYOUTS.md](CLIENT_LAYOUTS.md) for provenance, ABI
+ checks and limits. MADEIRA_DOCK_CLIENT_202601=0 disables the January adapter.
+ The compatibility probe passes with login disabled; device token authentication
+ and game launch remain unproven. Original authentication/ownership gates remain.
 diff --git a/src/client_layout.c b/src/client_layout.c
 index 833f39e..24a4135 100644
 --- a/src/client_layout.c
@@ -180,19 +193,46 @@ index 77750a8..0bef3c8 100644
  };
  const struct dock_client_layout *dock_client_layout(const char *sha256);
  bool dock_method_is(uintptr_t module, void *object, unsigned slot, uintptr_t rva);
+diff --git a/src/hold.c b/src/hold.c
+index 4d40759..cd67949 100644
+--- a/src/hold.c
++++ b/src/hold.c
+@@ -98,7 +98,7 @@ bool sh_hold_poll(struct sh_hold *hold, const struct sh_observer *o)
+         if (!Process32FirstW(snapshot, &process)) break;
+         do {
+             uint32_t pid = process.th32ProcessID, parent = process.th32ParentProcessID;
+-            if (!pid || pid == hold->self) continue;
++            if (!pid || pid == hold->self || (hold->ignore && pid == hold->ignore)) continue;
+             struct sh_hold_entry *entry = find_entry(hold, pid);
+             if (entry) {
+                 entry->last_seen_ms = now;
+diff --git a/src/hold.h b/src/hold.h
+index 77d5b12..2f31a70 100644
+--- a/src/hold.h
++++ b/src/hold.h
+@@ -28,6 +28,7 @@ struct sh_hold {
+     uint64_t polled_at;
+     bool holding;
+     uint32_t self;
++    uint32_t ignore;                  /* dock-web-helper: a child of this host that is not the game's, or 0 */
+     const wchar_t *listed;            /* MADEIRA_DOCK_KEEP_ALIVE's image names, or NULL */
+     wchar_t windows_dir[MAX_PATH];
+ };
 diff --git a/src/launch.c b/src/launch.c
-index e808b27..e226b52 100644
+index e808b27..d88ebb6 100644
 --- a/src/launch.c
 +++ b/src/launch.c
-@@ -10,6 +10,7 @@
+@@ -9,7 +9,9 @@
+ #include "hold.h"
  #include "scm.h"
  #include "validation.h"
++#include "webhelper.h"
  #include <stdio.h>
 +#include <stdlib.h>
  #include <string.h>
  #include <wchar.h>
  
-@@ -33,15 +34,58 @@ static bool method_is(HMODULE module, void *object, unsigned slot, uintptr_t rva
+@@ -33,15 +35,58 @@ static bool method_is(HMODULE module, void *object, unsigned slot, uintptr_t rva
  }
  
  struct saved_value { HKEY key; const wchar_t *name; DWORD previous, written; bool existed, changed; };
@@ -253,7 +293,7 @@ index e808b27..e226b52 100644
      v->changed = true;
      return true;
  }
-@@ -58,6 +102,185 @@ static bool restore(struct saved_value *v)
+@@ -58,6 +103,185 @@ static bool restore(struct saved_value *v)
      return status == ERROR_SUCCESS;
  }
  
@@ -439,7 +479,7 @@ index e808b27..e226b52 100644
  static volatile LONG interrupted;
  static BOOL WINAPI on_control(DWORD control)
  {
-@@ -82,6 +305,9 @@ static BOOL WINAPI on_control(DWORD control)
+@@ -82,6 +306,9 @@ static BOOL WINAPI on_control(DWORD control)
   */
  #define SH_CEG_WAIT_MS (5ULL * 60 * 1000)
  #define SH_CEG_BUSY_RETRY_MS 10000
@@ -449,19 +489,51 @@ index e808b27..e226b52 100644
  typedef int32_t (__thiscall *ceg_request_fn)(void *, uint32_t, bool, bool, uint32_t *);
  
  static bool wide_flag(const wchar_t *name, wchar_t expected)
-@@ -90,8 +316,9 @@ static bool wide_flag(const wchar_t *name, wchar_t expected)
+@@ -90,8 +317,41 @@ static bool wide_flag(const wchar_t *name, wchar_t expected)
      return GetEnvironmentVariableW(name, value, 4) == 1 && value[0] == expected;
  }
  
 -/* Returns 0 once every started job reported success, otherwise 49 (or 12
 - * for a malformed callback). Only numeric results are reported: no paths.
++/* dock-web-helper: starts Valve's web helper and waits, bounded, until it
++ * serves this host. Valve's client keeps being served meanwhile. Whatever
++ * happens the launch goes on; false only for a malformed callback.
++ */
++static bool web_helper_bring_up(struct sh_web_helper *helper, HMODULE module, const struct sh_api *api,
++                                const struct sh_observer *o, int32_t pipe)
++{
++    if (!sh_web_helper_start(helper, module, o)) return true;
++    uint64_t begin = o->now_ms();
++    int32_t code = 0;
++    while (!InterlockedCompareExchange(&interrupted, 0, 0)) {
++        for (unsigned batch = 0; batch < 64; ++batch) {
++            struct sh_callback cb = {0};
++            if (!api->get_callback(pipe, &cb)) break;
++            bool valid = cb.id > 0 && cb.size >= 0 && (!cb.size || cb.data);
++            api->free_callback(pipe);
++            if (!valid) return false;
++        }
++        if (sh_web_helper_ready()) {
++            o->event("web-helper-ready-ms", (int32_t)(o->now_ms() - begin));
++            return true;
++        }
++        if (!sh_web_helper_alive(helper, &code)) return true;   /* its exit code is reported at the end */
++        if (o->now_ms() - begin >= SH_WEB_HELPER_WAIT_MS) {
++            o->event("web-helper-late", 1);
++            return true;
++        }
++        o->sleep_ms(50);
++    }
++    return true;
++}
++
 +/* Returns 0 once every started job reported success, or at once when the
 + * first request started none (already prepared), otherwise 49 (or 12 for a
 + * malformed callback). Only numeric results are reported: no paths.
   */
  static int prepare_custom_binaries(HMODULE module, void *client_user,
                                     const struct sh_api *api, const struct sh_observer *o,
-@@ -106,7 +333,7 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
+@@ -106,7 +366,7 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
      struct sh_ceg_progress progress = {0};
      uint64_t begin = o->now_ms(), retry_at = begin;
      bool waiting = false;
@@ -470,7 +542,7 @@ index e808b27..e226b52 100644
      int32_t logged_reply = INT32_MIN;
      while (!InterlockedCompareExchange(&interrupted, 0, 0)) {
          uint64_t now = o->now_ms();
-@@ -126,6 +353,14 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
+@@ -126,6 +386,14 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
              } else {
                  o->event("ceg-request-result", status);
                  o->event("ceg-request", jobs == UINT32_MAX ? -1 : (int32_t)jobs);
@@ -485,7 +557,7 @@ index e808b27..e226b52 100644
                  if (step != SH_CEG_WAIT) {
                      o->event("ceg-result", progress.failure);
                      return 49;
-@@ -156,6 +391,19 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
+@@ -156,6 +424,19 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
                  o->event("ceg-result", 1);
                  return 0;
              }
@@ -505,7 +577,7 @@ index e808b27..e226b52 100644
              if (step == SH_CEG_FAIL) {
                  o->event("ceg-finished-jobs", (int32_t)progress.finished);
                  o->event("ceg-result", progress.failure);
-@@ -168,6 +416,179 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
+@@ -168,6 +449,179 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
      return 49;
  }
  
@@ -685,7 +757,7 @@ index e808b27..e226b52 100644
  int sh_launch(HMODULE module, void *engine, void *client_user,
                const struct sh_api *api, const struct sh_observer *o,
                int32_t pipe, int32_t user, uint64_t steamid, uint32_t appid,
-@@ -214,14 +635,114 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -214,14 +668,114 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
      static char actual_utf8[32768];
      static wchar_t actual[32768], expected[32768], normalized[32768];
      DWORD length = GetEnvironmentVariableW(L"MADEIRA_STEAM_HOST_EXPECTED_INSTALL", expected, 32768);
@@ -807,7 +879,7 @@ index e808b27..e226b52 100644
          return 41;
      }
      o->event("launch-install-directory-verified", 1);
-@@ -252,6 +773,15 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -252,8 +806,18 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
      HKEY active = NULL, machine = NULL;
      int result = 42;
      struct saved_value values[3] = {0};
@@ -822,8 +894,11 @@ index e808b27..e226b52 100644
 +    uint64_t dock_view_last = 0;
      struct sh_friends friends;
      bool friends_started = false;
++    struct sh_web_helper web_helper = {0};   /* dock-web-helper; declared here so every `goto done` finds it set */
      /* ml1990: the public app sets MADEIRA_STEAM_HOST_CEG=1 only for an app
-@@ -278,20 +808,53 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+      * whose depot manifests flag CustomExecutable files, and records them in
+      * the manifest's CheckGuid block. Failure never launches the game.
+@@ -278,20 +842,57 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
              result = 42;
          }
      }
@@ -875,6 +950,10 @@ index e808b27..e226b52 100644
 +        o->event("launch-steamapi-probe", dock_probe_last);
 +    }
      SetConsoleCtrlHandler(on_control, TRUE);
++    if (sh_web_helper_wanted() && !web_helper_bring_up(&web_helper, module, api, o, pipe)) {   /* needs the published pid; before the game asks */
++        result = SH_CALLBACK_INVALID;
++        goto done;
++    }
      uint64_t gameid = appid;
      uint64_t call = ((launch_fn)(*(void ***)manager)[2])(manager, &gameid, launch_option, 0, user_arguments);
      o->event("launch-request-submitted", call != 0);
@@ -883,7 +962,12 @@ index e808b27..e226b52 100644
      if (!call) { result = 43; goto done; }
      sh_friends_init(&friends, module, engine, user, pipe, steamid, appid, layout, o);
      friends_started = true;
-@@ -344,6 +907,44 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -340,10 +941,49 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+     enum sh_keep_alive_mode keep_mode = sh_keep_alive_mode(keep_length ? keep_value : NULL);
+     static struct sh_hold hold;
+     sh_hold_init(&hold, keep_mode == SH_KEEP_ALIVE_OFF ? NULL : keep_value);
++    hold.ignore = web_helper.pid;   /* dock-web-helper: Dock's own child, not the game's */
+     uint64_t held_since = 0;
      bool held = false;
      result = 44;
      while (!InterlockedCompareExchange(&interrupted, 0, 0)) {
@@ -928,7 +1012,7 @@ index e808b27..e226b52 100644
          for (unsigned batch = 0; batch < 64; ++batch) {
              struct sh_callback cb = {0};
              if (!api->get_callback(pipe, &cb)) break;
-@@ -456,7 +1057,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -456,7 +1096,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
              if (!call) { result = 43; goto done; }
              begin = o->now_ms();
          }
@@ -937,7 +1021,7 @@ index e808b27..e226b52 100644
          if (!seen_running && result_rejected && o->now_ms() - begin > 5000) {
              if (config_began) o->event("launch-config-gave-up", (int32_t)retries);
              if (session_began) o->event("launch-session-gave-up", (int32_t)retries);
-@@ -464,10 +1065,11 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -464,10 +1104,12 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
              break;
          }
          if (!seen_running && o->now_ms() - begin > 90000) break;
@@ -946,11 +1030,12 @@ index e808b27..e226b52 100644
      }
  done:
      if (friends_started) sh_friends_end(&friends);
++    sh_web_helper_end(&web_helper, o);
 +    view_mirror_restore(&dock_view);   /* dock-steam-views: before the 64-bit restore below (the same key without Wow6432Node) */
      SetConsoleCtrlHandler(on_control, FALSE);
      bool restored = true;
      /* Another Steam process may have claimed registration while this host was
-@@ -480,6 +1082,7 @@ done:
+@@ -480,6 +1122,7 @@ done:
      }
      if (restored)
          for (int i = 2; i >= 0; --i) if (!restore(&values[i])) restored = false;
@@ -1473,6 +1558,19 @@ index 1590039..a29e18a 100644
      assert(sh_ceg_request_step(2, 0, &progress) == SH_CEG_FAIL && progress.failure == 2);
      assert(sh_ceg_request_step(55, 3, &progress) == SH_CEG_FAIL && progress.failure == 55);
      assert(sh_ceg_request_step(1, UINT32_MAX, &progress) == SH_CEG_FAIL);
+diff --git a/tools/build.sh b/tools/build.sh
+index 2e4034e..e91526a 100644
+--- a/tools/build.sh
++++ b/tools/build.sh
+@@ -15,7 +15,7 @@ for arch in x86_64 i686; do
+     [[ -x "$compiler" ]] || { echo "Missing cross compiler: $compiler" >&2; exit 1; }
+     "$compiler" -std=c11 -O2 -Wall -Wextra -Werror -Wno-cast-function-type \
+         -static -Wl,--strip-all -o "$output/dockhost-$arch.exe" \
+-        src/main.c src/probe.c src/session.c src/launch.c src/validation.c src/auth.c src/client_layout.c src/scm.c src/friends.c src/friends_format.c src/hold.c -ladvapi32 -luser32
++        src/main.c src/probe.c src/session.c src/launch.c src/validation.c src/auth.c src/client_layout.c src/scm.c src/friends.c src/friends_format.c src/hold.c src/webhelper.c -ladvapi32 -luser32
+ done
+ echo "Built x86-64 and i386 probes in $output"
+ # Staging is explicit: experimental probes are not a new default launch route.
 diff --git a/tools/check-client-layout.py b/tools/check-client-layout.py
 index e68294a..392fd35 100644
 --- a/tools/check-client-layout.py

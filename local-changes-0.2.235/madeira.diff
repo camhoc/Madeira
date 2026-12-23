@@ -1,0 +1,24 @@
+diff --git a/FEX b/FEX
+--- a/FEX
++++ b/FEX
+@@ -1 +1 @@
+-Subproject commit a43e0b919bf0d44ce4e5e30fee50b436db56da0a
++Subproject commit a43e0b919bf0d44ce4e5e30fee50b436db56da0a-dirty
+diff --git a/dxmt b/dxmt
+--- a/dxmt
++++ b/dxmt
+@@ -1 +1 @@
+-Subproject commit 1b132ed2091c48b8c8fcf4ca7c9b5b73975bdb30
++Subproject commit 1b132ed2091c48b8c8fcf4ca7c9b5b73975bdb30-dirty
+diff --git a/madeira-dock b/madeira-dock
+--- a/madeira-dock
++++ b/madeira-dock
+@@ -1 +1 @@
+-Subproject commit 9ce5d634fd7c72ad32292d007d533de84beb6a56
++Subproject commit 9ce5d634fd7c72ad32292d007d533de84beb6a56-dirty
+diff --git a/wine b/wine
+--- a/wine
++++ b/wine
+@@ -1 +1 @@
+-Subproject commit 1d4db46d83439100bf5e87085425ac1c764bf7ae
++Subproject commit 1d4db46d83439100bf5e87085425ac1c764bf7ae-dirty

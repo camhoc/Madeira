@@ -15,14 +15,23 @@
       "localizedDescription": "Windows games on iPhone and iPad. Nightly test build; source code for each build: github.com/camhoc/Madeira/releases",
       "iconURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8772E",
-      "version": "0.2.232",
-      "buildVersion": "232",
+      "version": "0.2.233",
+      "buildVersion": "233",
       "versionDate": "2026-12-22",
-      "versionDescription": "Madeira Nightly 0.2.232\n\nOn by default:\n- Open drives plugged in after Madeira started, so Play works without a restart (MADEIRA_EXTERNAL_LATE_DRIVES)\n- Ask to reopen Madeira when a game's fixed address is taken (MADEIRA_FIXED_BASE_CHECK)\n- Get Help: a \"tell us in your own words\" box under \"Not what you saw?\" (MADEIRA_GET_HELP_WORDS)\n- Metal API menu: MetalVulkan and MetalCL as choices in a game's settings, cores by BOR1NG (MADEIRA_METAL_API_MENU)\n- Say when Low Power Mode or Eco mode slows a game (MADEIRA_POWER_NOTICE)\n- Upload saves and close counts as a normal end, not a crash (MADEIRA_QUIT_UPLOAD_END)\n- Roblox Studio: \"Log In via Browser\" opens a sign-in sheet and hands the answer back (MADEIRA_SIGNIN_LINK)\n- Game lists updated: Deep Rock Galactic, Teardown and Roblox Studio\n\nOn by itself for one game only:\n- Roblox Studio: starts in the Wine desktop with its own memory list (MADEIRA_ROBLOX_DESKTOP)\n- Resident Evil Requiem: translated code is kept between runs, with a file size limit (FEX_DISKCACHE, FEX_DISKCACHEMAXFILESIZE)\n- OMORI: the 32-bit helper programs get their own ntdll (MADEIRA_CHILD_NTDLL_OWN)\n- Teardown: draw commands that also change buffers are expanded (MADEIRA_D3D12_INDIRECT_EXPAND)\n- Age of Empires III: Definitive Edition: executable memory is placed next to the game's exe (MADEIRA_EXE_WINDOW_NEAR_ALLOC)\n- Plutonium: console output no longer overwrites code in the 32-bit emulator (MADEIRA_FEX_IOSB_WOW)\n- Cyberpunk 2077: executable memory that landed low is kept (MADEIRA_POOL_STRAY_KEEP)\n- Dome Keeper and a few other games: a JIT pool that came out short is filled up (MADEIRA_POOL_TOPUP)\n- BeamNG.drive: the swap file also covers the top of the emulator's arena, and a full memory map borrows Chromium's unused metadata space (MADEIRA_SC2_ARENA_TOP_SWAP, MADEIRA_SC2_META_LEND)\n- Final Fantasy X and X-2, DREDGE and OMORI: 32-bit games keep wake-ups meant for the game (MADEIRA_WOW_KEEP_ALERT)\n\nOff:\n- Fewer processes for a Chromium game, in a game's own config (MADEIRA_CHROMIUM_LEAN)\n- Give 32-bit helper programs of a 64-bit game their own ntdll (MADEIRA_EC_WOW_NTDLL)\n- FEX: stop the lock's diagnostic stack walk at the top of the stack, set in Teardown's own list (MADEIRA_FEXLOCK_WALK_BOUND)\n- FEX: give back the code buffer of a thread the game ended (MADEIRA_FEX_DEAD_THREAD_FREE)\n- FEX: programs translated one block at a time (MADEIRA_FEX_MB0_EXES)\n- A game's own line wins over madeira.cfg in the app too (MADEIRA_GAME_LINE_FIRST)\n- 0 turns the old on/off switches off (MADEIRA_OFF_VALUES)\n- Resident Evil Requiem: reserved swap (MADEIRA_RE9_RESERVED_SWAP)\n- Minecraft Dungeons II: 32 GB pools on a 16 GB boundary (MADEIRA_SC2_PA32_ALIGN16)\n- Unreal settings written before each start, used by GRIP: Combat Racing's own config (MADEIRA_UE_INI_SEED)\n- Direct3D 11: keep compressed textures compressed on iPhone 12 to 15 (MADEIRA_DXMT_BC_ASTC)\n- Free finished upload memory early (MADEIRA_DXMT_RING_TRIM)",
-      "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.232-og/Madeira.Nightly.232.og.ipa",
-      "size": 397394889,
+      "versionDescription": "Madeira Nightly 0.2.233\n\nOn by default:\n- Offer the newer Steam client when a game needs it, before the game starts (MADEIRA_DOCK_CLIENT_NEED)\n- Short-map hold check walks the map entries, where short-map-wow-slot is on (MADEIRA_SHORT_MAP_HOLD_WALK)\n- Add a Game opens drives and folders you added in Settings (MADEIRA_BROWSER_FOLLOW_LINKS)\n- Stay open and offer Enable JIT when the JIT app stops answering, instead of closing after 10 seconds (MADEIRA_JIT_LOST_DEBUGGER)\n- Sending logs no longer closes the app when a log file is missing (MADEIRA_LOG_OUTBOX_GUARD)\n- A tip when a Steam game says Steam was not found (MADEIRA_STEAM_MISS_HINT)\n\nOn by itself for one game only:\n- Pause threads fully: not while they hold an engine lock, for Cat Mail Co., Football Manager 27 and STORY OF SEASONS: Grand Bazaar (MADEIRA_SUSPEND_LOCK_SAFE)\n- Keep your resolution in the game's list, for Resident Evil 0 and a few other games (MADEIRA_VMODE_SESSION_SIZE)\n\nOff:\n- Values set in a game's own .cfg file before each start, used by SpaceEngine's list (MADEIRA_GAME_CFG_SEED)\n- Social Club layout 2: hold the last 1 GB Chromium needs, for GTA V Enhanced (MADEIRA_SC2_TRUSTED_HOLD)",
+      "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.233-og/Madeira.Nightly.233.og.ipa",
+      "size": 397513957,
       "minOSVersion": "18.0",
       "versions": [
+        {
+          "version": "0.2.233",
+          "buildVersion": "233",
+          "date": "2026-12-22",
+          "localizedDescription": "Madeira Nightly 0.2.233\n\nOn by default:\n- Offer the newer Steam client when a game needs it, before the game starts (MADEIRA_DOCK_CLIENT_NEED)\n- Short-map hold check walks the map entries, where short-map-wow-slot is on (MADEIRA_SHORT_MAP_HOLD_WALK)\n- Add a Game opens drives and folders you added in Settings (MADEIRA_BROWSER_FOLLOW_LINKS)\n- Stay open and offer Enable JIT when the JIT app stops answering, instead of closing after 10 seconds (MADEIRA_JIT_LOST_DEBUGGER)\n- Sending logs no longer closes the app when a log file is missing (MADEIRA_LOG_OUTBOX_GUARD)\n- A tip when a Steam game says Steam was not found (MADEIRA_STEAM_MISS_HINT)\n\nOn by itself for one game only:\n- Pause threads fully: not while they hold an engine lock, for Cat Mail Co., Football Manager 27 and STORY OF SEASONS: Grand Bazaar (MADEIRA_SUSPEND_LOCK_SAFE)\n- Keep your resolution in the game's list, for Resident Evil 0 and a few other games (MADEIRA_VMODE_SESSION_SIZE)\n\nOff:\n- Values set in a game's own .cfg file before each start, used by SpaceEngine's list (MADEIRA_GAME_CFG_SEED)\n- Social Club layout 2: hold the last 1 GB Chromium needs, for GTA V Enhanced (MADEIRA_SC2_TRUSTED_HOLD)",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.233-og/Madeira.Nightly.233.og.ipa",
+          "size": 397513957,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.2.232",
           "buildVersion": "232",
@@ -185,6 +194,17 @@
     }
   ],
   "news": [
+    {
+      "title": "Madeira Nightly 0.2.233",
+      "identifier": "nightly-0.2.233",
+      "caption": "Steam client offer for games that need it, a tip when Steam is not found, JIT app stays open, and fixes for games that stall or crash.",
+      "date": "2026-12-22",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.233-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
     {
       "title": "Madeira Nightly 0.2.232",
       "identifier": "nightly-0.2.232",

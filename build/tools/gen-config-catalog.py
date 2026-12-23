@@ -179,6 +179,11 @@ OVERLAY = {
                 "note": "Default on. Madeira Dock's sheet offers Valve's January 2026 (default), September 2026 and November 2026 Steam client builds; "
                         "a newer one is for a game whose own Steam library the January client refuses. 0 hides the choice and installs January 2026 only, "
                         "as before; a newer client that is already installed stays until it is switched back. Read when the sheet opens."},
+    # (dock-client-need) app/Madeira/SteamRuntime.swift, ContentView.swift, MadeiraDockView.swift.
+    "env.MADEIRA_DOCK_CLIENT_NEED": {"category": "App & front end", "title": "Offer the newer Steam client when a game needs it", "kind": "bool", "default": "1",
+                "note": "Default on. Play looks at the steam_api DLL in a Steam game's folder; when it asks for an interface the installed Steam client lacks "
+                        "(SteamUtils011: Path of Exile 2 and other games built since mid-2026), Madeira offers the November 2026 client before the game starts. "
+                        "Nothing changes until the player taps Switch. 0: never asks; the choice stays in Settings. Read at Play."},
     # (steam-pin-client, steam-pin-cfg) app/Madeira/ContentView.swift, SteamRuntime.swift.
     "env.MADEIRA_STEAM_PIN_CLIENT": {"category": "App & front end", "title": "Keep the Steam client build Dock supports", "kind": "bool", "default": "1",
                 "note": "Default on. While the Steam folder's steamclient64.dll is the exact pinned build, steam.exe is started with -nobootstrapperupdate and "
@@ -263,8 +268,8 @@ OVERLAY = {
     "env.MADEIRA_DOCK_PUMP_MS": {"category": "Steam & Dock", "title": "Dock: shorter wait loop for 20 s (1..50 ms)", "kind": "text", "default": "",
                 "note": "Empty by default. An experiment: the wait loop sleeps this long instead of 50 ms for 20 s after the launch request."},
     # (dock-steam-views) build/dock-patches/0014-dock-steam-views.patch (madeira-dock).
-    "env.MADEIRA_DOCK_STEAM_VIEWS": {"category": "Steam & Dock", "title": "Dock: publish Steam entries in the 32-bit registry view too", "kind": "bool", "default": "0",
-                "note": "Off by default. 1: Dock also writes its pid and user into the 32-bit view of the Steam ActiveProcess key, which a 32-bit game reads when the prefix has a Wow6432Node key there, and puts them back at the end."},
+    "env.MADEIRA_DOCK_STEAM_VIEWS": {"category": "Steam & Dock", "title": "Dock: publish Steam entries in the 32-bit registry view too", "kind": "bool", "default": "1",
+                "note": "On by default, and does something only when a launcher has left a Wow6432Node key in HKCU. 0 turns it off. Dock also writes its pid and user into the 32-bit view of the Steam ActiveProcess key, which every game (32- and 64-bit) reads when a launcher has left a Wow6432Node key in HKCU, and puts them back at the end. launch-view-split in the log says the key is there."},
     # (dock-ceg-service-restart) build/dock-patches/0015-dock-ceg-service-restart.patch (madeira-dock).
     "env.MADEIRA_DOCK_CEG_SERVICE_RESTART": {"category": "Steam & Dock", "title": "Dock: start Steam Client Service again when it died", "kind": "bool", "default": "0",
                 "note": "Off by default. 1: after the 2 s settle Dock looks at the service once more and starts it again when it is gone, up to three rounds (ceg-service-alive-after-settle, ceg-service-restarts)."},
@@ -922,9 +927,9 @@ OVERLAY = {
     "env.MADEIRA_EC_PFAF_INT3": {"category": "x86 emulation (FEX)", "title": 'FEX: alignment flag for int3 / invalid / single-step traps', "kind": "bool", "default": "1",
                 "note": "[pfaf-int3] (Overwatch 2): on (default): the alignment flag reaches the program's handler for int3, invalid-instruction and single-step traps. Needs MADEIRA_EC_PFAF_KEEP. 0: as before."},
     "env.MADEIRA_OFF_VALUES": {"category": "Debugging / logs", "title": "0 turns the old on/off switches off", "kind": "bool", "default": "0",
-                "note": "[off-values] on (default): 14 old debug switches (MADEIRA_NO_GL, MADEIRA_QUIET, MADEIRA_NO_HEAL and others) that any value turned on, 0 included, are off when their line says 0, off, no, false or nothing. 0: any value turns them on, as before."},
+                "note": "[off-values] off by default (no approved-on line); 1 turns it on: 14 old debug switches (MADEIRA_NO_GL, MADEIRA_QUIET, MADEIRA_NO_HEAL and others) that any value turned on, 0 included, are off when their line says 0, off, no, false or nothing. Without the 1: any value turns them on, as before."},
     "env.MADEIRA_GAME_LINE_FIRST": {"category": "Debugging / logs", "title": "A game's own line wins over madeira.cfg in the app too", "kind": "bool", "default": "0",
-                "note": "(game-line-first) on (default): while a game runs, the app's own switches take the game's env line first, then madeira.cfg's, the order the engine already used; five choices made while a start is prepared (Steam and Epic identity, Delphi x87, Unity display path) read the game's own line too. 0, in madeira.cfg: madeira.cfg first, as before."},
+                "note": "(game-line-first) off by default (no approved-on line); 1 turns it on: while a game runs, the app's own switches take the game's env line first, then madeira.cfg's, the order the engine already used; five choices made while a start is prepared (Steam and Epic identity, Delphi x87, Unity display path) read the game's own line too. Without the 1, in madeira.cfg: madeira.cfg first, as before."},
     "env.MADEIRA_CFG_LOSSY_ENV": {"category": "Logs and reports", "title": "madeira.cfg: keep env lines when the file is not UTF-8", "kind": "bool", "default": "1",
                 "note": "[cfg-lossy-env] on (default): if madeira.cfg has a byte that is not UTF-8 (for example a comment saved as Windows-1252), the file is read as Latin 1 so its env lines still reach the game. 0: as before (no env line is exported from such a file). From upstream Madeira PR 629 (spenstars1)."},
     "env.MADEIRA_RING_FOLLOW_DEREF_OFF": {"category": "Debugging / logs", "title": "Black Ops III: skip the pointer dumps in ring-follow", "kind": "bool", "default": "0",
@@ -1073,6 +1078,9 @@ OVERLAY = {
     # (external-late-drives) app/Madeira/ExternalDrives.swift openLate/openNow/reopenPicked.
     "env.MADEIRA_EXTERNAL_LATE_DRIVES": {"category": "App & front end", "title": "Open drives plugged in after Madeira started", "kind": "bool", "default": "1",
                 "note": "On by default. A saved drive that was missing at app start is tried again every 5 s while Madeira is on screen and no game runs, on coming back to Madeira, on Play and when a Steam download starts; picking a saved folder again renews it instead of adding it twice. 0: drives open at app start and at a game's start only, as before."},
+    # (browser-link-open) app/Madeira/Library.swift ExecutableBrowser.
+    "env.MADEIRA_BROWSER_FOLLOW_LINKS": {"category": "App & front end", "title": "Open added drives in Add a Game", "kind": "bool", "default": "1",
+                "note": "On by default. A drive or folder added in Settings is a link inside drive_c/External; Add a Game now lists what the link points at. 0: the old way, which stops with \"The file couldn't be opened\"."},
     "env.MADEIRA_EXTERNAL_NESTED_LOG": {"category": "App & front end", "title": "Log nested drive libraries", "kind": "bool", "default": "1",
                 "note": "Drive libraries: the log names a Steam library that sits inside another listed library on the same drive (both are written to libraryfolders.vdf; Valve's client may keep only one; DJMAX RESPECT V code 41, Sentry Nov 16). Log only. 0 leaves the line out."},
     "env.MADEIRA_DOTNET10": {"category": "App & front end", "title": ".NET 10 runtime in Settings", "kind": "bool", "default": "1",
@@ -1094,6 +1102,8 @@ OVERLAY = {
                 "note": "ml2220: on (default): when two adjacent guest windows' reserved areas have merged into one (a slot carved from the holdback beside slot 0), a 32-bit process's allocation is judged by the window that holds its request. Before, the first window in the merged area decided, the second process was refused its own window and failed to create its TEB (every second concurrent 32-bit process of a session). 0: as before."},
     "env.MADEIRA_WOW_KEEP_ALERT": {"category": "Synchronisation", "title": "32-bit games: keep wake-ups meant for the game", "kind": "bool", "default": "0",
                 "note": "[wow-alert] (wow-keep-alert) Off by default. 1: when the emulator waits for one of its own locks on a 32-bit game's thread, a wake-up meant for the game is handed back to it. Before, it was used up and that thread slept forever on a free lock (FINAL FANTASY X/X-2 HD Remaster, build 221: still picture after 6 frames). 0: as before.", "sources": ["wine/dlls/ntdll/sync.c"]},
+    "env.MADEIRA_SUSPEND_LOCK_SAFE": {"category": "Exceptions & threads", "title": "Pause threads fully: not while they hold an engine lock", "kind": "bool", "default": "0",
+                "note": "[suspend-safe] (suspend-lock-safe) Off by default; only does something together with env.MADEIRA_REAL_SUSPEND = 1 (Unity IL2CPP games). 1: a thread that holds one of the emulator's own locks runs on until it lets go, then it is paused, half a second at most. Before, the game's memory cleanup could pause it with the lock held and then wait for that lock itself: a still picture for good (Cat Mail Co., Football Manager 27, STORY OF SEASONS: Grand Bazaar). 0: as before.", "sources": ["build/wineserver/mach_ios.c"]},
     "env.MADEIRA_WOW_AFFINITY32": {"category": "Exceptions & threads", "title": "32-bit thread group affinity", "kind": "bool", "default": "1",
                 "note": "ml2210: on (default): a 32-bit program's GROUP_AFFINITY thread attribute (12 bytes, a 32-bit mask) is decoded field by field when the thread is created; read as the 16-byte native struct, NtCreateThreadEx failed with c000000d and a 32-bit Chromium's thread pool threw. 0: read as before."},
     "env.MADEIRA_STEAM_ALLOW_CRASHPAD": {"category": "Steam & Dock", "title": "Steam web helper: allow its crash reporter", "kind": "bool", "default": "0",
@@ -1496,6 +1506,8 @@ OVERLAY = {
                         "command_line_args_disabled, so Chromium switches given with env.MADEIRA_CHILD_ARGS (such as "
                         "--single-process) reach it. For a game whose Chromium helper processes are refused memory "
                         "(BeamNG.drive). Default off; set it in the game's own file; log [cef-cmdline]."},
+    "env.MADEIRA_SC2_TRUSTED_HOLD": {"category": "Memory & JIT pool", "title": "Social Club layout 2: hold the last 1 GB Chromium needs", "kind": "bool", "default": "0",
+                "note": "[sc-cef] (GTA V Enhanced) with env.MADEIRA_SC_PA_POOLS = 2: 1 GB at 0x7300000000 is held from session start for the 1 GB SocialClubHelper.exe's Chromium needs at a 4 GB boundary, so nothing else can take the last place it fits. Costs the game that 1 GB of address space (not memory). Default off."},
     "env.MADEIRA_CEF_REAP_BIG": {"category": "Memory & JIT pool", "title": "Free a dead Chromium process's big reservations", "kind": "bool", "default": "0",
                 "note": "[cef-reap-big] (State of Decay 2) off by default since build 202 (1 in the game's own config turns it on). When on: a CEF host's reservations of 256 MB up to 1 GB are remembered like its 1 GB+ ones and released after the process dies (after env.MADEIRA_CEF_REAP_GRACE_MS). Only while the CEF gate is on. 0: as in 0.2.184 (they stay reserved until the session ends)."},
     "env.MADEIRA_CEF_REAP_GRACE_MS": {"category": "Memory & JIT pool", "title": "Wait before freeing a dead Chromium process's reservations (ms)", "kind": "int", "default": "2000",
@@ -2130,14 +2142,14 @@ TEST_DEFAULTS = {
     # 223 per game (Drunken Goddess Reflux only; both off everywhere else)
     "env.MADEIRA_NV12": ("1", "risky: Direct3D 11 NV12 video textures (outside code, VertXcorporation)", "steam:4150720 exe:pukey_goddess_shot_trick-win64-shipping.exe"),
     "env.MADEIRA_WG_AVC_APERTURE": ("1", "risky: H.264 crop window follows the decoded size (outside code, VertXcorporation)", "steam:4150720 exe:pukey_goddess_shot_trick-win64-shipping.exe"),
-    # dock-steam-views: on only for the games it was written for
-    "env.MADEIRA_DOCK_STEAM_VIEWS": ("1", "risky: Dock also publishes the Steam entries in the 32-bit registry view (dock-steam-views)", "steam:6860 exe:hitmanbloodmoney.exe steam:99810 exe:shippingpc-stormgame.exe steam:17410 exe:mirrorsedge.exe steam:348710 exe:ssss.exe"),
     # mirrors-edge-steam-views: the readback trace for Mirror's Edge only (its 32-bit steam_api found no ActiveProcess key on 225)
     "env.MADEIRA_DOCK_READBACK": ("1", "safe", "steam:17410 exe:mirrorsedge.exe steam:348710 exe:ssss.exe steam:322170 exe:geometrydash.exe"),
     # dock-ceg-service-restart: on only for the games it was written for
     "env.MADEIRA_DOCK_CEG_SERVICE_RESTART": ("1", "risky: Dock restarts the Steam Client Service when it died after its start (dock-ceg-service-restart)", "steam:50130 exe:mafia2.exe"),
     # dock-ceg-scm-restart: on only for the games it was written for
     "env.MADEIRA_DOCK_CEG_SCM_RESTART": ("1", "risky: Dock restarts the service manager it started (dock-ceg-scm-restart)", "steam:50130 exe:mafia2.exe"),
+    # suspend-lock-safe: on only for the games whose logs show a thread paused with FEX's lock held
+    "env.MADEIRA_SUSPEND_LOCK_SAFE": ("1", "risky: SuspendThread waits until the thread holds no emulator lock", "steam:4380490 exe:catmailco.exe steam:4530370 exe:fm.exe steam:2508780 exe:SOSGrandBazaar.exe exe:PeepingHG2.exe exe:Yakuzarogue.exe"),
     # wow-keep-alert: on only for the games whose logs show a thread asleep on a free lock
     "env.MADEIRA_WOW_KEEP_ALERT": ("1", "risky: changes how 64-bit waits end on a 32-bit game's threads", "steam:359870 exe:FFX.exe exe:FFX-2.exe exe:DREDGE.exe steam:1562430 steam:1150690"),
     # fex-moffs-rip: on only for the games it was written for
@@ -2406,6 +2418,9 @@ OVERLAY['env.MADEIRA_HIDE_HOST_VERSION_PLIST'] = {'category': 'Wine core (ntdll)
 OVERLAY['env.DXMT_UPDATE_SUBRESOURCE_STAGING'] = {'category': 'Direct3D 9/10/11 (DXMT)', 'title': 'Direct3D 11: drop UpdateSubresource on a staging buffer', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: UpdateSubresource on a buffer that has no Metal buffer behind it (a STAGING buffer) is dropped, as Direct3D 11 does, instead of crashing the encode thread with c0000005. Log line [update-subresource-staging].'}
 # (dxmt-layer-format-safe) dxmt tree
 OVERLAY['env.DXMT_LAYER_FORMAT_SAFE'] = {'category': 'Direct3D 9/10/11 (DXMT)', 'title': 'DXMT: never hand the screen layer a pixel format it refuses', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: A back buffer format the Metal layer does not accept (a 16-bit R5G6B5 Direct3D 9 back buffer) is presented into a BGRA8 layer instead of ending the app with CAMetalLayerInvalid. Log line [layer-format].'}
+OVERLAY["env.MADEIRA_VMODE_SESSION_SIZE"] = {"category": "Windows, display & input", "title": "Keep your resolution in the game's list", "kind": "bool", "default": "0",
+    "note": "[vmode-session-size] Off by default. 1 in a game's own config: the resolution the game was started with stays in the list of screen sizes after the game switches to another one, as on a real monitor. For games that stop with an error box when they go back to it (Resident Evil 0). Log: [vmode] vmode-session-size.",
+    "testDefault": "1", "testRisk": "queued fix: one more entry at the end of the screen mode list", "testGames": "exe:re0hd.exe steam:339340 exe:BattlefrontII.exe steam:6060"}
 # (dxmt-buffer-rtv-empty) dxmt tree
 OVERLAY['env.MADEIRA_BUFFER_RTV_EMPTY'] = {'category': 'Direct3D 9/10/11 (DXMT)', 'title': 'Direct3D 11: answer a render target view on a buffer with no view', 'kind': 'bool', 'default': '0', 'note': 'Off by default. 1: CreateRenderTargetView on a buffer answers S_OK with no view (what DXVK did from 2018 to 2026) instead of E_INVALIDARG, which stops Frostbite 2 games with a DirectX error box. Every failed view is logged as [rtv-fail] with or without the switch.'}
 # (wine-hlsl-point-name) wine tree
@@ -2450,7 +2465,7 @@ OVERLAY['env.MADEIRA_KK_BG_COMPILE_THREADS'] = {'category': 'Vulkan routes', 'ti
 OVERLAY['env.MADEIRA_KK_SERIALIZED_BATCH'] = {'category': 'Vulkan routes', 'title': 'KosmicKrisp: faster tessellation shader build', 'kind': 'bool', 'default': '1', 'note': '[kk-serialized-batch] On by default, as in builds 189-198. 0: off.'}
 OVERLAY['env.MADEIRA_FPS_COUNT_VK'] = {'category': 'App & front end', 'title': 'FPS overlay: count Vulkan frames', 'kind': 'bool', 'default': '1', 'note': '[fps-count-vk] On by default. 0: Vulkan frames are not counted.'}
 OVERLAY["env.MADEIRA_GPU_METER_VK"] = {"category": "App & front end", "title": "GPU load for Vulkan and OpenGL games", "kind": "bool", "default": "0",
-    "note": "[gpu-meter-vk] On by default, reading only. The overlay's GPU field and the session summary also work for games drawn through MoltenVK or KosmicKrisp. 0: they show no GPU load for those, as before.",
+    "note": "[gpu-meter-vk] Off by default (no approved-on line); 1 turns it on. Reading only. The overlay's GPU field and the session summary also work for games drawn through MoltenVK or KosmicKrisp (needs the 233 KosmicKrisp library). Without the 1: they show no GPU load for those, as before.",
     "sources": ["app/Madeira/Winios/MetalBackgroundGate.m"]}
 OVERLAY['env.MADEIRA_GL_PICKER'] = {'category': 'App & front end', 'title': 'Settings: OpenGL backend picker', 'kind': 'bool', 'default': '1', 'note': '[wmgl] On by default. 0: hides the picker. The default backend is unchanged.'}
 OVERLAY['d3d9.supportDFFormats'] = {'category': 'Direct3D 9/10/11 (DXMT)', 'title': 'D3D9: advertise DF24/DF16 depth formats', 'kind': 'bool', 'default': '1', 'note': '[d3d9-support-df-formats] True by default (unchanged behaviour). False: not advertised.'}
@@ -2477,6 +2492,9 @@ OVERLAY["env.MADEIRA_EXE_WINDOW_CARVE"] = {"category": "Memory", "title": "Keep 
     "note": "[exe-window-carve] Off by default. For a large game .exe that can only load at 0x140000000."}
 OVERLAY["env.MADEIRA_VMODE_DEPTHS"] = {"category": "Windows, display & input", "title": "List 16-bit and 8-bit screen modes", "kind": "bool", "default": "0",
     "note": "[vmode-depths] Off by default. 1 in a game's own config: every screen size is also listed at 16 and 8 bits per pixel, as on Windows, for old games that refuse to start without them (\"Cannot find 640x480 video mode\"). Log: [vmode] vmode-depths."}
+OVERLAY["env.MADEIRA_JIT_LOST_DEBUGGER"] = {"category": "App & front end", "title": "Stay open when the JIT app stops answering", "kind": "bool", "default": "1",
+    "note": "[jit-lost-debugger] On by default. When the app that switched on JIT leaves before it has set up the game's JIT memory, Madeira stays open and offers "
+            "Enable JIT instead of closing after 10 seconds. 0: close as before.", "sources": ["app/Madeira/StikJITHelper.swift"]}
 OVERLAY["env.MADEIRA_FIXED_BASE_CHECK"] = {"category": "App & front end", "title": "Ask to reopen Madeira when a game's fixed address is taken", "kind": "bool", "default": "1",
     "note": "[fixed-base-check] On by default. Some games can load only at one address, and in some app runs iOS has already put Madeira's own memory there; they then end "
             "with 0xC0000018. Play now asks to close and open Madeira again, and the game starts by itself. 0: start without looking.", "sources": ["app/Madeira/Library.swift"]}
@@ -2551,8 +2569,8 @@ OVERLAY.setdefault("env.MADEIRA_METALVULKAN", {"category": "Vulkan routes", "tit
     "note": "(metalvulkan-ios) A game opts in with vulkan = metalvulkan (or gl-vulkan = metalvulkan). 0: that choice uses stock MoltenVK instead.", "sources": ["app/Madeira/WineProcessBridge.m"]})
 OVERLAY.setdefault("env.MADEIRA_VULKAN_OFF_ICD", {"category": "Vulkan routes", "title": "Vulkan off: the loader answers \"no driver\"", "kind": "bool", "default": "0",
     "note": "(vulkan-off-icd) Off by default; on for the Godot 4 games it was written for. 1: a session without Vulkan links winevulkan.dll beside vulkan-1.dll, so a program that asks for Vulkan is told there is no driver (and Godot 4.3+ goes to Direct3D 12) instead of getting NULL functions and crashing. No Vulkan library is loaded. 0: as before.", "sources": ["app/Madeira/WineProcessBridge.m"]})
-OVERLAY.setdefault("env.MADEIRA_SHORT_MAP_HOLD_WALK", {"category": "Memory & JIT pool", "title": "Short-map hold check walks the map entries", "kind": "bool", "default": "0",
-    "note": "(short-map-hold-walk) Off by default; on for the games short-map-wow-slot is for. 1: the hold check walks the map entries instead of one region. Only runs where MADEIRA_SHORT_MAP_WOW_SLOT = 1.", "sources": ["build/ntdll-unix/virtual_ios.c"]})
+OVERLAY.setdefault("env.MADEIRA_SHORT_MAP_HOLD_WALK", {"category": "Memory & JIT pool", "title": "Short-map hold check walks the map entries", "kind": "bool", "default": "1",
+    "note": "(short-map-hold-walk) On; only runs where MADEIRA_SHORT_MAP_WOW_SLOT = 1. The hold check walks the map entries instead of one region. 0: the old one-region check.", "sources": ["build/ntdll-unix/virtual_ios.c"]})
 OVERLAY.setdefault("env.MADEIRA_EXE_WINDOW_END_PARENT_IN_WAIT", {"category": "Memory & JIT pool", "title": "Launcher that waits for its game hands over the fixed base", "kind": "bool", "default": "0",
     "note": "(exe-window-end-parent-wait) Off by default; on in the Yakuza Kiwami R list. 1: a launcher waiting with no time limit is woken to hand the fixed base over.", "sources": ["build/ntdll-unix/server_ios.c"]})
 OVERLAY.setdefault("env.DXMT_D3D9_DEC3N_FETCH", {"category": "Direct3D 9/10/11 (DXMT)", "title": "Direct3D 9 DEC3N and UDEC3 vertices", "kind": "bool", "default": "0",
@@ -2567,6 +2585,8 @@ OVERLAY.setdefault("env.MADEIRA_D3D12_DXBC_SLOTS", {"category": "Direct3D 12", "
     "note": "(d3d12-dxbc-slots) Off by default. 1: DXBC (SM4/SM5) pipelines bind their buffers at the numbers the shader compiler uses.", "sources": ["madeira-d3d12/src/pe/madeira_d3d12.c"]})
 OVERLAY.setdefault("env.MADEIRA_HELP_LINUX_LOG", {"category": "App & front end", "title": "Wine Linux game log in shared logs", "kind": "bool", "default": "1",
     "note": "(help-linux-log) On. 0: shares and Save copy for Discord do not add the Wine Linux game log.", "sources": ["app/Madeira/LogTrail.swift"]})
+OVERLAY.setdefault("env.MADEIRA_GAME_CFG_SEED", {"category": "Steam & Dock", "title": "Values set in a game's own .cfg file before each start", "kind": "text", "default": "",
+    "note": "(spaceengine-vram-cap) Files inside the game's folder, first one found: name=value,... (config/main-user.cfg|config/main-def.cfg: VideoMemorySize=1024). Only values the file already has change. 0 puts the game's own values back.", "sources": ["app/Madeira/DockInstallers.swift"]})
 OVERLAY.setdefault("env.MADEIRA_REG_SEED_WRITE", {"category": "Steam & Dock", "title": "Write a game's registry seeds", "kind": "bool", "default": "1",
     "note": "(sottr-recommended) On. 0: registry values a game's config asks for are not written.", "sources": ["app/Madeira/DockInstallers.swift"]})
 OVERLAY.setdefault("env.MADEIRA_DXMT_BC_ASTC", {"category": "Direct3D 9/10/11 (DXMT)", "title": "Direct3D 11: keep compressed textures compressed (iPhone 12 to 15)", "kind": "bool", "default": "0",

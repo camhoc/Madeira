@@ -4429,11 +4429,33 @@ static const struct { short w, h; } ios_standard_modes[] =
  * Programs commonly choose the largest advertised mode on first launch, so
  * the default cap is the session default's pixel count;
  * MADEIRA_EXTENDED_MODES=1 offers modes up to four times it. */
+/* vmode-session-size (Dec 22 2026): MADEIRA_VMODE_SESSION_SIZE=1 keeps the session
+ * default in the list while another mode is programmed, as a real monitor always
+ * lists its native size. Without it the list loses that size as soon as a game goes
+ * fullscreen at, say, 1280x720 (it is only ever listed as the current mode, unless
+ * the standard table happens to hold it), although a mode change to it is accepted
+ * (ios_virtual_change_display_settings). Resident Evil 0 then asks for 1152x800,
+ * the size it read at start, Direct3D 9 refuses the Reset ("fullscreen 1152x800@60
+ * is not an adapter mode") and the game stops with an error box. It is listed LAST,
+ * so every other mode keeps its index. Unset or 0: the list as before. */
+static int ios_vmode_session_size_enabled(void)
+{
+    static int on = -1;
+    if (on < 0)
+    {
+        const char *e = getenv( "MADEIRA_VMODE_SESSION_SIZE" );
+        on = e && !strcmp( e, "1" );
+        if (on) dprintf( 2, "[vmode] vmode-session-size rev=1: the session size stays in the mode list while another mode is set (MADEIRA_VMODE_SESSION_SIZE=0 turns this off)\n" );
+    }
+    return on;
+}
+
 static BOOL ios_mode_at_index( UINT index, int *w, int *h )
 {
     int sw, sh, cw, ch;
     const char *extended = getenv( "MADEIRA_EXTENDED_MODES" );  /* 1: list modes up to 4x the session default's pixels */
     BOOL high_modes = extended && !strcmp( extended, "1" );
+    BOOL session_listed;
     UINT i, n = 0;
 
     ios_screen_size( &sw, &sh );
@@ -4446,16 +4468,24 @@ static BOOL ios_mode_at_index( UINT index, int *w, int *h )
 
     cw = ios_screen_def_w ? ios_screen_def_w : sw;
     ch = ios_screen_def_h ? ios_screen_def_h : sh;
+    session_listed = cw == sw && ch == sh;                  /* it is index 0 */
 
     for (i = 0; i < ARRAY_SIZE(ios_standard_modes); i++)
     {
         int mw = ios_standard_modes[i].w, mh = ios_standard_modes[i].h;
 
+        if (mw == cw && mh == ch) session_listed = TRUE;
         if (mw == sw && mh == sh) continue;                     /* already index 0 */
         if ((INT64)mw * mh > (high_modes ? 4 : 1) * (INT64)cw * ch) continue;
         if (++n != index) continue;
         *w = mw;
         *h = mh;
+        return TRUE;
+    }
+    if (!session_listed && index == n + 1 && ios_vmode_session_size_enabled())
+    {
+        *w = cw;
+        *h = ch;
         return TRUE;
     }
     return FALSE;

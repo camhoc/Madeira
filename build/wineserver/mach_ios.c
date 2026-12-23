@@ -639,6 +639,128 @@ static int rs_flag_ok( struct thread *thread, const char *who )
     return 0;
 }
 
+/* madeira [suspend-lock-safe] (env MADEIRA_SUSPEND_LOCK_SAFE = 1 turns it on). rev=suspend-lock-safe-1.
+ *
+ * With MADEIRA_REAL_SUSPEND=1 a suspended thread really stops, wherever it is. A Unity IL2CPP game's garbage
+ * collector pauses every thread; when one of them is inside FEX and holds the code lock, the next code FEX has to
+ * translate for the collector (or for anyone it waits for) needs that same lock, and the thread that would resume
+ * the paused one never gets there: the picture stands still for good. Seen in the logs of five games, for example
+ * Cat Mail Co.: tid 0024 paused by tid 00f0 inside FEX as "read-holder[0]", and 00f0 in "[fexlock] STUCK write-wait"
+ * on the same lock.
+ *
+ * So before the pause is granted the target is halted for a moment and looked at. When it holds one of FEX's locks,
+ * is a writer queued for one (new readers are then refused; the counters are in the thread's TEB) or executes FEX's
+ * own code, it runs on and the request fails with STATUS_RETRY; NtSuspendThread asks again a moment later. The
+ * caller sees one slower SuspendThread. A thread that is still busy after SUSPEND_WAIT_LIMIT is paused as before,
+ * so nothing can wait here for ever.
+ *
+ * Returns 1: ask again later. 0: go ahead. -1: go ahead, and the target is halted once: call
+ * ios_suspend_probe_end() after the suspend, so that no moment is left in which it could take a lock.
+ * Nothing here allocates, locks or prints while the target is halted (see ml-erE206 below). */
+#define SUSPEND_WAIT_LIMIT  (TICKS_PER_SEC / 2)
+#define IOS_TEB_FEX_WRITE_HOLDS  0x16b8   /* Instrumentation[0]: exclusive locks held or queued for (WritePriorityMutex.h) */
+#define IOS_TEB_FEX_CODEBUF_LOCK 0x16e8   /* Instrumentation[6]: CodeBufferWriteMutex, its address while held */
+#define IOS_TEB_FEX_READ_HOLDS   0x16f0   /* Instrumentation[7]: shared holds */
+
+static struct { unsigned int tid; timeout_t since, last; } suspend_waits[32];
+
+/* The pause was granted: the next request for this thread starts its own half second. */
+static void suspend_wait_done( unsigned int tid )
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(suspend_waits); i++) if (suspend_waits[i].tid == tid) suspend_waits[i].tid = 0;
+}
+
+/* Count one refusal; 1 when this thread has been refused for SUSPEND_WAIT_LIMIT. */
+static int suspend_wait_over( unsigned int tid )
+{
+    static unsigned int given_up;
+    timeout_t now = monotonic_counter();
+    unsigned int i, slot = 0;
+
+    for (i = 0; i < ARRAY_SIZE(suspend_waits); i++)
+    {
+        if (suspend_waits[i].tid == tid) { slot = i; break; }
+        if (suspend_waits[i].last < suspend_waits[slot].last) slot = i;
+    }
+    /* another thread's slot, or an earlier request that ended long ago */
+    if (suspend_waits[slot].tid != tid || now - suspend_waits[slot].last > SUSPEND_WAIT_LIMIT)
+    {
+        suspend_waits[slot].tid = tid;
+        suspend_waits[slot].since = now;
+    }
+    suspend_waits[slot].last = now;
+    if (now - suspend_waits[slot].since < SUSPEND_WAIT_LIMIT) return 0;
+    suspend_waits[slot].tid = 0;
+    if (++given_up <= 16)
+        fprintf( stderr, "[suspend-safe] tid=%04x still holds a lock after %u ms: paused as it is rev=suspend-lock-safe-1\n",
+                 tid, (unsigned int)(SUSPEND_WAIT_LIMIT / 10000) );
+    return 1;
+}
+
+int ios_suspend_probe( struct thread *thread )
+{
+    extern int ios_jit_pool_pc_is_fex( uintptr_t pc );   /* virtual_ios.c, reads a table without a lock */
+    static unsigned int waits;
+    static int logged = -1;
+    const char *e = getenv( "MADEIRA_SUSPEND_LOCK_SAFE" );   /* env.MADEIRA_SUSPEND_LOCK_SAFE = 1 */
+    int on = e && e[0] == '1' && ios_real_suspend_enabled();
+    mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
+    uint64_t writes = 0, codebuf = 0, teb = thread->teb;
+    unsigned int reads = 0;
+    int in_fex = 0;
+    mach_msg_type_name_t type;
+    arm_thread_state64_t arm;
+    mach_port_t port;
+
+    if (on != logged)
+    {
+        logged = on;
+        fprintf( stderr, "[suspend-safe] %s rev=suspend-lock-safe-1\n",
+                 on ? "on: a thread is paused only when it holds no FEX lock" : "off" );
+    }
+    if (!on || !teb || thread == current || thread->ios_mach_suspended) return 0;
+    if (thread->unix_pid == -1 || thread->unix_tid == (unsigned int)-1) return 0;
+    if (mach_port_extract_right( mach_task_self(), thread->unix_tid, MACH_MSG_TYPE_COPY_SEND, &port, &type )) return 0;
+    if (thread_suspend( port ))
+    {
+        mach_port_deallocate( mach_task_self(), port );
+        return 0;
+    }
+    /* thread_get_state also waits until the target has really stopped */
+    if (!thread_get_state( port, ARM_THREAD_STATE64, (thread_state_t)&arm, &count ))
+        in_fex = ios_jit_pool_pc_is_fex( (uintptr_t)arm.__pc );
+    ios_safe_read( teb + IOS_TEB_FEX_WRITE_HOLDS, &writes, sizeof(writes) );
+    ios_safe_read( teb + IOS_TEB_FEX_CODEBUF_LOCK, &codebuf, sizeof(codebuf) );
+    ios_safe_read( teb + IOS_TEB_FEX_READ_HOLDS, &reads, sizeof(reads) );
+    if (!writes && !codebuf && !reads && !in_fex)
+    {
+        mach_port_deallocate( mach_task_self(), port );
+        suspend_wait_done( thread->id );
+        return -1;
+    }
+    thread_resume( port );
+    mach_port_deallocate( mach_task_self(), port );
+    if (suspend_wait_over( thread->id )) return 0;
+    if (++waits <= 16 || !(waits & (waits - 1)))
+        fprintf( stderr, "[suspend-safe] #%u tid=%04x by=%04x not paused yet: read-holds=%u write-holds=%u "
+                 "codebuf=%d in-fex=%d rev=suspend-lock-safe-1\n", waits, thread->id, current ? current->id : 0,
+                 reads, (unsigned int)writes, codebuf != 0, in_fex );
+    return 1;
+}
+
+/* Take back the one halt that ios_suspend_probe() left in place. */
+void ios_suspend_probe_end( struct thread *thread )
+{
+    mach_msg_type_name_t type;
+    mach_port_t port;
+
+    if (mach_port_extract_right( mach_task_self(), thread->unix_tid, MACH_MSG_TYPE_COPY_SEND, &port, &type )) return;
+    thread_resume( port );
+    mach_port_deallocate( mach_task_self(), port );
+}
+
 /* Apply ONE persistent Mach hold. Idempotent per thread. */
 int ios_thread_mach_hold( struct thread *thread )
 {

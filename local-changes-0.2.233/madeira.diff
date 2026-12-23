@@ -7,18 +7,6 @@ diff --git a/FEX b/FEX
 diff --git a/app/Madeira/aarch64-windows/explorer.exe b/app/Madeira/aarch64-windows/explorer.exe
 index 2188c3f2..8c3eef98 100755
 Binary files a/app/Madeira/aarch64-windows/explorer.exe and b/app/Madeira/aarch64-windows/explorer.exe differ
-diff --git a/build/bcd-recommendations/held.tsv b/build/bcd-recommendations/held.tsv
-index 00a8c9aa..36f848f4 100644
---- a/build/bcd-recommendations/held.tsv
-+++ b/build/bcd-recommendations/held.tsv
-@@ -203,7 +203,6 @@ polybius	POLYBIUS	skip	named in skip-ids.txt
- poppy-playtime	Poppy Playtime	incomplete	Madeira does not read: env.MADEIRA_X64_NOCOPY_DATAIMP
- postal-2	POSTAL 2	untried	BCD's notes: Not tried
- power-drill-massacre	Power Drill Massacre	incomplete	Madeira does not read: env.MADEIRA_WG_VPROC
--pragmata	PRAGMATA	incomplete	Madeira does not read: env.MADEIRA_KUSER_KEEP_REGS
- prince-of-persia-the-lost-crown	Prince of Persia The Lost Crown	incomplete	Madeira does not read: env.MADEIRA_KUSER_KEEP_REGS, env.MADEIRA_USD_OSVERSION
- quake-ii	Quake II	untried	BCD's notes: Not tried
- queens-domain-demo	Queen's Domain Demo	incomplete	Madeira does not read: env.MADEIRA_WG_VPROC
 diff --git a/build/gnutls-ios/build.sh b/build/gnutls-ios/build.sh
 index 78a74e8f..3fafc4fd 100755
 --- a/build/gnutls-ios/build.sh

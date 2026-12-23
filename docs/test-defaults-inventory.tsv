@@ -175,6 +175,7 @@ pool-addr-probe	OFF	diag	ON-risky	1	test-only JIT/debugger probe before detach; 
 pool-b-hold	ON				madeira_cfg_bool(...,1); off only in global madeira.cfg	app/Madeira/JITAllocator.c:1159
 pool-pair-below	OFF	pairing	ON-risky	1	needs pool-split; changes JIT pool layout, unproven on device	app/Madeira/StikJITHelper.swift:630	off: pairing, needs pool-split; plain madeira.cfg key read at image load (no env path yet)
 env.MADEIRA_CEF_REAP_BIG	OFF	fix	OFF-everywhere	1	batch 3 (202): opt-in since 202; State of Decay 2 only	build/ntdll-unix/virtual_ios.c ios_cef_reap_big_on	OFF in every build; the game's own config (env.MADEIRA_CEF_REAP_BIG = 1)
+env.MADEIRA_SC2_TRUSTED_HOLD	OFF	fix	OFF-everywhere	1	GTA V Enhanced only	build/ntdll-unix/virtual_ios.c ios_sc2_trusted_boot_hold	OFF in every build; the game's own config (env.MADEIRA_SC2_TRUSTED_HOLD = 1)
 env.MADEIRA_CEF_REAP_GRACE_MS	VALUE				ms, default 2000	build/ntdll-unix/virtual_ios.c:17337
 env.MADEIRA_IMAGE_PATCH_TRACE	OFF	diag	ON-safe	3	image-patch-wide v1+v2 trace (steps 81, 85); log only, 160 lines	build/ntdll-unix/virtual_ios.c ios_trace_image_patch	ON=3 for exe:RobloxStudioBeta.exe only (per game)
 env.MADEIRA_KK_METAL_ARCHIVE	OFF	fix	ON-risky	1	KosmicKrisp keeps Apple's compiled shaders between runs (Detroit opt-in); kk-bg-compile needs it	build/mesa-ios/patches/kosmickrisp-ios-0009-metal-archive.patch	ON=1 for exe:DetroitBecomeHuman.exe steam:1222140 only (per game)

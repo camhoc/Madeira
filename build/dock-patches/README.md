@@ -23,6 +23,8 @@ submodule pin does not change.
 | `0014-dock-steam-views.patch` | A 32-bit game that finds no Steam because it reads the other registry view: with `MADEIRA_DOCK_STEAM_VIEWS=1` the pid, ActiveUser and missing static strings are also written into the 32-bit view and the two dynamic values are put back at the end (`launch-view-mirror`, `launch-steamapi-probe*`). Never creates Wow6432Node. Needs 0013 |
 | `0015-dock-ceg-service-restart.patch` | Result 55 / 49 when the Steam Client Service dies right after it started: with `MADEIRA_DOCK_CEG_SERVICE_RESTART=1` its state is read again after the settle and it is started again, up to three rounds |
 | `0016-dock-ceg-scm-restart.patch` | Same class, when the restart rounds did not help: with `MADEIRA_DOCK_CEG_SCM_RESTART=1`, and only when this host started the service manager, one fresh services.exe and one more service start. Needs 0015 |
+| `0017-dock-steam-views-log.patch` | Log only: `launch-view-split` (0 or 1 = `MADEIRA_DOCK_STEAM_VIEWS`) when HKCU has a `Software\Wow6432Node` key, the state in which no game finds Steam unless 0014 is on. Needs 0014 |
+| `0018-dock-steam-views-auto.patch` | 0014 runs without a line, but only when that key exists; `MADEIRA_DOCK_STEAM_VIEWS=0` turns it off, `=1` runs it always. Needs 0017 |
 
 A patch must apply on the current `madeira-dock` pin. When the pin moves,
 rebase the patches onto it (or drop a patch the new pin already covers).

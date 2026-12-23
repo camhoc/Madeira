@@ -934,7 +934,8 @@ extern void register_desktop_class_child(void);
 
 static BOOL ios_child_desktop_class_wanted(void)
 {
-    static const char * const games[] = { "fifa.exe", "graveyard keeper.exe" };
+    static const char * const games[] = { "fifa.exe", "graveyard keeper.exe",
+        "java.exe" /* Starsector: starsector.exe starts its own jre\bin\java.exe; "Couldn't get screen DC!" */ };
     static const char shipping[] = "-shipping.exe";
     const char *env = getenv( "MADEIRA_CHILD_DESKTOP_CLASS" );
     PEB *peb = RtlGetCurrentPeb();

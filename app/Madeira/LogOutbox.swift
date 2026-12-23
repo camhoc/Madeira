@@ -15,6 +15,11 @@ final class LogOutbox: NSObject, ObservableObject, URLSessionDataDelegate {
     // (log-every-run, Dec 18 2026, Cameron: "we need to get more logging") ON in every build, public too.
     // Was: off unless a test build set it, so public players sent no full logs at all. Off: env.MADEIRA_LOG_OUTBOX = 0.
     static var enabled: Bool { MadeiraConfig.flag("MADEIRA_LOG_OUTBOX", fallback: true) }
+    /// (log-outbox-missing-file, Dec 22 2026) uploadTask(with:fromFile:) ends the app when the file is gone
+    /// (developer.apple.com/forums/thread/86184), and an upload that finishes deletes its file while kick()
+    /// may be about to start the same log again. So the check, the start of an upload and every delete take
+    /// fileLock, and a log is marked free only after its files are gone. Off: env.MADEIRA_LOG_OUTBOX_GUARD = 0.
+    private static var guardFiles: Bool { MadeiraConfig.flag("MADEIRA_LOG_OUTBOX_GUARD", fallback: true) }
     /// (log-every-run) Every game run's log goes up, also runs that ended normally or were quit, and the
     /// whole app log of each Madeira session, at the next start. Off: env.MADEIRA_LOG_EVERY_RUN = 0
     /// (then only runs that crashed send, as in 215). Still needs Settings > Logs > Send crash reports on.
@@ -38,6 +43,7 @@ final class LogOutbox: NSObject, ObservableObject, URLSessionDataDelegate {
     @Published private(set) var lastSent: Date?
 
     private let lock = NSLock()
+    private let fileLock = NSLock()
     private var inFlight = Set<String>()
     private var answers = [Int: Data]()
     private let monitor = NWPathMonitor()
@@ -131,9 +137,31 @@ final class LogOutbox: NSObject, ObservableObject, URLSessionDataDelegate {
             for item in items where item.nextTry <= Date() {
                 lock.lock(); let fresh = inFlight.insert(item.id).inserted; lock.unlock()
                 guard fresh else { continue }
-                send(item)
+                if Self.guardFiles { sendIfThere(item.id) } else { send(item) }
             }
         }
+    }
+
+    /// Reads the log again from disk (the caller's list may be old) and starts it while no delete can run.
+    private func sendIfThere(_ id: String) {
+        fileLock.lock(); defer { fileLock.unlock() }
+        let json = Self.folder.appendingPathComponent(id + ".json")
+        guard let item = (try? Data(contentsOf: json)).flatMap({ try? JSONDecoder().decode(Item.self, from: $0) }),
+              item.nextTry <= Date() else { release(id); return }
+        guard let body = try? FileHandle(forReadingFrom: Self.folder.appendingPathComponent(item.file)) else {
+            try? FileManager.default.removeItem(at: json)
+            release(id)
+            LogStore.shared.log("[log-outbox] \(item.kind) \(id.prefix(8)): its file is gone, dropped", level: .error)
+            return
+        }
+        try? body.close()
+        send(item)
+    }
+
+    private func removeFiles(_ item: Item) {
+        fileLock.lock(); defer { fileLock.unlock() }
+        try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(item.file))
+        try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(item.id + ".json"))
     }
 
     private func send(_ item: Item) {
@@ -164,11 +192,12 @@ final class LogOutbox: NSObject, ObservableObject, URLSessionDataDelegate {
         let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
         let ok = error == nil && status == 200
             && ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["ok"] as? Bool == true
-        release(id)
+        let freeLast = Self.guardFiles
+        if !freeLast { release(id) }
+        defer { if freeLast { release(id); kick() } }
         guard var item = all().first(where: { $0.id == id }) else { return }
         if ok {
-            try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(item.file))
-            try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(id + ".json"))
+            removeFiles(item)
             LogStore.shared.log("[log-outbox] sent \(item.kind) \(id.prefix(8)) after \(item.attempts + 1) try(ies)")
             DispatchQueue.main.async { self.lastSent = Date() }
         } else {
@@ -179,7 +208,7 @@ final class LogOutbox: NSObject, ObservableObject, URLSessionDataDelegate {
             LogStore.shared.log("[log-outbox] \(item.kind) \(id.prefix(8)) not stored yet (HTTP \(status), \(error.map { String(describing: $0) } ?? "no error")), kept, try \(item.attempts)",
                                 level: .error)
         }
-        kick()
+        if !freeLast { kick() }
     }
 
     // MARK: Disk
@@ -205,8 +234,7 @@ final class LogOutbox: NSObject, ObservableObject, URLSessionDataDelegate {
         var total = items.reduce(0) { $0 + size($1) }
         while total > Self.maxDisk, let oldest = items.first {
             total -= size(oldest); items.removeFirst()
-            try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(oldest.file))
-            try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(oldest.id + ".json"))
+            removeFiles(oldest)
             LogStore.shared.log("[log-outbox] disk cap: dropped the oldest log \(oldest.id.prefix(8))", level: .error)
         }
     }

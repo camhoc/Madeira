@@ -2997,17 +2997,24 @@ NTSTATUS WINAPI NtOpenThread( HANDLE *handle, ACCESS_MASK access,
  */
 NTSTATUS WINAPI NtSuspendThread( HANDLE handle, ULONG *count )
 {
-    unsigned int ret;
+    unsigned int ret, tries = 0;
 
-    SERVER_START_REQ( suspend_thread )
+    for (;;)
     {
-        req->handle = wine_server_obj_handle( handle );
-        if (!(ret = wine_server_call( req )))
+        SERVER_START_REQ( suspend_thread )
         {
-            if (count) *count = reply->count;
+            req->handle = wine_server_obj_handle( handle );
+            if (!(ret = wine_server_call( req )))
+            {
+                if (count) *count = reply->count;
+            }
         }
+        SERVER_END_REQ;
+        /* suspend-lock-safe: the target holds one of FEX's locks. Let it run on and ask again; the
+         * server says STATUS_RETRY for half a second at most (mach_ios.c, ios_suspend_probe). */
+        if (ret != STATUS_RETRY) break;
+        usleep( ++tries < 20 ? 50 : 500 );
     }
-    SERVER_END_REQ;
 #ifdef WINE_IOS
     /* madeira-bcd: a thread that suspends itself must stop until it is resumed.
      * Elsewhere the server's SIGUSR1 makes usr1_handler wait in wait_suspend();

@@ -2347,8 +2347,10 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
             {
                 static const char * const schemes[] = { "https://", "http://" };
                 /* roblox-browser-signin: a sign-in page's address carries its whole request; 1023 characters
-                 * were the limit here and a longer address was dropped without a word */
-                enum { url_max = 8192 };
+                 * were the limit here and a longer address was dropped without a word.
+                 * env.MADEIRA_SIGNIN_LINK = 0 brings the old 1023 back. */
+                const char *sl = getenv( "MADEIRA_SIGNIN_LINK" );
+                const int url_max = (sl && sl[0] == '0' && !sl[1]) ? 1023 : 8192;
                 char *url = malloc( url_max );
                 int k, j, n = 0, found = 0;
                 unsigned p;

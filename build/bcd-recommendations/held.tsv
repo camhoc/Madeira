@@ -246,7 +246,6 @@ supermarket-together	Supermarket Together	untried	BCD's notes: Not tried
 sword-and-fairy-3	Sword and Fairy 3 (PAL3.exe)	untried	BCD's notes: Not tried
 tales-of-zestiria	Tales of Zestiria	empty	no line beyond the standard list's after traces were dropped
 team-fortress-2	Team Fortress 2	untried	BCD's notes: Not tried
-teardown	Teardown	incomplete	Madeira does not read: indirect-expand
 tears-of-metal	Tears of Metal	untried	BCD's notes: Not tried
 tekken-7	TEKKEN 7	incomplete	Madeira does not read: env.MADEIRA_THREAD_FAULT_ISOLATE, env.MADEIRA_WER
 the-binding-of-isaac-rebirth	The Binding of Isaac: Rebirth	incomplete	Madeira does not read: env.MADEIRA_WOW_ALLOC_INSIDE, env.MADEIRA_WOW_JUMBO_INSIDE

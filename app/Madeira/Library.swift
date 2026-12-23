@@ -666,11 +666,33 @@ struct LibraryEntry: Codable, Identifiable {
     /// Empire on 221 got four regions, then NO GAP FITS size=0x20010000 (largest gap 73-164 MB in five runs).
     var unityUsesSystemAllocator: (on: Bool, note: String) {
         guard !isBatch, !hasServicesScript, desktop != true,   // not servicesScript == nil: that reads programArguments, which reads this
-              let url = Self.hostURL(ofWindowsPath: launchWindowsPath),
-              FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent("UnityPlayer.dll").path)
+              let url = Self.hostURL(ofWindowsPath: launchWindowsPath)
         else { return (false, "") }
-        let key = "env.MADEIRA_UNITY_SYSTEM_ALLOCATOR"
-        let own = ownLine(key) ?? MadeiraConfig.get(key)
+        return Self.unitySystemAllocator(exe: url, own: ownLine(Self.unityAllocatorKey))
+    }
+    static let unityAllocatorKey = "env.MADEIRA_UNITY_SYSTEM_ALLOCATOR"
+    /// unity-dock-allocator: Steam starts a Dock game itself, and the entry's path is the game's folder, so
+    /// programArguments never applied (Muck on 231: the line was set, "launch-user-arguments-bytes=0"). This is the
+    /// same choice for a Dock start: `program` is the program of Steam's launch entry, or the one picked in "Steam starts",
+    /// relative to `folder`. Without one, the "<name>_Data" folder beside UnityPlayer.dll names it.
+    static func dockArguments(_ arguments: String, folder: URL, program: String?, own: String?) -> (text: String, note: String?) {
+        var exe = program.map { folder.appendingPathComponent($0.replacingOccurrences(of: "\\", with: "/")) }
+        if exe == nil {
+            let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+            exe = names.first { $0.hasSuffix("_Data") && names.contains(String($0.dropLast(5)) + ".exe") }
+                .map { folder.appendingPathComponent(String($0.dropLast(5)) + ".exe") }
+        }
+        guard let exe, !arguments.lowercased().contains("-systemallocator") else { return (arguments, nil) }
+        let choice = unitySystemAllocator(exe: exe, own: own)
+        guard choice.on else { return (arguments, nil) }
+        return (arguments.isEmpty ? "-systemallocator" : arguments + " -systemallocator",
+                "\(exe.lastPathComponent) starts with -systemallocator: \(choice.note)")
+    }
+    private static func unitySystemAllocator(exe url: URL, own: String?) -> (on: Bool, note: String) {
+        guard FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent("UnityPlayer.dll").path)
+        else { return (false, "") }
+        let key = unityAllocatorKey
+        let own = own ?? MadeiraConfig.get(key)
         if let own = own?.trimmingCharacters(in: .whitespaces).lowercased(), !own.isEmpty {
             let on = !["0", "off", "no", "false"].contains(own)
             return (on, "\(key) = \(own) (this game's config)")
@@ -1523,6 +1545,41 @@ final class LibraryModel: ObservableObject {
         return SteamNeededHint(id: entry.id, message: L("This game only runs when Steam starts it. Start it from your Steam games in the library instead of as its own program."),
                                canSwitch: false)
     }
+    /// (steam-not-found-hint) A Steam game that asked for Steam and did not get it, read from this run's log once the
+    /// game ends (LogSummary.steamMiss): on "Start with: The game" no Steam runs, so the alert offers Madeira Dock.
+    /// Shown once per game and reason, because many games play on without Steam. env.MADEIRA_STEAM_MISS_HINT = 0 turns it off.
+    private var steamMissHints: Bool { MadeiraConfig.flag("MADEIRA_STEAM_MISS_HINT") }
+    private func noteSteamMiss(_ entry: LibraryEntry, from offset: UInt64) {
+        guard entry.steamAppID != nil, entry.desktop != true else { return }
+        let url = LogStore.shared.logURL
+        let direct = entry.startsSteamGameDirectly, id = entry.id, title = entry.title
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let miss = LogSummary.steamMiss(in: url, from: offset) else { return }
+            let newestClient = SteamRuntimeFiles.installedBuild(drive: MadeiraDock.drive) == SteamRuntimeFiles.newest   // (dock-client-need)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let reason: String, message: String
+                switch miss {
+                case .notRunning where direct:
+                    reason = "direct"
+                    message = L("This game looked for Steam and didn't find it, because it starts without Madeira Dock. If it closed or didn't work, switch it to Madeira Dock, then start it again.")
+                case .tooOld(let name):
+                    reason = name
+                    message = newestClient || !SteamRuntimeFiles.choiceEnabled
+                        ? L("This game needs a newer Steam client than the one Madeira is using, so it can't connect to Steam.")
+                        : L("This game needs a newer Steam client than the one Madeira is using. In Settings › Steam › Madeira Dock, choose Nov 2026 under Steam client and tap Switch, then start the game again.")
+                default:
+                    LogStore.shared.log("[steam-miss] \(title): Steam not found in a Madeira Dock session")
+                    return
+                }
+                let key = "steamMissHint.\(id.uuidString).\(reason)"
+                LogStore.shared.log("[steam-miss] \(title): \(reason)\(UserDefaults.standard.bool(forKey: key) ? "" : "; hint shown")")
+                guard !UserDefaults.standard.bool(forKey: key), self.steamNeeded == nil, self.error == nil else { return }
+                UserDefaults.standard.set(true, forKey: key)
+                self.steamNeeded = SteamNeededHint(id: id, message: message, canSwitch: direct && reason == "direct")
+            }
+        }
+    }
     /// The alert's "Use Madeira Dock": the Steam game starts through Madeira Dock again.
     func useMadeiraDock(_ id: UUID) {
         guard var entry = entries.first(where: { $0.id == id }), entry.startsSteamGameDirectly else { return }
@@ -2297,7 +2354,7 @@ final class LibraryModel: ObservableObject {
         MainActor.assumeIsolated { InteractionFrameRate.shared.end() }   // a game owns the panel's rate (ProMotionIntent)
         if LibraryGridArm.enabled { NotificationCenter.default.post(name: LibraryGridArm.releaseMemory, object: nil) }
         activeEntry = entry; current = entry.id; menu = false; performance = entry.performance; liveLogs = entry.liveLogs
-        if DirectXPill.enabled { dxLogStart = DirectXPill.logSize() }   // (dx-pill) this run's lines start here
+        if DirectXPill.enabled || steamMissHints { dxLogStart = DirectXPill.logSize() }   // (dx-pill) this run's lines start here
         MainActor.assumeIsolated { GameOrientation.gameStarted(perGame: entry.landscape) }   // (landscape-on-start)
         LogStore.shared.setDisplayActive(entry.liveLogs)
         fpsMode = entry.fpsMode; sessionMessage = "Starting…"
@@ -2701,6 +2758,7 @@ final class LibraryModel: ObservableObject {
         if MadeiraConfig.flag("MADEIRA_PAD_OUTPUT_END") { madeira_pad_output_session_end() }   // ml2108: a crashed game leaves the pad rumbling
         saveCurrentProfile()
         if DirectXPill.enabled, let id = current { noteDirectX(id, from: dxLogStart) }   // (dx-pill)
+        if sawProcess, steamMissHints, let entry = activeEntry { noteSteamMiss(entry, from: dxLogStart) }
         controllerMode = nil
         controllerBinds = [:]
         padMouseVertical = 1
@@ -3300,7 +3358,11 @@ struct ExecutableBrowser: View {
         .task {
             do {
                 // ml1163: .bat and .cmd files are listed too (they run through cmd.exe).
-                files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
+                // (browser-link-open) A drive added in Settings is a symlink here, and this call does not follow one: it fails
+                // with "The file ... couldn't be opened" (ENOTDIR). List what the link points at; relativeToDrive below still
+                // keeps links that leave the known folders out. env.MADEIRA_BROWSER_FOLLOW_LINKS = 0: the link itself, as before.
+                let listed = MadeiraConfig.flag("MADEIRA_BROWSER_FOLLOW_LINKS") ? folder.resolvingSymlinksInPath() : folder
+                files = try FileManager.default.contentsOfDirectory(at: listed, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
                     // External drives are linked in as symlinks: list them as folders.
                     .map { url in
                         let isDir = (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
@@ -3308,7 +3370,12 @@ struct ExecutableBrowser: View {
                     }
                     .filter { ($0.hasDirectoryPath || LibraryModel.programExtensions.contains($0.pathExtension.lowercased())) && LibraryModel.relativeToDrive($0) != nil }
                     .sorted { if $0.hasDirectoryPath != $1.hasDirectoryPath { return $0.hasDirectoryPath }; return $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            } catch { self.error = error.localizedDescription }
+            } catch {
+                self.error = error.localizedDescription
+                let e = error as NSError, cause = e.userInfo[NSUnderlyingErrorKey] as? NSError
+                LogStore.shared.log("[browser-link-open] \(folder.lastPathComponent) not opened: \(e.domain) \(e.code)"
+                                    + (cause.map { ", \($0.domain) \($0.code)" } ?? ""))
+            }
         }
     }
 }

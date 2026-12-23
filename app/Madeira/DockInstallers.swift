@@ -594,6 +594,106 @@ enum RegistrySeed {
     }
 }
 
+// MARK: - A game's own .cfg values
+
+/// madeira-game-cfg-seed: values in a Steam game's own .cfg file, set in its install folder before each start. SpaceEngine
+/// sizes its texture memory from config/main-user.cfg (config/main-def.cfg before that file exists), and what it takes by
+/// default does not fit a 6 GB iPad. The game's own config sets it, files in order, the first one that exists is used:
+///
+///     env.MADEIRA_GAME_CFG_SEED = config/main-user.cfg|config/main-def.cfg: VideoMemorySize=1024,RAMSizeMax=2048
+///
+/// Only a value the file already has is changed; its comments, order and line ends stay, and a name it lacks is logged,
+/// never added. The first change keeps the old values in <file>.madeira-seed; 0 puts them back. Missing or empty = nothing
+/// is touched. Called from the Dock start, only while no session runs.
+enum GameCfgSeed {
+    /// (files, [(key, value)]) or nil when off or malformed. Files are paths inside the game's folder.
+    static func parse(_ raw: String?) -> (files: [String], pairs: [(String, String)])? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespaces), let colon = raw.firstIndex(of: ":") else { return nil }
+        let files = raw[..<colon].split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard files.count <= 4, files.allSatisfy(validFile) else { return nil }
+        var pairs: [(String, String)] = []
+        let name = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_."))
+        let plain = name.union(CharacterSet(charactersIn: "-"))
+        for item in raw[raw.index(after: colon)...].split(separator: ",").prefix(32) {
+            guard let eq = item.firstIndex(of: "=") else { return nil }
+            let key = item[..<eq].trimmingCharacters(in: .whitespaces)
+            let value = item[item.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty, !value.isEmpty, key.unicodeScalars.allSatisfy({ name.contains($0) }),
+                  value.unicodeScalars.allSatisfy({ plain.contains($0) }) else { return nil }
+            pairs.append((key, value))
+        }
+        return pairs.isEmpty ? nil : (files, pairs)
+    }
+
+    private static func validFile(_ path: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        return path.lowercased().hasSuffix(".cfg") && !path.contains("\\")
+            && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    /// The document with `pairs` set where the key exists: the values it had, and the names it lacks.
+    static func set(_ pairs: [(String, String)], in doc: inout IniDocument) -> (old: [(String, String)], missing: [String]) {
+        var old: [(String, String)] = [], missing: [String] = []
+        for (key, value) in pairs {
+            guard let hit = doc.settings.first(where: { $0.key.caseInsensitiveCompare(key) == .orderedSame }) else { missing.append(key); continue }
+            guard hit.value != value else { continue }
+            old.append((hit.key, hit.value))
+            doc.set(line: hit.line, to: value)
+        }
+        return (old, missing)
+    }
+
+    /// `folder`: the game's install folder. `gameConfig`: the game's own config text (GameProfile.text).
+    @MainActor static func write(folder: URL, gameConfig: String, label: String) {
+        guard let raw = GameProfile.parse(gameConfig)["env.MADEIRA_GAME_CFG_SEED"]?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return }
+        func log(_ text: String, error: Bool = false) { LogStore.shared.log("[game-cfg-seed] \(label) \(text)", level: error ? .error : .info) }
+        guard wine_process_is_running() == 0, wineserver_is_running() == 0 else { log("not written: a Wine session is running", error: true); return }
+        if raw == "0" { restore(folder: folder, log: { log($0) }); return }
+        guard let seed = parse(raw) else { log("not written: the line could not be read", error: true); return }
+        let fm = FileManager.default
+        guard let name = seed.files.first(where: { fm.fileExists(atPath: folder.appendingPathComponent($0).path) }) else {
+            log("not written: none of \(seed.files.joined(separator: ", ")) exists", error: true); return
+        }
+        let file = folder.appendingPathComponent(name)
+        guard let data = fm.contents(atPath: file.path), let text = IniFileText(data: data) else {
+            log("\(name) not written: it could not be read as text", error: true); return
+        }
+        var doc = IniDocument(text: text.text, cfgLines: true)
+        let (old, missing) = set(seed.pairs, in: &doc)
+        let now = seed.pairs.compactMap { pair in doc.value(section: "", key: pair.0).map { "\(pair.0)=\($0)" } }.joined(separator: " ")
+        let lacks = missing.isEmpty ? "" : " | not in the file: " + missing.joined(separator: " ")
+        guard !old.isEmpty else { log("\(name) already set: \(now)\(lacks)"); return }
+        guard let out = text.data(doc.text) else { log("\(name) not written: text did not encode", error: true); return }
+        do {
+            // The values from before the first change stay in the side file, whatever a later line asks for.
+            let side = file.appendingPathExtension("madeira-seed")
+            var kept = IniDocument(text: (try? String(contentsOf: side, encoding: .utf8)) ?? "")
+            for (key, value) in old where kept.value(section: "", key: key) == nil { kept.add(section: "", key: key, value: value) }
+            try Data(kept.text.utf8).write(to: side, options: .atomic)
+            try out.write(to: file, options: .atomic)
+            log("\(name) set: \(now) | was: \(old.map { "\($0.0)=\($0.1)" }.joined(separator: " "))\(lacks)")
+        } catch { log("\(name) not written: \(error.localizedDescription)", error: true) }
+    }
+
+    /// Puts back the values every <file>.madeira-seed in the folder's config files kept, then removes it.
+    @MainActor private static func restore(folder: URL, log: @MainActor (String) -> Void) {
+        let fm = FileManager.default
+        for dir in [folder] + ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []) {
+            for side in ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []) where side.pathExtension == "madeira-seed" {
+                let file = side.deletingPathExtension()
+                guard let kept = try? String(contentsOf: side, encoding: .utf8), let data = fm.contents(atPath: file.path),
+                      let text = IniFileText(data: data) else { continue }
+                var doc = IniDocument(text: text.text, cfgLines: true)
+                let values = IniDocument(text: kept).settings.map { ($0.key, $0.value) }
+                _ = set(values, in: &doc)
+                guard let out = text.data(doc.text), (try? out.write(to: file, options: .atomic)) != nil else { continue }
+                try? fm.removeItem(at: side)
+                log("off: \(file.lastPathComponent) has its own values back: \(values.map { "\($0.0)=\($0.1)" }.joined(separator: " "))")
+            }
+        }
+    }
+}
+
 // MARK: - Planning, the batch and its results
 
 /// What a Dock start does with one install-script program.

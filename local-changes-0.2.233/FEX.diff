@@ -4170,7 +4170,7 @@ index 93141425a..e1f019c03 100644
 +#endif
  } // namespace FEXCore::ArchHelpers::Arm64
 diff --git a/FEXCore/include/FEXCore/Utils/WritePriorityMutex.h b/FEXCore/include/FEXCore/Utils/WritePriorityMutex.h
-index 2a2040e2a..186f34a52 100644
+index 2a2040e2a..8b9317ce0 100644
 --- a/FEXCore/include/FEXCore/Utils/WritePriorityMutex.h
 +++ b/FEXCore/include/FEXCore/Utils/WritePriorityMutex.h
 @@ -2,6 +2,7 @@
@@ -4181,7 +4181,23 @@ index 2a2040e2a..186f34a52 100644
  #include <limits.h>
  
  #if defined(__linux__)
-@@ -588,12 +589,15 @@ private:
+@@ -71,6 +72,7 @@ public:
+     // Still couldn't get it. Start waiting.
+     auto AtomicFutex = std::atomic_ref<uint32_t>(Futex);
+ 
++    IosCountWriter(1); // queued: see IosCountWriter
+     uint32_t Expected {};
+     uint32_t Desired {};
+ #if defined(ASSERTIONS_ENABLED) && ASSERTIONS_ENABLED
+@@ -118,6 +120,7 @@ public:
+         // Acquired early.
+         LOGMAN_THROW_A_FMT((Desired & WRITE_OWNED_BIT) == WRITE_OWNED_BIT, "Somehow acquired a write-lock without it being set!");
+         NoteWriteAcquired();
++        IosCountWriter(-1);
+         return;
+       }
+ 
+@@ -588,12 +591,15 @@ private:
     * waiter can say which path holds it. */
    uint64_t OwnerRa[4] {};
  
@@ -4203,7 +4219,7 @@ index 2a2040e2a..186f34a52 100644
      for (auto& R : Ra) {
        if (!Fp || (Fp & 0xf)) {
          break;
-@@ -601,11 +605,51 @@ private:
+@@ -601,12 +607,62 @@ private:
        const auto* Record = reinterpret_cast<const uint64_t*>(Fp);
        R = Record[1];
        const uint64_t Next = Record[0];
@@ -4235,7 +4251,7 @@ index 2a2040e2a..186f34a52 100644
 +        return EmulatorBase;
 +      }
 +    }
-+#endif
+ #endif
 +    return 0;
 +  }
 +
@@ -4253,9 +4269,46 @@ index 2a2040e2a..186f34a52 100644
 +#ifdef ARCHITECTURE_arm64
 +    const uint64_t Fp = reinterpret_cast<uint64_t>(__builtin_frame_address(0));
 +    IosWalkFrameRecords(Fp, IosWalkBoundOn() ? IosStackEnd(Fp) : ~0ull, Ra);   // unset: End is unbounded, as before
- #endif
++#endif
++  }
++
++  /* MADEIRA suspend-lock-safe: TEB Instrumentation[0] (0x16b8) counts the exclusive locks this thread holds or
++   * is queued for, so the wineserver can tell that pausing the thread now would block everybody else on the lock
++   * (mach_ios.c, ios_suspend_probe). Queued counts too: a waiting writer keeps new readers out. */
++  static void IosCountWriter(int64_t Delta) {
++    if (const uint64_t Teb = IosSelfTeb()) {
++      auto* Count = reinterpret_cast<volatile uint64_t*>(Teb + 0x16b8);
++      *Count = *Count + Delta;
++    }
    }
  
+   void NoteWriteAcquired() {
+@@ -617,6 +673,7 @@ private:
+     OwnerTeb = Teb;
+     OwnerTid = Teb ? *reinterpret_cast<uint32_t*>(Teb + 0x48) : 0;
+     OwnerDepth++;
++    IosCountWriter(1);
+     uint64_t Ra[4] {};
+     IosFrameReturnAddresses(Ra);
+     for (size_t i = 0; i < 4; i++) {
+@@ -643,6 +700,9 @@ private:
+       }
+       OwnerWriteNest = 0;
+     }
++    if (OwnerTeb) {
++      IosCountWriter(-1);
++    }
+     OwnerTeb = 0;
+     OwnerTid = 0;
+   }
+@@ -761,6 +821,7 @@ private:
+     }
+   }
+ #else
++  static void IosCountWriter(int64_t) {}
+   void NoteWriteAcquired() {}
+   void NoteWriteReleased() {}
+   void NoteReadAcquired() {}
 diff --git a/LICENSE-MADEIRA.md b/LICENSE-MADEIRA.md
 index ea2aee6bf..40b52d191 100644
 --- a/LICENSE-MADEIRA.md

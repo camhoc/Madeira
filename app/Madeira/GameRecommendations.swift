@@ -332,8 +332,11 @@ enum GameRecommendations {
     /// unmaps. After the first helper died (0xE0000008) every restart left its share behind until
     /// "[window] 0x7100000000..0x73ffff0000 ... occupied=8574 MB" and "libcef.dll could not be loaded: out of
     /// memory". env.MADEIRA_CEF_REAP_BIG = 1 (State of Decay 2's fix) frees them when the next helper starts.
+    /// Version 12 (gta5e-trusted-hold, Dec 22 2026; 221 log of 03:57): that first helper died because something else
+    /// (241 MB) already lay at 0x7300000000, the last place V8's 1 GB at a 4 GB boundary fits ("[jumbo] ml2020 ...
+    /// found nothing after 12 tries"). env.MADEIRA_SC2_TRUSTED_HOLD = 1 holds that gigabyte for it from the start.
     static let gta5EnhancedSteam = GameRecommendation(
-        id: "gta5e-steam", title: "GTA V Enhanced (Steam)", version: 11,
+        id: "gta5e-steam", title: "GTA V Enhanced (Steam)", version: 12,
         config: """
         # Madeira's recommended settings for GTA V Enhanced (Steam).
         # Reset to Recommended, at the bottom of the game's settings, brings them back.
@@ -373,6 +376,7 @@ enum GameRecommendations {
         env.MADEIRA_PAD_MODE = hid
         env.MADEIRA_METAL_HUD_MAIN = 1
         env.MADEIRA_CEF_REAP_BIG = 1
+        env.MADEIRA_SC2_TRUSTED_HOLD = 1
         # The defaults this list was tested with (upstream's differ).
         env.MADEIRA_FREE_DELAY_MS = 2000
         env.MADEIRA_CTX_CPU_AREA = 2
@@ -586,8 +590,9 @@ enum GameRecommendations {
     /// "Failed to initialize. Error code: 17"; turning dxcore off makes Chromium fall back to DXGI. The launcher
     /// installer's 32-bit VC++ setup (Redistributables\VCRed\vc_redist.x86.exe) crashed the session, so it is not
     /// started, and the Social Club and launcher processes get small argument rings, as in the launcher's own list.
+    /// Version 14: env.MADEIRA_SC2_TRUSTED_HOLD = 1, as the Steam list's version 12.
     static let gta5EnhancedOther = GameRecommendation(
-        id: "gta5e-other", title: "GTA V Enhanced (outside Steam)", version: 13,
+        id: "gta5e-other", title: "GTA V Enhanced (outside Steam)", version: 14,
         config: """
         # Madeira's recommended settings for GTA V Enhanced outside Steam (Rockstar Games Launcher or another store).
         # Reset to Recommended, at the bottom of the game's settings, brings them back.
@@ -626,6 +631,7 @@ enum GameRecommendations {
         env.MADEIRA_PAD_MODE = hid
         env.MADEIRA_METAL_HUD_MAIN = 1
         env.MADEIRA_CEF_REAP_BIG = 1
+        env.MADEIRA_SC2_TRUSTED_HOLD = 1
         env.DXMT_SMALL_RINGS = Launcher.exe;SocialClubHelper.exe
         env.SteamDeck = 1
         env.MADEIRA_EC_HOOK_TRACE = 0
@@ -1230,8 +1236,13 @@ enum GameRecommendations {
     /// (221, Dec 20); it still reaches the 4 GB iPad limit before a frame, so the mem-breakdown trace stays on for this
     /// game until that wall is understood. Off for this game: delete the lines (or Reset to Recommended after the list
     /// is rolled back); whole list off: env.MADEIRA_SPACEENGINE_LIST = 0.
+    /// Version 2 (spaceengine-vram-cap, Dec 22 2026): the 231 run (iPad15,7) ended at 4030 of 4096 MB, 1712 MB of it graphics,
+    /// after graphics grew about 960 MB while the game set up its first view. The seed line makes SpaceEngine keep to 1024 MB
+    /// of video memory (strategy 0 = VideoMemorySize is the limit) and 2048 MB of RAM; the WINEMETALGL lines keep fewer
+    /// compiled pipelines and less per-draw memory; the guest log prints the game's own memory lines. Not run on a device.
+    /// Off: env.MADEIRA_GAME_CFG_SEED = 0 puts the game's own values back.
     static let spaceEngine = GameRecommendation(
-        id: "spaceengine", title: "SpaceEngine", version: 1,
+        id: "spaceengine", title: "SpaceEngine", version: 2,
         config: """
         # Madeira's recommended settings for SpaceEngine.
         # Reset to Recommended, at the bottom of the game's settings, brings them back.
@@ -1240,6 +1251,12 @@ enum GameRecommendations {
         swap-mb = 8192
         swap-mode = 2
         env.MADEIRA_MEM_BREAKDOWN = 1
+        env.MADEIRA_GAME_CFG_SEED = config/main-user.cfg|config/main-def.cfg: VideoMemoryStrategy=0,VideoMemorySize=1024,RAMSizeMax=2048
+        env.WINEMETALGL_TRANSIENT_MB = 64
+        env.WINEMETALGL_PREWARM = 0
+        env.WINEMETALGL_PREDICT_PIPELINES = 0
+        env.MADEIRA_GUEST_LOG = all
+        env.MADEIRA_GUEST_LOG_LIMIT = 3000
         """)
 
     /// memory-kill-lists (Dec 22 2026, version 2): + swap-mb / swap-mode: a 182 run ended at 8154 of 8192 MB with "swap file 0 MB". Not device-tested. Off: delete the two lines.
@@ -3189,14 +3206,21 @@ extension GameRecommendations {
     /// into the game's config itself and the relaunch ran (pool 444 MB, peak 206 MB, exit code 0 after 2 minutes). This list
     /// gives the first launch those two lines. Not re-tested on 0.2.180 (pool-split is automatic there, so that line may be
     /// redundant). Off switch: delete the two lines (or Reset to Recommended after removing this entry).
+    /// Version 2 (ets2-swap-list, Dec 22 2026): two players' 8 GB iPads reached iOS's limit while driving with no swap file.
+    /// 230, iPad16,3 (help-zip e84010eb): "iOS memory warning #2: 8113 MB in use, 78 MB left ... swap file 0 MB"; 229, iPad14,3
+    /// (run-logs-killed A0E0304C): 7918 MB, of which 5.3 GB is ordinary or compressed memory, the kind the swap file takes. The
+    /// trace line is log only. Not device-tested. Off: delete the three lines.
     static let eurotruckSimulator2 = GameRecommendation(
-        id: "euro-truck-simulator-2", title: "Euro Truck Simulator 2", version: 1,
+        id: "euro-truck-simulator-2", title: "Euro Truck Simulator 2", version: 2,
         config: """
         # Madeira's recommended settings for Euro Truck Simulator 2.
         # Reset to Recommended, at the bottom of the game's settings, brings them back.
         env.MADEIRA_EC_HOOK_TRACE = 0
         pool-split = 1
         env.MADEIRA_X64_IMAGE_NOCOPY = 1
+        swap-mb = 8192
+        swap-mode = 2
+        env.MADEIRA_MEM_BREAKDOWN = 1
         """)
 
     /// The Forest (Steam 242760, Unity): its ~400 short-lived threads each load and unload avrt.dll, and
@@ -4377,12 +4401,19 @@ extension GameRecommendations {
     /// Teardown (Steam App ID 1167630). v1 (fexlock-walk-bound, Dec 22 2026): 225 iPhone18,1 Get Help ebdcf4df: "Unhandled page fault on read access to
     /// 0000007057860008" 2 s after the start, xtajit64.dll+0x15930, the lock's diagnostic stack walk reading one record past the stack top.
     /// Not device-tested. Off: env.MADEIRA_FEXLOCK_WALK_BOUND = 0 (or delete the line).
+    /// Version 2 (teardown-swap-list, Dec 22 2026): a 231 player run on a 12 GB iPhone18,1 (log 7EC5B1B3) went from 3178 MB to "phys=7345 MB
+    /// (peak 7345) internal=2304 MB compressed=1590 MB" when a level loaded: "iOS memory warning #1: 6555 MB in use, 1636 MB left ... swap
+    /// file 0 MB". An 8 GB iPhone17,3 is closed at 6143 MB ("4924 MB in use, 1219 MB left", another game). The swap file can take the game's
+    /// own part; the rest is graphics memory. The trace line is log only. Not device-tested. Off: delete the three lines.
     static let teardown = GameRecommendation(
-        id: "teardown", title: "Teardown", version: 1,
+        id: "teardown", title: "Teardown", version: 2,
         config: """
         # Madeira's recommended settings for Teardown.
         # Reset to Recommended, at the bottom of the game's settings, brings them back.
         env.MADEIRA_FEXLOCK_WALK_BOUND = 1
+        swap-mb = 8192
+        swap-mode = 2
+        env.MADEIRA_MEM_BREAKDOWN = 1
         # The defaults this list was tested with (upstream's differ).
         env.MADEIRA_FREE_DELAY_MS = 2000
         env.MADEIRA_CTX_CPU_AREA = 2

@@ -1784,6 +1784,7 @@ struct ContentView: View {
                     Button("OK", role: .cancel) { library.steamNeeded = nil }
                 }
             } message: { Text(library.steamNeeded?.message ?? "") }
+            .modifier(SteamClientNeedSheet(need: $steamClientNeed) { launchLibraryEntry($0, again: true) })
             // CS_DEBUGGED without a debugger (JIT enabled outside Madeira): offer Madeira's own request.
             .alert("Enable JIT", isPresented: Binding(get: { library.jitNotice != nil },
                                                       set: { if !$0 { library.jitNotice = nil } })) {
@@ -3092,6 +3093,10 @@ struct ContentView: View {
     /// (linux-auto-windows) A game Play just moved from Wine Linux to Wine iOS, and why.
     private struct EngineSwitch { let entry: LibraryEntry; let message: String }
     @State private var engineSwitched: EngineSwitch?
+    /// (dock-client-need) Steam games already checked in this app run, whether a check is running, and the game held.
+    @State private var clientNeedChecked: Set<Int> = []
+    @State private var clientNeedRunning = false
+    @State private var steamClientNeed: SteamClientNeed?
 
     /// Play in the library (Library.swift): checks that a session can start,
     /// applies the entry's launch profile and runs the same full sequence as the
@@ -3209,6 +3214,31 @@ struct ContentView: View {
                     case .fine:
                         launchLibraryEntry(checked, again: true)
                     }
+                }
+                return
+            }
+            // (dock-client-need) The game's steam_api asks for an interface the installed Steam client lacks (Path of
+            // Exile 2: "No SteamUtils011"): offer the newer client before anything starts, once per game per app run.
+            // Not once a session ran: files cannot be replaced then, and the start is held for a restart below.
+            // Off: env.MADEIRA_DOCK_CLIENT_NEED = 0.
+            if SteamRuntimeFiles.needEnabled, !clientNeedChecked.contains(appID), LibraryModel.sessionsThisRun == 0,
+               wine_process_is_running() == 0, wineserver_is_running() == 0 {
+                guard !clientNeedRunning else {
+                    LogStore.shared.log("[dock-client-need] app=\(appID) Play ignored: a check is running"); return
+                }
+                clientNeedRunning = true
+                let drive = MadeiraDock.drive, checked = entry
+                let folder = drive.appendingPathComponent(game.library + "/common/" + game.installDir)
+                Task { @MainActor in
+                    let missing = await Task.detached(priority: .userInitiated) {
+                        SteamRuntimeFiles.missingInterface(gameFolder: folder, drive: drive)
+                    }.value
+                    clientNeedRunning = false
+                    clientNeedChecked.insert(appID)
+                    guard let missing else { launchLibraryEntry(checked, again: true); return }
+                    LogStore.shared.log("[dock-client-need] app=\(appID) asks for \(missing), which the installed Steam client lacks: build \(SteamRuntimeFiles.newest.id) offered")
+                    library.preparing = nil
+                    steamClientNeed = SteamClientNeed(entry: checked)
                 }
                 return
             }
@@ -3968,7 +3998,9 @@ struct ContentView: View {
             StikJITHelper.logBigMappings("before pool request")   // [big-map] log only (env.MADEIRA_BIG_MAP = 0 = off)
             logStore.log("Allocating \(poolSizeMB)MB JIT pool (BRK will suspend process)...")
             let t0 = CFAbsoluteTimeGetCurrent()
+            StikJITHelper.markPoolRequest(open: true)   // [jit-lost-debugger]
             let pool = StikJITHelper.allocatePool(poolSize: poolSizeMB * 1024 * 1024)
+            StikJITHelper.markPoolRequest(open: false)
             let elapsed = CFAbsoluteTimeGetCurrent() - t0
             winios_phase("pool-ready")
             logStore.log("BRK suspension lasted \(String(format: "%.2f", elapsed))s")
@@ -4178,7 +4210,7 @@ struct ContentView: View {
                 logStore.log("  " + (reason ?? "No reason was recorded; see the pool lines above."), level: .info)
                 logStore.uiPaused = false
                 // A library session that never started returns to the library.
-                let offerJIT = reason == StikJITHelper.noDebuggerMessage
+                let offerJIT = reason == StikJITHelper.noDebuggerMessage || reason == StikJITHelper.lostDebuggerMessage
                 DispatchQueue.main.async { LibraryModel.shared.launchFailed(reason, offerJIT: offerJIT) }
                 return
             }
@@ -4553,7 +4585,14 @@ struct ContentView: View {
                 }
                 try MadeiraDock.writeHandoff(account: signIn.accountName, token: signIn.refreshToken, appID: game.id)
             } catch { fail(error); return }
-            MadeiraDock.configure(game, launchOption: launchOption, arguments: LaunchArgumentText.plain(profile?.arguments ?? ""))
+            // unity-dock-allocator: -systemallocator for a Unity game that needs it (env.MADEIRA_UNITY_SYSTEM_ALLOCATOR).
+            let unityArguments = LibraryEntry.dockArguments(LaunchArgumentText.plain(profile?.arguments ?? ""), folder: installFolder,
+                                                            program: DockStartProgram.chosen(game.id) ?? steamEntry?.program,
+                                                            own: profile?.ownLine(LibraryEntry.unityAllocatorKey))
+            if let note = unityArguments.note {
+                LogStore.shared.log("[unity-system-allocator] \(note) (off: env.MADEIRA_UNITY_SYSTEM_ALLOCATOR = 0)")
+            }
+            MadeiraDock.configure(game, launchOption: launchOption, arguments: unityArguments.text)
             // "Steam starts" (DockStartProgram): the chosen program takes the place of the
             // one Steam's launch entry names, or the kept launcher goes back. No session runs.
             let program = DockStartProgram.chosen(game.id)
@@ -4583,6 +4622,9 @@ struct ContentView: View {
             let seedEntry: String = profile?.gameConfigText ?? ""
             let seedFile: String = profile.map { GameProfile(windowsPath: $0.windowsPath).text } ?? ""
             RegistrySeed.apply(configText: seedEntry + "\n" + seedFile, prefix: MadeiraDock.prefix, app: game.id)
+            // madeira-game-cfg-seed: values in the game's own .cfg file; nothing unless the game's config sets env.MADEIRA_GAME_CFG_SEED.
+            GameCfgSeed.write(folder: MadeiraDock.drive.appendingPathComponent(game.library + "/common/" + game.installDir, isDirectory: true),
+                              gameConfig: seedFile, label: "app=\(game.id)")
             if DockInstallers.installsOnly {
                 // No host runs in this session: nothing will take the sign-in transfer.
                 MadeiraDock.cleanup()

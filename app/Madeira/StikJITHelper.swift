@@ -219,6 +219,54 @@ enum StikJITHelper {
         + "be set up. This happens when JIT is enabled from StikDebug's own app list. Tap Enable JIT: StikDebug then "
         + "reopens Madeira with Madeira's script, ready to play."
 
+    // MARK: jit-lost-debugger
+    /// The debugger was attached when Play was pressed, answered the pool request with 0 and is gone
+    /// (P_TRACED is clear). Nothing is wrong with the placement, so the app stays open and JIT can be enabled again.
+    static let lostDebuggerMessage = "The app that switched on JIT stopped answering before the game started. "
+        + "Tap Enable JIT, then press Play as soon as it is on."
+    /// Shown at the next start after Madeira was closed while it waited for that answer.
+    static let poolStallMessage = "Last time the screen stood still because the app that switched on JIT stopped answering. "
+        + "Switch JIT on again and press Play within 20 seconds, or set up Built-in StikJIT in JIT setup."
+    /// env.MADEIRA_JIT_LOST_DEBUGGER = 0: a request answered with 0 closes Madeira after 10 s, as before.
+    static var lostDebuggerCheck: Bool { MadeiraConfig.flag("MADEIRA_JIT_LOST_DEBUGGER", fallback: true) }
+    private static let poolWaitKey = "madeira.pool-request-open"
+
+    /// The pool request suspends the whole app, so nothing in this app run can report a debugger that never
+    /// answers. The mark is on disk before the request and gone after it; finding it at start-up names the stall.
+    static func markPoolRequest(open: Bool) {
+        guard lostDebuggerCheck else { return }
+        if open { UserDefaults.standard.set(true, forKey: poolWaitKey) } else { UserDefaults.standard.removeObject(forKey: poolWaitKey) }
+        UserDefaults.standard.synchronize()   // the app may be suspended or ended before the next automatic write
+    }
+    /// True once, when the last app run ended inside a pool request.
+    static func takePoolStall() -> Bool {
+        guard UserDefaults.standard.bool(forKey: poolWaitKey) else { return false }
+        UserDefaults.standard.removeObject(forKey: poolWaitKey)
+        return lostDebuggerCheck
+    }
+
+    /// Whether the debugger is still there after it answered 0. A debugger that ends its session resumes the app
+    /// first and detaches after that, so it gets up to 3 s to leave.
+    private static func debuggerStays() -> Bool {
+        for _ in 0..<30 where isDebuggerAttached() { usleep(100_000) }
+        return isDebuggerAttached()
+    }
+
+    enum PoolRefusal: Equatable { case neverAttached, lost, answeredZero, placement }
+    /// Why there is no pool. `attachedBefore`: P_TRACED before the request; `attachedNow`: after it.
+    static func poolRefusal(unanswered: Bool, attachedBefore: Bool, attachedNow: Bool, check: Bool) -> PoolRefusal {
+        guard unanswered else { return .placement }
+        if !attachedBefore { return .neverAttached }
+        return check && !attachedNow ? .lost : .answeredZero
+    }
+
+    /// The region a debugger made but did not report: exactly the requested size, starting where a free run
+    /// started before the request, and not there before. Any other change of the map is left alone.
+    static func unreportedRegion(size: UInt, freeBefore: [UInt], mapped: [(base: UInt, size: UInt)]) -> UInt? {
+        let hits = mapped.filter { $0.size == size && freeBefore.contains($0.base) }
+        return hits.count == 1 ? hits[0].base : nil
+    }
+
     /// This app run's pool exists. The debugger detaches right after the pool is
     /// made, by design, so from then on "no debugger attached" is the normal state.
     private(set) static var poolTaken = false
@@ -1259,6 +1307,8 @@ enum StikJITHelper {
         }
         var rxPtrOpt: UnsafeMutableRawPointer? = nil
         var requestUnanswered = false
+        let freeBeforeRequest = lostDebuggerCheck
+            ? freeRuns(vm_address_t(goodLow), vm_address_t(guestLo), minSize: vm_address_t(poolSize)).map { $0.base } : []
         for attempt in 0..<3 {
             let brkStart = Date()
             guard let p = jit26_prepare_region(nil, poolSize), p != UnsafeMutableRawPointer(bitPattern: 0) else {
@@ -1268,7 +1318,8 @@ enum StikJITHelper {
                 // the attached debugger held 13-54 s and answered with 0, then "BAD POOL ... Killing in 10s".
                 // With env.MADEIRA_POOL_RX_RETRY = 1 (game config or madeira.cfg), ask once more while the
                 // debugger is still attached, before giving up. Off (unset or 0) = old behaviour.
-                if attempt == 0 && debuggerAttached
+                // [jit-lost-debugger] asked of a debugger that has left, the second request would only trap.
+                if attempt == 0 && debuggerAttached && (!lostDebuggerCheck || debuggerStays())
                     && ProcessInfo.processInfo.environment["MADEIRA_POOL_RX_RETRY"] == "1" {
                     LogStore.shared.log(String(format: "[pool-rx-retry] rev=pool-rx-retry-1 the debugger answered 0 after %.1f s "
                         + "for %luMB: asking once more (env.MADEIRA_POOL_RX_RETRY = 0 turns this off)",
@@ -1369,7 +1420,18 @@ enum StikJITHelper {
             }
         }
         guard let rxPtr = rxPtrOpt else {
-            if requestUnanswered && !debuggerAttached {
+            let refusal = poolRefusal(unanswered: requestUnanswered, attachedBefore: debuggerAttached,
+                                      attachedNow: requestUnanswered && debuggerAttached && lostDebuggerCheck && debuggerStays(),
+                                      check: lostDebuggerCheck)
+            if refusal == .lost {
+                poolFailure = lostDebuggerMessage
+                LogStore.shared.log("[jit-lost-debugger] rev=jit-lost-debugger-1 the debugger left without answering the pool "
+                    + "request (attached=1 before it, attached=0 after it): Madeira stays open, JIT can be enabled again "
+                    + "(env.MADEIRA_JIT_LOST_DEBUGGER = 0 closes it as before)", level: .error)
+                releaseUnreportedRegion(size: vm_address_t(poolSize), freeBefore: freeBeforeRequest)
+                return nil
+            }
+            if refusal == .neverAttached {
                 // Nothing answered the BRK: there is no pool and no placement to
                 // re-roll, so the app stays up and says what to do.
                 poolFailure = noDebuggerMessage
@@ -1851,6 +1913,29 @@ enum StikJITHelper {
             request = (wanted + granule - 1) & ~(granule - 1)
         }
         return min(available & ~(granule - 1), request)
+    }
+
+    /// [jit-lost-debugger] Gives back a region the debugger made for a request it never answered: it would
+    /// take the place of the next request's pool in this app run.
+    private static func releaseUnreportedRegion(size: vm_address_t, freeBefore: [vm_address_t]) {
+        var mapped: [(base: UInt, size: UInt)] = []
+        for start in freeBefore {
+            var addr = start
+            var rsize: vm_size_t = 0
+            var info = vm_region_basic_info_data_64_t()
+            var cnt = mach_msg_type_number_t(MemoryLayout<vm_region_basic_info_data_64_t>.size / MemoryLayout<Int32>.size)
+            var obj: mach_port_t = 0
+            let kr = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: Int32.self, capacity: Int(cnt)) {
+                    vm_region_64(mach_task_self_, &addr, &rsize, VM_REGION_BASIC_INFO_64, $0, &cnt, &obj)
+                }
+            }
+            if kr == KERN_SUCCESS { mapped.append((UInt(addr), UInt(rsize))) }
+        }
+        guard let base = unreportedRegion(size: UInt(size), freeBefore: freeBefore.map { UInt($0) }, mapped: mapped) else { return }
+        let kr = vm_deallocate(mach_task_self_, vm_address_t(base), vm_size_t(size))
+        LogStore.shared.log(String(format: "[jit-lost-debugger] released the %luMB region the debugger left at 0x%lx (kr=%d)",
+                                   Int(size >> 20), Int(base), kr))
     }
 
     /// madeira-bcd split pool: the free runs of at least `minSize` in [lo, hi).

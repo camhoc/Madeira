@@ -13540,8 +13540,9 @@ static void ios_wow_reserve_placeholders( unsigned max )
  * (Hotline Miami / Hotline Miami 2 on 216, iPad16,3: "[slot#0] blocker 0x7000000000+0x8000000
  * (128 MB) prot=0/7" then "[short-map-wow] the app's hold at 0x7000000000 is not an untouched 4 GB
  * PROT_NONE range"). Walk the entries instead: every byte of [base, +4 GB) must be mapped,
- * back to back, with current protection NONE. env.MADEIRA_SHORT_MAP_HOLD_WALK = 1: this walk (off by default,
- * on in the config of the games short-map-wow-slot is for); without it the old single-region test. */
+ * back to back, with current protection NONE. short-map-hold-walk-2: on whenever the hold was asked for (only
+ * runs with env.MADEIRA_SHORT_MAP_WOW_SLOT = 1 get here), because the slot cannot be taken without it;
+ * env.MADEIRA_SHORT_MAP_HOLD_WALK = 0: the old single-region test. */
 static int ios_short_map_hold_intact( ULONG_PTR base )
 {
     mach_vm_address_t a = base, end = (mach_vm_address_t)base + IOS_WOW_WINDOW_SIZE;
@@ -13552,7 +13553,7 @@ static int ios_short_map_hold_intact( ULONG_PTR base )
     const char *walk = getenv( "MADEIRA_SHORT_MAP_HOLD_WALK" );
     unsigned entries = 0;
 
-    if (!(walk && walk[0] == '1'))
+    if (walk && walk[0] == '0')
     {
         if (mach_vm_region( mach_task_self(), &a, &size, VM_REGION_BASIC_INFO_64,
                             (vm_region_info_t)&info, &cnt, &obj ) != KERN_SUCCESS) return 0;
@@ -19851,8 +19852,22 @@ static int ios_sc_brp_layout;      /* the arena was moved for it at boot */
 #define IOS_SC2_CAGE_BASE   0x7a00000000ULL
 #define IOS_SC2_OILPAN_BASE 0x7c00000000ULL
 #define IOS_SC2_OILPAN_SIZE 0x100000000ULL
+/* [sc2-trusted-hold] env.MADEIRA_SC2_TRUSTED_HOLD = 1 (default off; read only with layout 2).
+ * libcef.dll asks for 1 GB at a 4 GB boundary (V8's trusted range) with a plain hinted
+ * VirtualAlloc. The ml2020 walk finds it a free 4 GB-aligned base, but in GTA V Enhanced's
+ * session only one is left in the furniture window: a 32-bit guest window is held at
+ * 0x7200000000 and the app's own pages sit at 0x7100000000. When anything else lands on
+ * 0x7300000000 first (build 221, iPhone18,2, Dec 21 03:57: "[window] run#1 0x7300000000
+ * +0xf158000 (241 MB)", after the launcher had updated itself in the same session), the walk
+ * ends "found nothing after 12 tries", the 5 GB fallback fails ("top window is full") and the
+ * helper stops with Chromium's out-of-memory code 0xE0000008. The runs whose walk got
+ * 0x7300000000 kept their helper. So hold that gigabyte from boot, like the layout's other
+ * slots, and give it to the first CEF host that asks for exactly that shape. */
+#define IOS_SC2_TRUSTED_BASE 0x7300000000ULL
+#define IOS_SC2_TRUSTED_SIZE 0x40000000ULL
 
-enum { IOS_SC2_NONE, IOS_SC2_E, IOS_SC2_L, IOS_SC2_J2, IOS_SC2_J2L, IOS_SC2_OILPAN, IOS_SC2_REFUSE };
+enum { IOS_SC2_NONE, IOS_SC2_E, IOS_SC2_L, IOS_SC2_J2, IOS_SC2_J2L, IOS_SC2_OILPAN, IOS_SC2_REFUSE,
+       IOS_SC2_TRUSTED };   /* [sc2-trusted-hold]: past the boot loop's E..OILPAN, held by ios_sc2_trusted_boot_hold */
 /* grant kinds beyond the slots */
 enum { IOS_SC_K_V1 = 8, IOS_SC_K_CAGE, IOS_SC_K_OTHER };
 
@@ -19864,6 +19879,7 @@ static struct { uint64_t base, size; const char *what; } ios_sc2_slots[] =
     [IOS_SC2_J2]     = { IOS_SC2_J2_BASE,     IOS_SC2_MD_REAL,     "chrome_elf.dll's PartitionAlloc metadata" },
     [IOS_SC2_J2L]    = { IOS_SC2_J2L_BASE,    IOS_SC2_MD_REAL,     "libcef.dll's PartitionAlloc metadata" },
     [IOS_SC2_OILPAN] = { IOS_SC2_OILPAN_BASE, IOS_SC2_OILPAN_SIZE, "Oilpan's caged heap" },
+    [IOS_SC2_TRUSTED] = { IOS_SC2_TRUSTED_BASE, IOS_SC2_TRUSTED_SIZE, "V8's 1 GB at a 4 GB boundary" },
 };
 static unsigned ios_sc2_held;      /* bit k: slot k held natively right now */
 static uint64_t ios_sc2_floor = IOS_SC2_FLOOR;   /* the furniture's floor: IOS_SC2_RDR2_FLOOR in that geometry */
@@ -20401,6 +20417,25 @@ static void ios_sc2_boot_holds(void)
     }
 }
 
+/* [sc2-trusted-hold]: the ask the slot is for. Pure. */
+static int ios_sc2_trusted_ask( uint64_t size, uint64_t hint, unsigned held )
+{
+    return (held & (1u << IOS_SC2_TRUSTED)) && size == IOS_SC2_TRUSTED_SIZE && hint && !(hint & 0xffffffffULL);
+}
+
+/* virtual_init, after the guest-window placeholders took their places (a 32-bit window needs
+ * a whole 4 GB and goes first): hold the slot, or change nothing when it is not free. */
+static void ios_sc2_trusted_boot_hold(void)
+{
+    /* 1: Social Club layout 2 keeps [0x7300000000, +1 GB) free for V8 in SocialClubHelper.exe; default 0. */
+    const char *e = getenv( "MADEIRA_SC2_TRUSTED_HOLD" );
+
+    if (!e || e[0] != '1' || e[1] || ios_sc_layout_mode != 2) return;
+    dprintf( 2, "[sc-cef] MADEIRA_SC2_TRUSTED_HOLD: [0x%llx,+1 GB) %s\n", IOS_SC2_TRUSTED_BASE,
+             ios_sc2_hold( IOS_SC2_TRUSTED ) ? "held for a CEF host's 1 GB at a 4 GB boundary"
+                                             : "is not free: placed as before" );
+}
+
 /* Reservations SocialClubHelper.exe got through the jumbo path, by owner, so a
  * dead helper's are released when the next helper asks (ios_sc_reap_dead): a
  * pseudo-process's views are not unmapped when it dies, and every restarted
@@ -20477,6 +20512,7 @@ static void ios_sc_rehold( int kind )
     {
         if (ios_sc_layout_mode == 2) ios_sc2_hold( kind );
     }
+    else if (kind == IOS_SC2_TRUSTED) ios_sc2_hold( kind );   /* granted only when it was held at boot */
     else if (kind == IOS_SC_K_V1)
     {
         mach_vm_address_t h = IOS_SC_BRP_HOLD_BASE;
@@ -31665,6 +31701,7 @@ void virtual_init(void)
      * ios_wow_session_start).  Last, after the holdback, whose first page
      * the lowest slot borrows as its guard. */
     ios_wow_session_start();
+    ios_sc2_trusted_boot_hold();   /* after the placeholders: they need whole 4 GB slots */
     {
         const char *e = getenv( "MADEIRA_WOW64_BY_TEB" );
         if (e && e[0] == '0') ios_wow64_by_teb = 0;
@@ -37133,6 +37170,7 @@ static int ios_sc2_route( void *hint, SIZE_T size, ULONG type, ULONG protect, vo
     char hn[64];
     int pa16 = 0;
 
+    if (k == IOS_SC2_NONE && ios_sc2_trusted_ask( size, (uint64_t)(ULONG_PTR)hint, ios_sc2_held )) k = IOS_SC2_TRUSTED;
     if (k == IOS_SC2_NONE && ios_sc2_pa16_on())
     {
         static unsigned pa16_logged;
@@ -37283,7 +37321,7 @@ static int ios_sc2_commit_class( uint64_t a, uint64_t size, const struct ios_sc2
 
 static const char *ios_sc_kind_what( int kind )
 {
-    if (kind >= IOS_SC2_E && kind <= IOS_SC2_OILPAN) return ios_sc2_slots[kind].what;
+    if ((kind >= IOS_SC2_E && kind <= IOS_SC2_OILPAN) || kind == IOS_SC2_TRUSTED) return ios_sc2_slots[kind].what;
     return kind == IOS_SC_K_CAGE ? "the V8 cage" : kind == IOS_SC_K_V1 ? "the layout 1 pools" : "a large reservation";
 }
 
@@ -42011,19 +42049,32 @@ NTSTATUS WINAPI NtProtectVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T 
                         /* Region bounds as offsets within the PE image */
                         size_t rgn_off_start = off;
                         size_t rgn_off_end   = off + size;
-                        char *block = rw_image + r_rva;
-                        char *block_end = block + r_sz;
+                        const int rb_on = ios_reloc_bounds_on();   /* reloc-bounds-iat-sync */
+                        char *block, *block_end;
                         int dir64_count = 0;
+
+                        /* reloc-bounds-iat-sync: the checks ml-erE033 gave the two copy loops. An exe
+                         * whose directory holds no real relocations has a huge first block size, and
+                         * this loop then read on past the image's pool copy until it hit the hole of
+                         * a split pool. */
+                        if (rb_on && ((size_t)r_rva >= img_size || r_sz > img_size - r_rva))
+                            r_sz = (size_t)r_rva >= img_size ? 0 : (unsigned int)(img_size - r_rva);
+                        block = rw_image + r_rva;
+                        block_end = block + r_sz;
 
                         while (block < block_end)
                         {
-                            unsigned int block_rva  = *(unsigned int *)block;
-                            unsigned int block_size = *(unsigned int *)(block + 4);
+                            unsigned int block_rva, block_size;
                             int j2, num_entries;
                             unsigned short *entries;
 
+                            if (rb_on && block_end - block < 8) break;   /* no room for a block header */
+                            block_rva  = *(unsigned int *)block;
+                            block_size = *(unsigned int *)(block + 4);
                             if (!block_size || block_size < 8) break;
                             num_entries = (block_size - 8) / 2;
+                            if (rb_on && block_size > (size_t)(block_end - block))
+                                num_entries = (int)(((size_t)(block_end - block) - 8) / 2);
                             entries = (unsigned short *)(block + 8);
 
                             for (j2 = 0; j2 < num_entries; j2++)

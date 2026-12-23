@@ -328,6 +328,52 @@ extension SteamRuntimeFiles {
     }
 }
 
+/// (dock-client-need) Does a game ask Steam for something the installed client does not have? Valve's steam_api DLL,
+/// which every such game ships, names each interface it asks for; steamclient64.dll names each one it can hand out.
+/// Path of Exile 2 stops with "Unable to init Steam API: No SteamUtils011" on the January 2026 client; the November
+/// 2026 client has that interface. Files are only read, never changed.
+extension SteamRuntimeFiles {
+    /// Interfaces newer than the January 2026 client, seen refused in a player's log. SteamUtils011: Steamworks SDK 1.65.
+    static let newerInterfaces = ["SteamUtils011"]
+    /// The client to offer: the newest one Dock has a table for.
+    static let newest = november
+
+    /// env.MADEIRA_DOCK_CLIENT_NEED = 0: Play never asks; the choice stays in Settings.
+    static var needEnabled: Bool { choiceEnabled && MadeiraConfig.flag("MADEIRA_DOCK_CLIENT_NEED", fallback: true) }
+
+    /// Whether the file names the interface as a whole, NUL-terminated word.
+    static func names(_ interface: String, in url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+        return data.range(of: Data(interface.utf8) + [0]) != nil
+    }
+
+    /// The game's steam_api DLLs: those in its top folder, else the first ones a walk finds within `maxSeconds`.
+    static func steamAPIFiles(in folder: URL, maxSeconds: Double = 1.5) -> [URL] {
+        let wanted: Set<String> = ["steam_api64.dll", "steam_api.dll"]
+        let top = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { wanted.contains($0.lastPathComponent.lowercased()) }
+        if !top.isEmpty { return top }
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [],
+                                                          errorHandler: { _, _ in true }) else { return [] }
+        let start = Date()
+        var found: [URL] = []
+        for case let url as URL in walker {
+            if wanted.contains(url.lastPathComponent.lowercased()) { found.append(url) }
+            if found.count == 4 || Date().timeIntervalSince(start) > maxSeconds { break }
+        }
+        return found
+    }
+
+    /// The interface the game asks for and the client in `drive` lacks; nil when nothing is missing or no
+    /// client is installed. The November 2026 client has every name in `newerInterfaces`, so it is never offered twice.
+    static func missingInterface(gameFolder: URL, drive: URL) -> String? {
+        let client = drive.appendingPathComponent(relativeRoot + "/steamclient64.dll")
+        guard FileManager.default.fileExists(atPath: client.path) else { return nil }
+        let files = steamAPIFiles(in: gameFolder)
+        return newerInterfaces.first { name in files.contains { names(name, in: $0) } && !names(name, in: client) }
+    }
+}
+
 actor SteamRuntimeInstaller {
     static let shared = SteamRuntimeInstaller()
     private var busy = false

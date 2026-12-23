@@ -419,10 +419,12 @@ assert not any(line == 'env.MADEIRA_LOCK_ORPHAN = stamped' for p in presets.valu
 # Versions 9 / 8 (logs 103-106): the small-device memory guard; version 8 / 7's semaphore cells and lean
 # diagnostics are gone again (the game's loading stalled with them).
 # Versions 11 / 13 (gta5e-cef-reap-big, Dec 21 2026): a dead SocialClubHelper.exe's 256-512 MB reserves are freed.
-assert presets['gta5e-steam']['version'] == 11 and presets['gta5e-other']['version'] == 13, \
+# Versions 12 / 14 (gta5e-trusted-hold, Dec 22 2026): the last 4 GB-aligned gigabyte is held for V8.
+assert presets['gta5e-steam']['version'] == 12 and presets['gta5e-other']['version'] == 14, \
     (presets['gta5e-steam']['version'], presets['gta5e-other']['version'])
 for ident in ('gta5e-steam', 'gta5e-other'):
     assert 'env.MADEIRA_CEF_REAP_BIG = 1' in presets[ident]['lines'], ident
+    assert 'env.MADEIRA_SC2_TRUSTED_HOLD = 1' in presets[ident]['lines'], ident
     assert 'pso-async = 1' in presets[ident]['lines'], ident
     assert 'pso-archive = 1' in presets[ident]['lines'], ident
     assert 'ring-share = 1' in presets[ident]['lines'], ident
@@ -554,7 +556,7 @@ assert presets['gta4-steam']['version'] == 4 and presets['gta4-steam']['switches
 for ident in MERGED:
     p = presets[ident]
     # memory-kill-lists: Subnautica 2 version 4, Dawn of Defiance and Silksong version 2
-    assert p['version'] == (5 if ident == 'project-zomboid' else 3 if ident == 'minecraft-dungeons' else 2 if ident in ('minecraft-dungeons-2', 'sbox', 'dawn-of-defiance', 'hollow-knight-silksong') else 4 if ident in ('baldurs-gate-3', 'project-zomboid', 'subnautica-2', 'beamng-drive') else 3 if ident in ('subnautica-2', 'resident-evil-requiem', 'counter-strike-2') else 4 if ident == 'slay-the-spire-2' else 2 if ident in ('rimworld', 'batman-arkham-city-goty', 'overwatch-2', 'diablo-ii-resurrected', 'counter-strike-2', 'metaphor-refantazio', 'goals', 'dotnet-large-heap', 'cyberpunk-2077', 'the-escapists-2', 'grounded', 'hades-ii', 'tekken-8', 'pacific-drive', 'clair-obscur-expedition-33') else 1), ident
+    assert p['version'] == (2 if ident == 'teardown' else 5 if ident == 'project-zomboid' else 3 if ident == 'minecraft-dungeons' else 2 if ident in ('minecraft-dungeons-2', 'sbox', 'dawn-of-defiance', 'hollow-knight-silksong', 'euro-truck-simulator-2') else 4 if ident in ('baldurs-gate-3', 'project-zomboid', 'subnautica-2', 'beamng-drive') else 3 if ident in ('subnautica-2', 'resident-evil-requiem', 'counter-strike-2') else 4 if ident == 'slay-the-spire-2' else 2 if ident in ('rimworld', 'batman-arkham-city-goty', 'overwatch-2', 'diablo-ii-resurrected', 'counter-strike-2', 'metaphor-refantazio', 'goals', 'dotnet-large-heap', 'cyberpunk-2077', 'the-escapists-2', 'grounded', 'hades-ii', 'tekken-8', 'pacific-drive', 'clair-obscur-expedition-33') else 1), ident
     # mcd-list-v2: Minecraft Dungeons alone lists mfplay.
     assert not any(line.startswith((() if ident == 'minecraft-dungeons' else ('env.MADEIRA_OPTIN_DLLS',)) + ('env.MADEIRA_WINTYPES', 'env.MADEIRA_D3D8 ',
                                     'env.MADEIRA_STEAM_IDENTITY', 'env.MADEIRA_MFC_DOCK', 'pool-split-retry'))

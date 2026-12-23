@@ -41,6 +41,8 @@ final class SessionSummary {
     static private(set) var gpuMeterWanted = false
     static let hitchLineMS = 250
     static let maxHitchLines = 60
+    /// (hitch-long-frames) How far back the frame times are read: a frame that took up to this long gets its line.
+    static let longWindowMS: UInt32 = 60_000
 
     /// What the numbers are made of; a value type so the host check can feed it seconds directly.
     struct Tally: Equatable {
@@ -248,10 +250,10 @@ final class SessionSummary {
         let fps = Int((Double(newFrames) * 1_000_000_000 / Double(elapsedNS)).rounded())
 
         // Hitches: the frames that ENDED since the previous tick. The newest interval ends at the last frame
-        // (now - sinceLast); walking back through the intervals gives each one's end. A 3 s window sees a long frame
-        // whose start lies before the previous tick.
+        // (now - sinceLast); walking back through the intervals gives each one's end. The window must reach back to a
+        // long frame's START: with 3 s, a freeze of 3 s or more got no [hitch] line and was not counted (hitch-long-frames).
         var sinceLastUS: UInt32 = 0
-        let n = Int(madeira_frame_times_us(&intervals, Int32(intervals.count), 3000, &sinceLastUS))
+        let n = Int(madeira_frame_times_us(&intervals, Int32(intervals.count), speed ? Self.longWindowMS : 3000, &sinceLastUS))
         let count = max(0, min(n, intervals.count))
         var end = now &- UInt64(sinceLastUS) * 1000
         var newHitches = 0, worstUS: UInt32 = 0
@@ -260,8 +262,10 @@ final class SessionSummary {
         while i >= 0, end > previousTick {
             let us = intervals[i]
             if end &- UInt64(us) * 1000 < resumeNS { break }   // a frame that spans time away says nothing about the game
-            worstUS = max(worstUS, us)
-            if us >= UInt32(Tally.hitchMS * 1000) { newHitches += 1 }
+            if us < UInt32(Tally.freezeLimitMS * 1000) {   // 10 s or more is "still" in the line, not a hitch
+                worstUS = max(worstUS, us)
+                if us >= UInt32(Tally.hitchMS * 1000) { newHitches += 1 }
+            }
             if speed, us >= UInt32(Self.hitchLineMS * 1000), longFrames.count < 8 {
                 longFrames.append((ms: Int(us / 1000), agoMS: Int((now &- end) / 1_000_000)))
             }
@@ -293,6 +297,7 @@ final class SessionSummary {
                 let gpuText = gpuPercent.map { "\($0)%" } ?? "n/a"
                 LogStore.shared.log("[hitch] \(title): a \(frame.ms) ms frame ended \(frame.agoMS) ms before this line; "
                                     + "this second: \(fps) fps, GPU busy \(gpuText), memory \(Self.footprintMB()) MB"
+                                    + (frame.ms >= Tally.freezeLimitMS ? " (10 s or more: counted as still, not as a hitch)" : "")
                                     + (hitchLines == Self.maxHitchLines ? " (line \(hitchLines): the limit, no more [hitch] lines this session)" : ""))
             }
         }

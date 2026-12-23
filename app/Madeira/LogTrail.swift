@@ -425,6 +425,8 @@ enum LogTrail {
 
     /// The last run ended while a game ran: say so, with the steps it got to.
     private static func reportLastRun() {
+        // [jit-lost-debugger] taken first: a mark from an older run must not name this one.
+        let poolStall = StikJITHelper.takePoolStall()
         guard let url = Session.markerURL, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
         Session.clearMarker()
         var fields: [String: String] = [:]
@@ -446,14 +448,16 @@ enum LogTrail {
             ?? ": a crash or iOS ending it for memory (it never got back to the library)"
         if let steps = fields["steps"], !steps.isEmpty { words += "; steps: \(steps)" }
         if let error = fields["last-error"] { words += "; last error: \(error)" }
+        if poolStall { words += "; it ended inside the JIT pool request, which no debugger answered [jit-lost-debugger]" }
         LogStore.shared.log(words, level: .error)
         // (get-help) Not after the background: iOS ending it there, or a swipe, is no game problem.
         if fields["background"] == nil, let game = fields["game"] {
             GetHelpCenter.stopped(title: game, windowsPath: fields["path"], why: "Madeira closed while it ran",
-                                  cause: GetHelp.stoppedSmart
+                                  cause: poolStall ? StikJITHelper.poolStallMessage : GetHelp.stoppedSmart
                                     ? String(format: L("Madeira closed while %@ was running: the app crashed or iOS ended it to free memory. Get Help looks at the log and tells you what to try."), game)
                                     : nil)
-            AutoTune.lastRunKilled(title: game, windowsPath: fields["path"], fields: fields)   // (auto-tune)
+            // A start that never got its JIT memory says nothing about the game's own settings.
+            if !poolStall { AutoTune.lastRunKilled(title: game, windowsPath: fields["path"], fields: fields) }   // (auto-tune)
         } else if let game = fields["game"], LogOutbox.everyRun {
             // (log-every-run) iOS ended it in the background, or it was swiped away: no crash offer, but its log goes up.
             LogOutbox.sendRun(kind: "run-logs-killed", title: game, windowsPath: fields["path"] ?? "", runOnly: true)

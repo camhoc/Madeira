@@ -148,6 +148,30 @@ final class MadeiraDockModel: ObservableObject {
     /// (dock-client-choice) Replaces the installed client build with the chosen one; games, saves and sign-in stay.
     func switchClient() { reseedClient(switching: true) }
 
+    /// (dock-client-need) Chooses `id` and replaces the installed client with it. nil when it is in place; else why not,
+    /// with the old client back (SteamRuntimeInstaller.reseed) and the old choice kept.
+    func switchClient(to id: Int) async -> String? {
+        guard !preparing else { return "Steam's components are being prepared. Try again when that is done." }
+        let before = UserDefaults.standard.object(forKey: SteamRuntimeFiles.buildKey)
+        setClientBuild(id)
+        preparing = true; error = nil; progress = "Starting…"
+        defer { preparing = false; refresh() }
+        do {
+            try await SteamRuntimeInstaller.shared.reseed(prefix: MadeiraDock.prefix, switching: true) { text in
+                await MainActor.run { self.progress = text }
+            }
+            SteamLog.event("[dock-client-need] build \(id) in place")
+            return nil
+        } catch {
+            if let before { UserDefaults.standard.set(before, forKey: SteamRuntimeFiles.buildKey) }
+            else { UserDefaults.standard.removeObject(forKey: SteamRuntimeFiles.buildKey) }
+            chosenBuild = SteamRuntimeFiles.selected.id
+            SteamLog.event("[dock-client-need] switch failed: \(error.localizedDescription)"
+                           + (SteamRuntimeFiles.lastConflict.map { " (at \($0))" } ?? ""))
+            return error.localizedDescription
+        }
+    }
+
     /// (dock-client-reseed) Opt-in: replaces a client Dock does not support with the pinned build.
     func reseedClient(switching: Bool = false) {
         guard !preparing else { return }
@@ -260,6 +284,67 @@ final class MadeiraDockModel: ObservableObject {
     }
 }
 
+/// (dock-client-need) A game Play held because the installed Steam client lacks an interface it asks for.
+struct SteamClientNeed: Identifiable {
+    let entry: LibraryEntry
+    var id: UUID { entry.id }
+}
+
+/// (dock-client-need) Offers the newer client before the game starts: the switch can only run while no session does.
+struct SteamClientNeedSheet: ViewModifier {
+    @Binding var need: SteamClientNeed?
+    let play: (LibraryEntry) -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $need) { item in
+            SteamClientNeedView(title: item.entry.title) { start in
+                need = nil
+                if start { Task { @MainActor in play(item.entry) } }
+            }
+        }
+    }
+}
+
+private struct SteamClientNeedView: View {
+    let title: String
+    let done: (Bool) -> Void
+    @ObservedObject private var dock = MadeiraDockModel.shared
+    @State private var failure: String?
+
+    var body: some View {
+        let build = SteamRuntimeFiles.newest
+        NavigationStack {
+            Form {
+                Section {
+                    Text("\(title) needs a newer Steam client than the one Madeira is using. Without it, the game can't connect to Steam and may close.")
+                    Text("All your Steam games then use the \(build.title) client. Your games, saves and sign-in stay. If another game stops working, switch back in Settings › Steam › Madeira Dock.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    if dock.preparing {
+                        HStack(spacing: 12) { ProgressView(); Text(dock.progress).foregroundStyle(.secondary) }
+                    } else {
+                        Button("Switch and play (about \(MadeiraDockView.megabytes(build.id)) MB)") {
+                            failure = nil
+                            Task { @MainActor in
+                                if let why = await dock.switchClient(to: build.id) { failure = why } else { done(true) }
+                            }
+                        }
+                        Button("Play without switching") { done(true) }
+                    }
+                } footer: {
+                    if let failure { Text(failure).foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle("Newer Steam client needed").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(false) }.disabled(dock.preparing) }
+            }
+        }
+        .interactiveDismissDisabled(dock.preparing)
+    }
+}
+
 /// Madeira Dock sheet, opened from the developer interface.
 struct MadeiraDockView: View {
     @ObservedObject private var dock = MadeiraDockModel.shared
@@ -269,7 +354,7 @@ struct MadeiraDockView: View {
     let start: (DockGame, Bool) -> Void
 
     /// (dock-client-choice) The download size of a client build, in whole megabytes, rounded up.
-    private static func megabytes(_ id: Int) -> Int {
+    static func megabytes(_ id: Int) -> Int {
         (SteamRuntimeFiles.build(id: id).packages.reduce(0) { $0 + $1.bytes } + 999_999) / 1_000_000
     }
 

@@ -2000,7 +2000,11 @@ static void madeira_link_d3d9_wined3d(NSFileManager *fm, NSString *prefix, NSStr
  * MiniDumpWriteDump to dbgcore.dll: without one, each call through the forward raised a
  * delay-load exception (DR. MATBEN: 15,360 c06d007f, then a stack overflow). Opt-in: no
  * farm has a dbgcore.dll, so a session without the setting finds none, as before; its
- * links from an earlier session are removed here. x64 (ARM64EC) sessions only. */
+ * links from an earlier session are removed here. (dbgcore-dock-link) A game started from
+ * the library runs in a native ARM64 session (dockhost.exe), where the 64-bit game's
+ * system32 is sysx64: that link is made in every session, as madeira_setup_vulkan does.
+ * Before, no link was made there and the setting did nothing (0.2.231, DR. MATBEN).
+ * system32 itself gets the link in x64 (ARM64EC) sessions only. */
 static BOOL madeira_dbgcore_wanted(void)
 {
     char v[32] = "";
@@ -2015,7 +2019,7 @@ static void madeira_link_dbgcore(NSFileManager *fm, NSString *prefix, NSString *
 {
     NSString *win = [prefix stringByAppendingPathComponent:@"drive_c/windows"];
     NSString *src = [[bundle stringByAppendingPathComponent:@"arm64ec-windows"] stringByAppendingPathComponent:@"dbgcore-optin.dll"];
-    BOOL want = use_arm64ec && madeira_dbgcore_wanted();
+    BOOL want = madeira_dbgcore_wanted();
     NSString *dirs[2] = { @"system32", @"sysx64" };
     int linked = 0, i;
 
@@ -2026,12 +2030,13 @@ static void madeira_link_dbgcore(NSFileManager *fm, NSString *prefix, NSString *
          * dbgcore.dll (a regular file) keeps it */
         if (cur && [cur.lastPathComponent isEqualToString:@"dbgcore-optin.dll"]) [fm removeItemAtPath:dst error:nil];
         else if (cur || [fm fileExistsAtPath:dst]) continue;
-        if (want && access(src.fileSystemRepresentation, R_OK) == 0 &&
+        if (want && (use_arm64ec || i == 1) && access(src.fileSystemRepresentation, R_OK) == 0 &&
             [fm fileExistsAtPath:[win stringByAppendingPathComponent:dirs[i]]] &&
             [fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil]) linked++;
     }
     if (want)
-        dprintf(STDERR_FILENO, "[WineProc] dbgcore = stub: %d link(s) to dbgcore-optin.dll%s\n", linked,
+        dprintf(STDERR_FILENO, "[WineProc] dbgcore = stub: %d link(s) to dbgcore-optin.dll in %s%s\n", linked,
+                use_arm64ec ? "system32 + sysx64" : "sysx64",
                 access(src.fileSystemRepresentation, R_OK) == 0 ? "" : " (the bundle has no dbgcore-optin.dll)");
 }
 

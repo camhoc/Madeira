@@ -181,7 +181,7 @@ index 77750a8..0bef3c8 100644
  const struct dock_client_layout *dock_client_layout(const char *sha256);
  bool dock_method_is(uintptr_t module, void *object, unsigned slot, uintptr_t rva);
 diff --git a/src/launch.c b/src/launch.c
-index e808b27..04fd0d0 100644
+index e808b27..e226b52 100644
 --- a/src/launch.c
 +++ b/src/launch.c
 @@ -10,6 +10,7 @@
@@ -253,7 +253,7 @@ index e808b27..04fd0d0 100644
      v->changed = true;
      return true;
  }
-@@ -58,6 +102,173 @@ static bool restore(struct saved_value *v)
+@@ -58,6 +102,185 @@ static bool restore(struct saved_value *v)
      return status == ERROR_SUCCESS;
  }
  
@@ -392,10 +392,22 @@ index e808b27..04fd0d0 100644
 +    RegCloseKey(m->active32);
 +    m->active32 = NULL;
 +}
++/* dock-steam-views-log (Madeira, 2026-12-22), log only: whether HKCU has a Software\Wow6432Node key. Some launchers create it, and from then on
++ * steam_api (32- and 64-bit) looks for ActiveProcess under it, in every game, until the key goes away. Opens the key; never creates or writes it. */
++static bool view_split(void)
++{
++    HKEY node = NULL;
++    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Wow6432Node", 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &node) != ERROR_SUCCESS) return false;
++    RegCloseKey(node);
++    return true;
++}
++/* dock-steam-views-auto (Madeira, 2026-12-22): without a line the mirror runs only when that key exists, where a game cannot find Steam
++ * otherwise. MADEIRA_DOCK_STEAM_VIEWS=1 always runs it, =0 never. */
 +static bool view_mirror_wanted(void)
 +{
 +    wchar_t text[4] = {0};
-+    return GetEnvironmentVariableW(L"MADEIRA_DOCK_STEAM_VIEWS", text, 4) == 1 && text[0] == L'1';
++    if (GetEnvironmentVariableW(L"MADEIRA_DOCK_STEAM_VIEWS", text, 4) == 1) return text[0] == L'1';
++    return view_split();
 +}
 +/* The calls of steam_api64.dll (SteamAPI_GetSteamInstallPath's key read and SteamAPI_IsSteamRunning): bit 1 RegOpenKeyExW(HKCU, ActiveProcess, 0, 0x20219) ok,
 + * 2 SteamClientDll64 read (REG_SZ, not empty), 4 pid read, 8 pid is host_pid, 16 OpenProcess(0x400, pid) ok, 32 the process is still active. 63: the game finds Steam. */
@@ -427,7 +439,7 @@ index e808b27..04fd0d0 100644
  static volatile LONG interrupted;
  static BOOL WINAPI on_control(DWORD control)
  {
-@@ -82,6 +293,9 @@ static BOOL WINAPI on_control(DWORD control)
+@@ -82,6 +305,9 @@ static BOOL WINAPI on_control(DWORD control)
   */
  #define SH_CEG_WAIT_MS (5ULL * 60 * 1000)
  #define SH_CEG_BUSY_RETRY_MS 10000
@@ -437,7 +449,7 @@ index e808b27..04fd0d0 100644
  typedef int32_t (__thiscall *ceg_request_fn)(void *, uint32_t, bool, bool, uint32_t *);
  
  static bool wide_flag(const wchar_t *name, wchar_t expected)
-@@ -90,8 +304,9 @@ static bool wide_flag(const wchar_t *name, wchar_t expected)
+@@ -90,8 +316,9 @@ static bool wide_flag(const wchar_t *name, wchar_t expected)
      return GetEnvironmentVariableW(name, value, 4) == 1 && value[0] == expected;
  }
  
@@ -449,7 +461,7 @@ index e808b27..04fd0d0 100644
   */
  static int prepare_custom_binaries(HMODULE module, void *client_user,
                                     const struct sh_api *api, const struct sh_observer *o,
-@@ -106,7 +321,7 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
+@@ -106,7 +333,7 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
      struct sh_ceg_progress progress = {0};
      uint64_t begin = o->now_ms(), retry_at = begin;
      bool waiting = false;
@@ -458,7 +470,7 @@ index e808b27..04fd0d0 100644
      int32_t logged_reply = INT32_MIN;
      while (!InterlockedCompareExchange(&interrupted, 0, 0)) {
          uint64_t now = o->now_ms();
-@@ -126,6 +341,14 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
+@@ -126,6 +353,14 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
              } else {
                  o->event("ceg-request-result", status);
                  o->event("ceg-request", jobs == UINT32_MAX ? -1 : (int32_t)jobs);
@@ -473,7 +485,7 @@ index e808b27..04fd0d0 100644
                  if (step != SH_CEG_WAIT) {
                      o->event("ceg-result", progress.failure);
                      return 49;
-@@ -156,6 +379,19 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
+@@ -156,6 +391,19 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
                  o->event("ceg-result", 1);
                  return 0;
              }
@@ -493,7 +505,7 @@ index e808b27..04fd0d0 100644
              if (step == SH_CEG_FAIL) {
                  o->event("ceg-finished-jobs", (int32_t)progress.finished);
                  o->event("ceg-result", progress.failure);
-@@ -168,6 +404,179 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
+@@ -168,6 +416,179 @@ static int prepare_custom_binaries(HMODULE module, void *client_user,
      return 49;
  }
  
@@ -673,7 +685,7 @@ index e808b27..04fd0d0 100644
  int sh_launch(HMODULE module, void *engine, void *client_user,
                const struct sh_api *api, const struct sh_observer *o,
                int32_t pipe, int32_t user, uint64_t steamid, uint32_t appid,
-@@ -214,14 +623,114 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -214,14 +635,114 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
      static char actual_utf8[32768];
      static wchar_t actual[32768], expected[32768], normalized[32768];
      DWORD length = GetEnvironmentVariableW(L"MADEIRA_STEAM_HOST_EXPECTED_INSTALL", expected, 32768);
@@ -795,7 +807,7 @@ index e808b27..04fd0d0 100644
          return 41;
      }
      o->event("launch-install-directory-verified", 1);
-@@ -252,6 +761,15 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -252,6 +773,15 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
      HKEY active = NULL, machine = NULL;
      int result = 42;
      struct saved_value values[3] = {0};
@@ -811,7 +823,7 @@ index e808b27..04fd0d0 100644
      struct sh_friends friends;
      bool friends_started = false;
      /* ml1990: the public app sets MADEIRA_STEAM_HOST_CEG=1 only for an app
-@@ -278,20 +796,52 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -278,20 +808,53 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
              result = 42;
          }
      }
@@ -849,6 +861,7 @@ index e808b27..04fd0d0 100644
 +        goto done;
 +    }
      o->event("launch-client-discovery-published", 1);
++    if (view_split()) o->event("launch-view-split", dock_views_on ? 1 : 0);   /* 1: the mirror below runs; 0: it is off, the game may find no Steam */
 +    if (dock_readback_on) o->event("launch-discovery-readback", dock_readback(values));
 +    if (dock_probe_on) {   /* dock-steam-views: what the game would see before the mirror, the mirror, and what it sees after it */
 +        LSTATUS view_error = ERROR_SUCCESS;
@@ -870,7 +883,7 @@ index e808b27..04fd0d0 100644
      if (!call) { result = 43; goto done; }
      sh_friends_init(&friends, module, engine, user, pipe, steamid, appid, layout, o);
      friends_started = true;
-@@ -344,6 +894,44 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -344,6 +907,44 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
      bool held = false;
      result = 44;
      while (!InterlockedCompareExchange(&interrupted, 0, 0)) {
@@ -915,7 +928,7 @@ index e808b27..04fd0d0 100644
          for (unsigned batch = 0; batch < 64; ++batch) {
              struct sh_callback cb = {0};
              if (!api->get_callback(pipe, &cb)) break;
-@@ -456,7 +1044,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -456,7 +1057,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
              if (!call) { result = 43; goto done; }
              begin = o->now_ms();
          }
@@ -924,7 +937,7 @@ index e808b27..04fd0d0 100644
          if (!seen_running && result_rejected && o->now_ms() - begin > 5000) {
              if (config_began) o->event("launch-config-gave-up", (int32_t)retries);
              if (session_began) o->event("launch-session-gave-up", (int32_t)retries);
-@@ -464,10 +1052,11 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
+@@ -464,10 +1065,11 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
              break;
          }
          if (!seen_running && o->now_ms() - begin > 90000) break;
@@ -937,7 +950,7 @@ index e808b27..04fd0d0 100644
      SetConsoleCtrlHandler(on_control, FALSE);
      bool restored = true;
      /* Another Steam process may have claimed registration while this host was
-@@ -480,6 +1069,7 @@ done:
+@@ -480,6 +1082,7 @@ done:
      }
      if (restored)
          for (int i = 2; i >= 0; --i) if (!restore(&values[i])) restored = false;

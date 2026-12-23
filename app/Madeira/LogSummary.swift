@@ -93,6 +93,8 @@ enum LogSummary {
         var exitReport: String?
         var quitAsked: String?
         var handedToSteam = false
+        /// (steam-not-found-hint) What steam_api said when it did not reach Steam.
+        var steamMiss: SteamMiss?
         var forceClosed = false
         var poolWantedMB: Int?
         var poolMB: Int?
@@ -279,6 +281,7 @@ enum LogSummary {
             }
             if line.contains("[frontend] force close") { facts.forceClosed = true }
             if line.contains("[WineProc] the main process exited while"), line.contains("(steam.exe)") { facts.handedToSteam = true }
+            if let miss = SteamMiss.read(line) { facts.steamMiss = SteamMiss.worse(facts.steamMiss, miss) }
             if line.contains("JIT pool allocation FAILED — not starting Wine.") {
                 facts.sawSession = true
                 facts.poolAllocationFailed = true
@@ -366,6 +369,16 @@ enum LogSummary {
         if f.handedToSteam, f.dock.isEmpty {
             problems.append("The game started Steam and closed itself: it only runs when Steam starts it. Start it with Madeira Dock (Game details > Steam > Start with).")
         }
+        switch f.steamMiss {   // (steam-not-found-hint)
+        case .notRunning where f.dock.isEmpty && !f.handedToSteam:
+            problems.append("The game looked for Steam and did not find it: Steam was not running, because the game was started without Madeira Dock."
+                            + " For a game bought on Steam, use Game details > Steam > Start with > Madeira Dock.")
+        case .notRunning where !f.dock.isEmpty:
+            problems.append("The game looked for Steam and did not find it, although Madeira Dock had started it.")
+        case .tooOld(let interface):
+            problems.append("The game asked Steam for \(interface), which this Steam client does not have: the game needs a newer Steam client.")
+        default: break
+        }
         for crash in f.crashes {
             problems.append("\(crash.program ?? "A program") crashed: \(crash.what) at address \(crash.address)."
                             + (CrashWords.pageFault(crash.what).map { " " + $0 } ?? "")
@@ -431,6 +444,32 @@ enum LogSummary {
                 + (f.dock["probe-result"].map { ", Madeira Dock result \($0)" } ?? ""))
         }
         return out.joined(separator: "\n") + "\n"
+    }
+
+    /// (steam-not-found-hint) The SteamMiss in the part of the log at `url` from byte `offset` on (this run), nil when
+    /// the game reached Steam or never asked. Read in 1 MB pieces cut at line ends.
+    static func steamMiss(in url: URL, from offset: UInt64) -> SteamMiss? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        guard (try? handle.seek(toOffset: offset <= size ? offset : 0)) != nil else { return nil }
+        var left = size - (offset <= size ? offset : 0)
+        var found: SteamMiss?
+        var carry = Data()
+        while left > 0, let chunk = try? handle.read(upToCount: Int(min(left, 1 << 20))), !chunk.isEmpty {
+            left -= UInt64(chunk.count)
+            carry.append(chunk)
+            let cut = left == 0 ? carry.endIndex : carry.lastIndex(of: 0x0A).map { carry.index(after: $0) } ?? carry.startIndex
+            // Few logs hold any of the words; only then are the lines looked at one by one.
+            let piece = carry[carry.startIndex..<cut]
+            if SteamMiss.words.contains(where: { piece.range(of: Data($0.utf8)) != nil }) {
+                for line in piece.split(separator: 0x0A) {
+                    if let miss = SteamMiss.read(String(decoding: line, as: UTF8.self)) { found = SteamMiss.worse(found, miss) }
+                }
+            }
+            carry = carry.count - piece.count > 4 << 20 ? Data() : Data(carry[cut...])
+        }
+        return found
     }
 
     static func dockWords(_ fields: [String: String]) -> String? {
@@ -546,6 +585,34 @@ enum LogSummary {
         let after = rest.dropFirst(a.count)
         guard after.hasPrefix("/0x") else { return (used, 0) }
         return (used, UInt64(after.dropFirst(3).prefix { $0.isHexDigit }, radix: 16) ?? 0)
+    }
+}
+
+/// (steam-not-found-hint) What Valve's steam_api told a game that did not reach Steam. Foundation only.
+enum SteamMiss: Equatable {
+    case notRunning              // no Steam in this session
+    case tooOld(String)          // Steam answered, without the interface the game asked for ("SteamUtils011")
+
+    static let words = ["SteamAPI_Init() failed", "client install directory", "No Steam"]
+
+    /// steam_api's own words in one log line, nil for any other line. "did not locate a running instance" alone is
+    /// not one: steam_api says it, then loads the client, and the game may run without Steam.
+    static func read(_ line: String) -> SteamMiss? {
+        // [guest-log] mirrors the game's own text log; Godot first copies its previous run's log, so its lines can be an earlier run's.
+        guard !line.contains("[guest-log]") else { return nil }
+        if let r = line.range(of: "No Steam") {
+            let name = "Steam" + line[r.upperBound...].prefix { $0.isASCII && ($0.isLetter || $0.isNumber) }
+            if name.count > 8, name.suffix(3).allSatisfy(\.isNumber) { return .tooOld(name) }
+        }
+        if line.contains("[S_API"), line.contains("Could not determine Steam client install directory") { return .notRunning }
+        guard line.contains("[S_API FAIL] SteamAPI_Init() failed") else { return nil }   // a full JIT pool or a missing App ID says something else after it
+        return ["create pipe failed", "unable to locate a running instance", "IsSteamRunning() failed"].contains(where: line.contains) ? .notRunning : nil
+    }
+
+    /// The one to tell: a client that is too old answers for the whole run.
+    static func worse(_ a: SteamMiss?, _ b: SteamMiss) -> SteamMiss {
+        if case .tooOld? = a { return a! }
+        return b
     }
 }
 

@@ -31,7 +31,7 @@ def check(condition, label):
 check(proj.count('DirectXPill.swift') == 6 and proj.count('A1000D71 /* DirectXPill.swift in Sources */') == 2,'DirectXPill.swift is in the Xcode project (file, build file, group, sources)')
 check('static let enabled = MadeiraConfig.flag("MADEIRA_DX_PILL")' in lib, 'env.MADEIRA_DX_PILL is the switch, on by default')
 check('if DirectXPill.enabled, let dx = entry.loadedDirectX { texts.append(dx) }' in lib, 'the pill shows only with the switch on and a stored value')
-check('if DirectXPill.enabled { dxLogStart = DirectXPill.logSize() }' in lib, 'the run start offset is taken only with the switch on')
+check('if DirectXPill.enabled || steamMissHints { dxLogStart = DirectXPill.logSize() }' in lib, 'the run start offset is taken only with this switch or the Steam hint on')
 check('if DirectXPill.enabled, let id = current { noteDirectX(id, from: dxLogStart) }' in lib, 'the end-of-run scan runs only with the switch on')
 check('entry.loadedDirectX = next[i].loadedDirectX' in lib, 'an older copy of an entry never overwrites the stored value')
 share = (app / 'GameSetupShare.swift').read_text(encoding='utf-8')

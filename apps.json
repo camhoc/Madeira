@@ -15,14 +15,23 @@
       "localizedDescription": "Windows games on iPhone and iPad. Nightly test build; source code for each build: github.com/camhoc/Madeira/releases",
       "iconURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8772E",
-      "version": "0.2.233",
-      "buildVersion": "233",
-      "versionDate": "2026-12-22",
-      "versionDescription": "Madeira Nightly 0.2.233\n\nOn by default:\n- Offer the newer Steam client when a game needs it, before the game starts (MADEIRA_DOCK_CLIENT_NEED)\n- Short-map hold check walks the map entries, where short-map-wow-slot is on (MADEIRA_SHORT_MAP_HOLD_WALK)\n- Add a Game opens drives and folders you added in Settings (MADEIRA_BROWSER_FOLLOW_LINKS)\n- Stay open and offer Enable JIT when the JIT app stops answering, instead of closing after 10 seconds (MADEIRA_JIT_LOST_DEBUGGER)\n- Sending logs no longer closes the app when a log file is missing (MADEIRA_LOG_OUTBOX_GUARD)\n- A tip when a Steam game says Steam was not found (MADEIRA_STEAM_MISS_HINT)\n\nOn by itself for one game only:\n- Pause threads fully: not while they hold an engine lock, for Cat Mail Co., Football Manager 27 and STORY OF SEASONS: Grand Bazaar (MADEIRA_SUSPEND_LOCK_SAFE)\n- Keep your resolution in the game's list, for Resident Evil 0 and a few other games (MADEIRA_VMODE_SESSION_SIZE)\n\nOff:\n- Values set in a game's own .cfg file before each start, used by SpaceEngine's list (MADEIRA_GAME_CFG_SEED)\n- Social Club layout 2: hold the last 1 GB Chromium needs, for GTA V Enhanced (MADEIRA_SC2_TRUSTED_HOLD)",
-      "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.233-og/Madeira.Nightly.233.og.ipa",
-      "size": 397513957,
+      "version": "0.2.234",
+      "buildVersion": "234",
+      "versionDate": "2026-12-23",
+      "versionDescription": "Madeira Nightly 0.2.234\n\nOn by default:\n- Settings > Link Discord, hidden until the server side is live (MADEIRA_DISCORD_LINK)\n\nNew, on for everyone:\n- The Xbox library, with Game Pass subscriptions and the Game Pass catalog, by Adventures (MADEIRA_XBOX)\n- Logitech mouse: Mouse 4 and 5 report the real press and release; iPadOS asks for Bluetooth once (MADEIRA_LOGI_SIDE_BUTTONS)\n\nOn by itself for one game only:\n- Spin relief for the timer, now also for A.A.U. Black Site (MADEIRA_QPC_SPIN_RELIEF)\n- Need for Speed World: batch indexed draws (MADEIRA_NFSW_BATCH)\n- D3D12: 16-bit B4G4R4A4 textures, for Steam game 2058180 (MADEIRA_D3D12_BGRA4)\n\nOff:\n- Direct3D 11: let only one thread draw at a time (MADEIRA_D3D11_SERIALIZE)\n- D3D12: clear only the part of a texture the game names (MADEIRA_D3D12_UAV_CLEAR_RANGES)\n- Skip draws whose GPU pipeline failed to build (MADEIRA_DXMT_NIL_PSO_SKIP)\n- Direct3D 11: don't send unchanged state again (MADEIRA_DXMT_STATE_SKIP)\n- FEX: leave a thread alone while it is translating code (MADEIRA_FEX_COMPILE_GUARD)\n- FEX: take a free lock without leaving translated code (MADEIRA_FEX_FAST_LOCKS)\n- Black Ops III: check the last file reads when it ends (MADEIRA_READ_RECORD)\n- Direct3D 11: report a swap chain that has no back buffer (MADEIRA_SWAP_INIT_FAIL)\n- OpenGL: read the Zink driver name before its test context is made (MADEIRA_ZINK_NAME_EARLY)",
+      "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.234-og/Madeira.Nightly.234.og.ipa",
+      "size": 402645229,
       "minOSVersion": "18.0",
       "versions": [
+        {
+          "version": "0.2.234",
+          "buildVersion": "234",
+          "date": "2026-12-23",
+          "localizedDescription": "Madeira Nightly 0.2.234\n\nOn by default:\n- Settings > Link Discord, hidden until the server side is live (MADEIRA_DISCORD_LINK)\n\nNew, on for everyone:\n- The Xbox library, with Game Pass subscriptions and the Game Pass catalog, by Adventures (MADEIRA_XBOX)\n- Logitech mouse: Mouse 4 and 5 report the real press and release; iPadOS asks for Bluetooth once (MADEIRA_LOGI_SIDE_BUTTONS)\n\nOn by itself for one game only:\n- Spin relief for the timer, now also for A.A.U. Black Site (MADEIRA_QPC_SPIN_RELIEF)\n- Need for Speed World: batch indexed draws (MADEIRA_NFSW_BATCH)\n- D3D12: 16-bit B4G4R4A4 textures, for Steam game 2058180 (MADEIRA_D3D12_BGRA4)\n\nOff:\n- Direct3D 11: let only one thread draw at a time (MADEIRA_D3D11_SERIALIZE)\n- D3D12: clear only the part of a texture the game names (MADEIRA_D3D12_UAV_CLEAR_RANGES)\n- Skip draws whose GPU pipeline failed to build (MADEIRA_DXMT_NIL_PSO_SKIP)\n- Direct3D 11: don't send unchanged state again (MADEIRA_DXMT_STATE_SKIP)\n- FEX: leave a thread alone while it is translating code (MADEIRA_FEX_COMPILE_GUARD)\n- FEX: take a free lock without leaving translated code (MADEIRA_FEX_FAST_LOCKS)\n- Black Ops III: check the last file reads when it ends (MADEIRA_READ_RECORD)\n- Direct3D 11: report a swap chain that has no back buffer (MADEIRA_SWAP_INIT_FAIL)\n- OpenGL: read the Zink driver name before its test context is made (MADEIRA_ZINK_NAME_EARLY)",
+          "downloadURL": "https://github.com/camhoc/Madeira/releases/download/0.2.234-og/Madeira.Nightly.234.og.ipa",
+          "size": 402645229,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.2.233",
           "buildVersion": "233",
@@ -194,6 +203,17 @@
     }
   ],
   "news": [
+    {
+      "title": "Madeira Nightly 0.2.234",
+      "identifier": "nightly-0.2.234",
+      "caption": "The Xbox library with Game Pass, Logitech mouse side buttons, Settings > Link Discord, and fixes for games that stall or crash.",
+      "date": "2026-12-23",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "url": "https://github.com/camhoc/Madeira/releases/tag/0.2.234-og",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
     {
       "title": "Madeira Nightly 0.2.233",
       "identifier": "nightly-0.2.233",

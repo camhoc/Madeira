@@ -378,10 +378,57 @@ index 83d1e6d..cdda236 100644
  }
  
 diff --git a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
-index 40d383d..ec324ab 100644
+index 40d383d..74bce50 100644
 --- a/src/d3d11/d3d11_context_def.cpp
 +++ b/src/d3d11/d3d11_context_def.cpp
-@@ -363,7 +363,8 @@ public:
+@@ -1,3 +1,4 @@
++#include "util_env.hpp"
+ #include "d3d11_device.hpp"
+ #include "d3d11_private.h"
+ #include "d3d11_context_impl.cpp"
+@@ -7,6 +8,14 @@
+ 
+ namespace dxmt {
+ 
++/* dxmt-deferred-map. The storage a deferred Map(DISCARD) of a linear texture took is the texture's newest one when its
++ * command list has run: it may not be handed out again while it is. env.MADEIRA_DXMT_DEFERRED_LATEST = 0: as before. */
++static bool
++deferredLatest() {
++  static const bool on = env::getEnvVar("MADEIRA_DXMT_DEFERRED_LATEST") != "0";
++  return on;
++}
++
+ struct DynamicBufferAllocation {
+   BufferAllocation * allocation;
+   uint32_t allocation_id;
+@@ -219,7 +228,7 @@ public:
+           ret->second = {new_allocation.ptr(), id};
+         }
+         // collect allocated buffers and recycle them when the command list is released
+-        ctx_state.current_cmdlist->used_dynamic_lineartextures.push_back({dynamic, new_allocation, false});
++        ctx_state.current_cmdlist->used_dynamic_lineartextures.push_back({dynamic, new_allocation, deferredLatest()});
+         EmitST([allocation = new_allocation, texture = Rc(dynamic->texture)](ArgumentEncodingContext &enc) mutable {
+           auto _ = texture->rename(forward_rc(allocation));
+         });
+@@ -279,8 +288,15 @@ public:
+       return;
+     if (auto dynamic = GetDynamicTexture(pResource, Subresource, &row_pitch, &depth_pitch)) {
+       BlitObject texture(device, pResource);
+-      UpdateTexture(TextureUpdateCommand(texture, Subresource, nullptr),
+-                    dynamic->buffer, row_pitch, depth_pitch);
++      auto mapped = ctx_state.current_dynamic_buffer_allocations.find(dynamic.ptr());
++      if (BcStoredPlain(texture.FormatDescription) && mapped != ctx_state.current_dynamic_buffer_allocations.end())
++        /* the overload that decodes the blocks */
++        UpdateTexture(TextureUpdateCommand(texture, Subresource, nullptr),
++                      static_cast<const void *>(mapped->second.allocation->mappedMemory(mapped->second.suballocation)),
++                      row_pitch, depth_pitch, 0);
++      else
++        UpdateTexture(TextureUpdateCommand(texture, Subresource, nullptr),
++                      dynamic->buffer, row_pitch, depth_pitch);
+     }
+   }
+ 
+@@ -363,7 +379,8 @@ public:
          WARN("DeferredContext: An occclusion query End() is called without corresponding Begin()");
          return;
        }
@@ -392,7 +439,7 @@ index 40d383d..ec324ab 100644
          enc.endVisibilityResultQuery(enc.currentDeferredVisibilityQuery(query_id));
        });
 diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
-index 253e575..50ea3a8 100644
+index 253e575..61bd1eb 100644
 --- a/src/d3d11/d3d11_context_imm.cpp
 +++ b/src/d3d11/d3d11_context_imm.cpp
 @@ -1,3 +1,4 @@
@@ -484,17 +531,25 @@ index 253e575..50ea3a8 100644
          pMappedResource->pData = dynamic->immediateMappedMemory();
          pMappedResource->RowPitch = buffer_length;
          pMappedResource->DepthPitch = buffer_length;
-@@ -366,6 +421,9 @@ public:
-       UpdateTexture(TextureUpdateCommand(texture, Subresource, nullptr),
-                     dynamic->buffer, row_pitch, depth_pitch);
-     }
+@@ -363,8 +418,15 @@ public:
+     };
+     if (auto dynamic = GetDynamicTexture(pResource, Subresource, &row_pitch, &depth_pitch)) {
+       BlitObject texture(device, pResource);
+-      UpdateTexture(TextureUpdateCommand(texture, Subresource, nullptr),
+-                    dynamic->buffer, row_pitch, depth_pitch);
++      if (BcStoredPlain(texture.FormatDescription))   /* the overload that decodes the blocks */
++        UpdateTexture(TextureUpdateCommand(texture, Subresource, nullptr),
++                      static_cast<const void *>(dynamic->immediateMappedMemory()), row_pitch, depth_pitch, 0);
++      else
++        UpdateTexture(TextureUpdateCommand(texture, Subresource, nullptr),
++                      dynamic->buffer, row_pitch, depth_pitch);
++    }
 +    if (GetDynamicLinearTexture(pResource, &row_pitch, &depth_pitch)) {
 +      std::atomic_thread_fence(std::memory_order_release);
-+    }
+     }
    }
  
-   void
-@@ -424,7 +482,9 @@ public:
+@@ -424,7 +486,9 @@ public:
      case D3D11_QUERY_EVENT: {
        if (ctx_state.has_dirty_op_since_last_event) {
          auto event_id = cmd_queue.GetNextEventSeqId();
@@ -505,7 +560,7 @@ index 253e575..50ea3a8 100644
          InvalidateCurrentPass(true);
          EmitOP([event_id](ArgumentEncodingContext &enc) mutable {
            enc.signalEvent(event_id);
-@@ -432,7 +492,8 @@ public:
+@@ -432,7 +496,8 @@ public:
          promote_flush = true;
          ctx_state.has_dirty_op_since_last_event = false;
        } else {
@@ -515,7 +570,7 @@ index 253e575..50ea3a8 100644
        }
        break;
      }
-@@ -448,11 +509,17 @@ public:
+@@ -448,11 +513,17 @@ public:
      }
      case D3D11_QUERY_OCCLUSION:
      case D3D11_QUERY_OCCLUSION_PREDICATE: {
@@ -535,7 +590,7 @@ index 253e575..50ea3a8 100644
        break;
      }
      case D3D11_QUERY_PIPELINE_STATISTICS:
-@@ -470,6 +537,38 @@ public:
+@@ -470,6 +541,38 @@ public:
      }
    }
  
@@ -574,7 +629,7 @@ index 253e575..50ea3a8 100644
    HRESULT
    STDMETHODCALLTYPE
    GetData(ID3D11Asynchronous *pAsync, void *pData, UINT DataSize, UINT GetDataFlags) override {
-@@ -481,13 +580,17 @@ public:
+@@ -481,13 +584,17 @@ public:
        return E_INVALIDARG;
  
      HRESULT hr = S_FALSE;
@@ -593,7 +648,7 @@ index 253e575..50ea3a8 100644
        case EventState::Pending:
          break;
        case EventState::Stall:
-@@ -504,6 +607,33 @@ public:
+@@ -504,6 +611,33 @@ public:
      default:
        break;
      }
@@ -627,7 +682,7 @@ index 253e575..50ea3a8 100644
      switch (desc.Query) {
      case D3D11_QUERY_EVENT: {
        if (pData)
-@@ -513,13 +643,13 @@ public:
+@@ -513,13 +647,13 @@ public:
      case D3D11_QUERY_OCCLUSION: {
        uint64_t null_data;
        uint64_t *data_ptr = pData ? (uint64_t *)pData : &null_data;
@@ -643,7 +698,7 @@ index 253e575..50ea3a8 100644
        break;
      }
      case D3D11_QUERY_TIMESTAMP: {
-@@ -560,7 +690,9 @@ public:
+@@ -560,7 +694,9 @@ public:
             ? g_perf.polls_event
             : g_perf.polls_other)
            .fetch_add(1, std::memory_order_relaxed);
@@ -654,7 +709,7 @@ index 253e575..50ea3a8 100644
        cmd_queue.CurrentFrameStatistics().event_stall++;
        Flush();
      }
-@@ -681,6 +813,7 @@ public:
+@@ -681,6 +817,7 @@ public:
    Commit() override {
      promote_flush = false;
      D3D11_ASSERT(cmdbuf_state == CommandBufferState::Idle);
@@ -662,7 +717,7 @@ index 253e575..50ea3a8 100644
      ctx_state.cmd_queue.CommitCurrentChunk();
      ctx_state.has_dirty_op_since_last_event = false;
    };
-@@ -786,6 +919,7 @@ private:
+@@ -786,6 +923,7 @@ private:
    bool ignore_map_flag_no_wait_;
    uint64_t staging_rename_budget_;
    uint64_t staging_rename_refusals_ = 0;
@@ -671,7 +726,7 @@ index 253e575..50ea3a8 100644
  };
  
 diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
-index 7a02dbe..d98dfd5 100644
+index 7a02dbe..953d3bc 100644
 --- a/src/d3d11/d3d11_context_impl.cpp
 +++ b/src/d3d11/d3d11_context_impl.cpp
 @@ -27,6 +27,7 @@
@@ -1143,7 +1198,7 @@ index 7a02dbe..d98dfd5 100644
            EmitST([=, offset = entry.Offset,
                  stride = entry.Stride](ArgumentEncodingContext &enc) mutable {
              enc.bindVertexBufferOffset(slot, offset, stride);
-@@ -4363,6 +4561,16 @@ public:
+@@ -4363,6 +4561,34 @@ public:
      return CopyTextureBitcast(std::move(cmd));
    }
  
@@ -1157,19 +1212,39 @@ index 7a02dbe..d98dfd5 100644
 +      ERR("[bc-astc] copy skipped #", i, ": ", what, " (off: env.MADEIRA_DXMT_BC_ASTC = 0)");
 +  }
 +
++  /* On a GPU without BC these textures are RGBA8/RG8/R8 (remap_unsupported_bc), so a
++   * copy to or from a buffer that is laid out in BC blocks touches up to four times
++   * the bytes the buffer has. The row pitch check in winemetal only catches BC1 and
++   * BC6H: a block row of the others is as long as a texel row. There are no BC bytes
++   * to copy, so say so and skip, as for ASTC storage. */
++  bool
++  BcStoredPlain(const MTL_DXGI_FORMAT_DESC &format) {
++    return bcPlainFix() && (format.Flag & MTL_DXGI_FORMAT_BC) && !device->GetMTLDevice().supportsBCTextureCompression();
++  }
++
++  static void
++  BcCopySkipped(const char *what) {
++    static std::atomic<uint32_t> n{0};
++    const uint32_t i = n.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (i <= 4 || (i & 1023) == 0)
++      ERR("[bc-plain] copy skipped #", i, ": ", what);
++  }
++
    void
    CopyTextureBitcast(TextureCopyCommand &&cmd) {
      if (auto staging_dst = GetStagingResource(cmd.pDst, cmd.DstSubresource)) {
-@@ -4398,6 +4606,8 @@ public:
+@@ -4398,6 +4624,10 @@ public:
          });
          promote_flush = true;
        } else if (auto src = GetTexture(cmd.pSrc)) {
 +        if (src->astcStorage())
 +          return AstcCopySkipped("readback");
++        if (BcStoredPlain(cmd.SrcFormat))
++          return BcCopySkipped("readback");
          if (cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL) {
            InvalidateCurrentPass(true);
            UseCopyDestination(staging_dst);
-@@ -4479,8 +4689,10 @@ public:
+@@ -4479,8 +4709,10 @@ public:
              return;
            }
            const uint32_t tsz = bc_decode_texel_size(bc_kind);
@@ -1182,7 +1257,7 @@ index 7a02dbe..d98dfd5 100644
            std::unique_ptr<uint8_t[]> dec(new (std::nothrow) uint8_t[dec_slice]);
            if (!dec) {
              g_cp_bc_stg_fail.fetch_add(1, std::memory_order_relaxed);
-@@ -4490,8 +4702,9 @@ public:
+@@ -4490,8 +4722,9 @@ public:
            const size_t src_off = (size_t)cmd.SrcOrigin.z * staging_src->bytesPerImage +
                                   ((size_t)cmd.SrcOrigin.y >> 2) * staging_src->bytesPerRow +
                                   ((size_t)cmd.SrcOrigin.x >> 2) * cmd.SrcFormat.BytesPerTexel;
@@ -1194,7 +1269,7 @@ index 7a02dbe..d98dfd5 100644
  
            SwitchToBlitEncoder(CommandBufferState::UpdateBlitEncoderActive);
            auto [decoded_buffer, decoded_offset] = AllocateStagingBuffer(dec_slice, 16);
-@@ -4544,6 +4757,8 @@ public:
+@@ -4544,6 +4777,8 @@ public:
            cmd_cptex.origin = cmd.DstOrigin;
          });
        } else if (auto src = GetTexture(cmd.pSrc)) {
@@ -1203,25 +1278,29 @@ index 7a02dbe..d98dfd5 100644
          // on-device copy
          SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
          EmitOP([dst_ = std::move(dst), src_ = std::move(src), cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
-@@ -4619,6 +4834,8 @@ public:
+@@ -4619,6 +4854,10 @@ public:
          // copy from staging to default
          UNIMPLEMENTED("copy texture: from compressed staging to default");
        } else if (auto src = GetTexture(cmd.pSrc)) {
 +        if (src->astcStorage())
 +          return AstcCopySkipped("BC blocks read as another format");
++        if (BcStoredPlain(cmd.SrcFormat))
++          return BcCopySkipped("BC blocks read as another format");
          // on-device copy
          SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
          EmitOP([dst_ = std::move(dst), src_ = std::move(src), cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
-@@ -4670,6 +4887,8 @@ public:
+@@ -4670,6 +4909,10 @@ public:
          // copy from staging to default
          UNIMPLEMENTED("copy texture: from staging to compressed default");
        } else if (auto src = GetTexture(cmd.pSrc)) {
 +        if (dst->astcStorage())
 +          return AstcCopySkipped("BC blocks written by the GPU");
++        if (BcStoredPlain(cmd.DstFormat))
++          return BcCopySkipped("BC blocks written by the GPU");
          // on-device copy
          SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
          EmitOP([dst_ = std::move(dst), src_ = std::move(src), cmd = std::move(cmd)](ArgumentEncodingContext &enc) {
-@@ -4841,7 +5060,8 @@ public:
+@@ -4841,7 +5084,8 @@ public:
                                      ? bc_decode_kind(cmd.DstFormat.PixelFormat) : 0;
            const uint32_t lw = std::max(1u, (dst->width() << mip_bias) >> cmd.Dst.MipLevel);
            const uint32_t lh = std::max(1u, (dst->height() << mip_bias) >> cmd.Dst.MipLevel);
@@ -1231,7 +1310,7 @@ index 7a02dbe..d98dfd5 100644
                cmd.DstSize.depth == 1 && cmd.DstOrigin.x == 0 && cmd.DstOrigin.y == 0 &&
                cmd.DstSize.width == lw && cmd.DstSize.height == lh &&
                !device->GetMTLDevice().supportsBCTextureCompression()) {
-@@ -4915,8 +5135,11 @@ public:
+@@ -4915,8 +5159,11 @@ public:
            !device->GetMTLDevice().supportsBCTextureCompression() &&
            cmd.DstSize.width && cmd.DstSize.height) {
          const uint32_t tsz = bc_decode_texel_size(bc_kind);
@@ -1245,7 +1324,7 @@ index 7a02dbe..d98dfd5 100644
          bc_decoded.reset(new (std::nothrow) uint8_t[dec_slice]);
          if (!bc_decoded) {
            /* ml744: FAIL SAFE. Falling through here would upload the raw block
-@@ -4931,14 +5154,15 @@ public:
+@@ -4931,14 +5178,15 @@ public:
          }
          {
            PerfTimer _t{g_perf.decode_ns};   /* ml1254 */
@@ -1264,7 +1343,7 @@ index 7a02dbe..d98dfd5 100644
          g_bc_stream_ok[bc_kind & 15].fetch_add(1, std::memory_order_relaxed);
        }
        auto bytes_per_depth_slice = cmd.EffectiveRows * cmd.EffectiveBytesPerRow;
-@@ -4989,7 +5213,8 @@ public:
+@@ -4989,7 +5237,8 @@ public:
  
        /* ml1252: REFILL LEVELS A CLAMPED COPY LOST -- see RefillLostLevels. The
         * level just uploaded is decoded in bc_decoded; the one below it may be lost. */
@@ -1274,7 +1353,7 @@ index 7a02dbe..d98dfd5 100644
          PerfTimer _t{g_perf.refill_ns};   /* ml1254 */
          RefillLostLevels(refill_dst, bc_decoded.get(), std::max(1u, refill_dst->width() >> refill_level),
                           std::max(1u, refill_dst->height() >> refill_level), bc_kind, refill_level + 1, refill_slice);
-@@ -5503,12 +5728,20 @@ public:
+@@ -5503,12 +5752,20 @@ public:
        pso->GetPipeline(&GraphicsPipeline); // may block
        enc.tess_num_output_control_point_element = GraphicsPipeline.NumControlPointOutputElement;
        enc.tess_threads_per_patch = GraphicsPipeline.ThreadsPerPatch;
@@ -1296,7 +1375,7 @@ index 7a02dbe..d98dfd5 100644
      });
  
      cmdbuf_state = CommandBufferState::TessellationRenderPipelineReady;
-@@ -5550,12 +5783,20 @@ public:
+@@ -5550,12 +5807,20 @@ public:
        render_encoder->use_geometry = 1;
        MTL_COMPILED_GRAPHICS_PIPELINE GraphicsPipeline{};
        pso->GetPipeline(&GraphicsPipeline); // may block
@@ -1318,7 +1397,7 @@ index 7a02dbe..d98dfd5 100644
      });
  
      cmdbuf_state = CommandBufferState::GeometryRenderPipelineReady;
-@@ -5612,12 +5853,20 @@ public:
+@@ -5612,12 +5877,20 @@ public:
      EmitST([pso = std::move(pipeline)](ArgumentEncodingContext& enc) {
        MTL_COMPILED_GRAPHICS_PIPELINE GraphicsPipeline{};
        pso->GetPipeline(&GraphicsPipeline); // may block
@@ -1340,7 +1419,7 @@ index 7a02dbe..d98dfd5 100644
      });
  
      cmdbuf_state = CommandBufferState::RenderPipelineReady;
-@@ -5778,8 +6027,15 @@ public:
+@@ -5778,8 +6051,15 @@ public:
                 ArgumentEncodingContext &enc) {
        MTL_COMPILED_COMPUTE_PIPELINE ComputePipeline;
        pso->GetPipeline(&ComputePipeline); // may block
@@ -2082,6 +2161,41 @@ index b5f02e0..051a189 100644
        tex->SetMipBias(mip_bias);
        if (!(finalDesc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE))
          tex->ShareLocally();
+diff --git a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynamic.cpp
+index d6721b4..8599565 100644
+--- a/src/d3d11/d3d11_texture_dynamic.cpp
++++ b/src/d3d11/d3d11_texture_dynamic.cpp
+@@ -7,6 +7,7 @@
+ #include "dxmt_texture.hpp"
+ #include "d3d11_resource.hpp"
+ #include "d3d11_enumerable.hpp"
++#include "dxmt_device.hpp"
+ 
+ namespace dxmt {
+ 
+@@ -153,7 +154,21 @@ HRESULT CreateDynamicTextureInternal(MTLD3D11Device *pDevice,
+   flags.set(TextureAllocationFlag::ShaderReadonly);
+   if (pInitialData) {
+     auto default_allocation = texture->allocate(flags);
+-    InitializeTextureData(pDevice, default_allocation->texture(), finalDesc, pInitialData);
++    MTL_DXGI_FORMAT_DESC format_desc = {};
++    MTLQueryDXGIFormat(pDevice->GetMTLDevice(), finalDesc.Format, format_desc);
++    if (bcPlainFix() && (format_desc.Flag & MTL_DXGI_FORMAT_BC) && !pDevice->GetMTLDevice().supportsBCTextureCompression()) {
++      /* stored as RGBA8/RG8/R8: decode the blocks, as for a default texture */
++      auto &initializer = pDevice->GetDXMTDevice().queue().initializer;
++      for (auto &sub : EnumerateSubresources(finalDesc)) {
++        auto &data = pInitialData[sub.SubresourceId];
++        initializer.initWithData(
++            texture.ptr(), default_allocation.ptr(), sub.ArraySlice, sub.MipLevel, data.pSysMem, data.SysMemPitch,
++            data.SysMemSlicePitch, format_desc.Flag
++        );
++      }
++    } else {
++      InitializeTextureData(pDevice, default_allocation->texture(), finalDesc, pInitialData);
++    }
+     texture->rename(std::move(default_allocation));
+     *ppTexture =
+         reinterpret_cast<typename tag::COM_IMPL *>(
 diff --git a/src/d3d11/d3d11_texture_linear.cpp b/src/d3d11/d3d11_texture_linear.cpp
 index 0db8f48..57f13ff 100644
 --- a/src/d3d11/d3d11_texture_linear.cpp
@@ -2309,7 +2423,7 @@ index 28a164d..065c4dd 100644
    // (d3d9_buffer_map.hpp, direct mapping): a DEFAULT + DYNAMIC buffer in a
    // 64-bit guest. There is then no mirror and nothing to refresh.
 diff --git a/src/d3d9/d3d9_device.cpp b/src/d3d9/d3d9_device.cpp
-index 720f7de..d5aac89 100644
+index 720f7de..e956959 100644
 --- a/src/d3d9/d3d9_device.cpp
 +++ b/src/d3d9/d3d9_device.cpp
 @@ -7,6 +7,7 @@
@@ -2320,7 +2434,158 @@ index 720f7de..d5aac89 100644
  #include "d3d9_create_validation.hpp"
  #include "d3d9_cube_texture.hpp"
  #include "d3d9_cursor_validation.hpp"
-@@ -7545,7 +7546,8 @@ MTLD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, U
+@@ -1694,9 +1695,11 @@ MTLD3D9Device::readbackSurfaceMirrors(MTLD3D9Surface *const *surfaces, size_t co
+       const auto offset = span.offset + copy.offset;
+       const auto mip = surface->mipLevel(), slice = surface->arraySlice();
+       const auto pitch = copy.pitch, rows = copy.rows;
+-      chunk->emitcc([texture = std::move(texture), src, dst, offset, mip, slice, pitch, rows,
++      chunk->emitcc([access = surface->dxmtTexture(), texture = std::move(texture), src, dst, offset, mip, slice, pitch, rows,
+                      width = desc.Width, height = desc.Height](ArgumentEncodingContext &ctx) mutable {
+         ctx.startBlitPass();
++        if (access != nullptr && d3d9CopyFences())
++          ctx.access<PipelineStage::Compute>(access, mip, slice, ResourceAccess::Read);
+         auto &cmd = ctx.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_buffer>();
+         cmd.type = WMTBlitCommandCopyFromTextureToBuffer;
+         cmd.src = src;
+@@ -3036,6 +3039,14 @@ MTLD3D9Device::GetGammaRamp(UINT iSwapChain, D3DGAMMARAMP *pRamp) {
+   }
+   m_implicitSwapChain->GetGammaRampForChain(pRamp);
+ }
++
++/* d3d9-autogen-mips. env.MADEIRA_D3D9_AUTOGEN_FULL = 0: a texture made with D3DUSAGE_AUTOGENMIPMAP and Levels 1 has
++ * one level, as before. */
++static bool
++autogenFullChain() {
++  static const bool on = env::getEnvVar("MADEIRA_D3D9_AUTOGEN_FULL") != "0";
++  return on;
++}
+ HRESULT STDMETHODCALLTYPE
+ MTLD3D9Device::CreateTexture(
+     UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9 **ppTexture,
+@@ -3171,6 +3182,14 @@ MTLD3D9Device::CreateTexture(
+   uint32_t app_levels = real_levels;
+   if (Usage & D3DUSAGE_AUTOGENMIPMAP) {
+     app_levels = 1;
++    // Levels 1 asks for the generated chain just as 0 does (wined3d and DXVK
++    // both replace the count). Metal cannot generate mips for a depth or a block-
++    // compressed texture: CheckDeviceFormat said D3DOK_NOAUTOGEN, so one level.
++    // (Without BC support the storage is a plain colour format, which works.)
++    const bool compressed = (IsCompressedFormat(Format) || Is3DcFormat(Format)) && bcTexturesSupported();
++    const bool can_generate = !compressed && !IsDepthStencilFormat(Format);
++    if (autogenFullChain())
++      metal_levels = can_generate ? d3d9_full_mip_levels(Width, Height, 1) : 1;
+   }
+ 
+   // Packed-YUV SCRATCH texture: no Metal format, so there is no backing
+@@ -3512,6 +3531,14 @@ MTLD3D9Device::CreateCubeTexture(
+   uint32_t app_levels = real_levels;
+   if (Usage & D3DUSAGE_AUTOGENMIPMAP) {
+     app_levels = 1;
++    // Levels 1 asks for the generated chain just as 0 does (wined3d and DXVK
++    // both replace the count). Metal cannot generate mips for a depth or a block-
++    // compressed texture: CheckDeviceFormat said D3DOK_NOAUTOGEN, so one level.
++    // (Without BC support the storage is a plain colour format, which works.)
++    const bool compressed = (IsCompressedFormat(Format) || Is3DcFormat(Format)) && bcTexturesSupported();
++    const bool can_generate = !compressed && !IsDepthStencilFormat(Format);
++    if (autogenFullChain())
++      metal_levels = can_generate ? d3d9_full_mip_levels(EdgeLength, EdgeLength, 1) : 1;
+   }
+ 
+   // Packed-YUV SCRATCH cube: no Metal format, so mirror-only (null
+@@ -4969,6 +4996,10 @@ MTLD3D9Device::GetRenderTargetData(IDirect3DSurface9 *pRenderTarget, IDirect3DSu
+   obj_handle_t src_texture_handle = src->metalTexture().handle;
+   obj_handle_t dst_buffer_handle = dst->metalBuffer().handle;
+   uint32_t src_mip = src->mipLevel();
++  uint32_t src_slice = src->arraySlice();
++  /* The copy has to tell the encoder what it reads, or no fence makes it wait
++   * for the draws into this target (the textures are untracked). */
++  Rc<dxmt::Texture> src_access = src->dxmtTexture();
+   uint32_t dst_pitch = dst->pitch();
+   uint32_t width = sd.Width;
+   uint32_t height = sd.Height;
+@@ -4992,14 +5023,16 @@ MTLD3D9Device::GetRenderTargetData(IDirect3DSurface9 *pRenderTarget, IDirect3DSu
+     }
+     WMT::Reference<WMT::Buffer> dst_buf_retain(dst->metalBuffer());
+     auto *chunk = m_dxmtQueue->CurrentChunk();
+-    chunk->emitcc([src_tex_retain = std::move(src_tex_retain), dst_buf_retain = std::move(dst_buf_retain),
++    chunk->emitcc([src_access, src_slice, src_tex_retain = std::move(src_tex_retain), dst_buf_retain = std::move(dst_buf_retain),
+                    src_texture_handle, dst_buffer_handle, src_mip, dst_pitch, width, height, row_count, event_handle,
+                    signal_seq](ArgumentEncodingContext &ctx) mutable {
+       ctx.startBlitPass();
++      if (src_access != nullptr && d3d9CopyFences())
++        ctx.access<PipelineStage::Compute>(src_access, src_mip, src_slice, ResourceAccess::Read);
+       auto &cmd = ctx.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_buffer>();
+       cmd.type = WMTBlitCommandCopyFromTextureToBuffer;
+       cmd.src = src_texture_handle;
+-      cmd.slice = 0;
++      cmd.slice = src_slice;
+       cmd.level = src_mip;
+       cmd.origin = WMTOrigin{0, 0, 0};
+       cmd.size = WMTSize{width, height, 1};
+@@ -5142,14 +5175,16 @@ MTLD3D9Device::GetRenderTargetData(IDirect3DSurface9 *pRenderTarget, IDirect3DSu
+           const obj_handle_t staging_handle = st.buffer.handle;
+           const uint64_t slot_offset = static_cast<uint64_t>(slot) * kLateSlotStride;
+           auto *late_chunk = m_dxmtQueue->CurrentChunk();
+-          late_chunk->emitcc([src_tex_retain = std::move(src_tex_retain), src_texture_handle, staging_handle,
++          late_chunk->emitcc([src_access, src_slice, src_tex_retain = std::move(src_tex_retain), src_texture_handle, staging_handle,
+                               slot_offset, dst_pitch, width, height, row_count, src_mip, event_handle,
+                               late_signal](ArgumentEncodingContext &ctx) mutable {
+             ctx.startBlitPass();
++            if (src_access != nullptr && d3d9CopyFences())
++              ctx.access<PipelineStage::Compute>(src_access, src_mip, src_slice, ResourceAccess::Read);
+             auto &cmd = ctx.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_buffer>();
+             cmd.type = WMTBlitCommandCopyFromTextureToBuffer;
+             cmd.src = src_texture_handle;
+-            cmd.slice = 0;
++            cmd.slice = src_slice;
+             cmd.level = src_mip;
+             cmd.origin = WMTOrigin{0, 0, 0};
+             cmd.size = WMTSize{width, height, 1};
+@@ -5183,14 +5218,16 @@ MTLD3D9Device::GetRenderTargetData(IDirect3DSurface9 *pRenderTarget, IDirect3DSu
+   obj_handle_t ring_buffer_handle = span.handle;
+ 
+   auto *chunk = m_dxmtQueue->CurrentChunk();
+-  chunk->emitcc([src_tex_retain = std::move(src_tex_retain), src_texture_handle, ring_buffer_handle, block_offset,
++  chunk->emitcc([src_access, src_slice, src_tex_retain = std::move(src_tex_retain), src_texture_handle, ring_buffer_handle, block_offset,
+                  dst_pitch, width, height, row_count, src_mip, event_handle,
+                  signal_seq](ArgumentEncodingContext &ctx) mutable {
+     ctx.startBlitPass();
++    if (src_access != nullptr && d3d9CopyFences())
++      ctx.access<PipelineStage::Compute>(src_access, src_mip, src_slice, ResourceAccess::Read);
+     auto &cmd = ctx.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_buffer>();
+     cmd.type = WMTBlitCommandCopyFromTextureToBuffer;
+     cmd.src = src_texture_handle;
+-    cmd.slice = 0;
++    cmd.slice = src_slice;
+     cmd.level = src_mip;
+     cmd.origin = WMTOrigin{0, 0, 0};
+     cmd.size = WMTSize{width, height, 1};
+@@ -5327,13 +5364,14 @@ MTLD3D9Device::frontBufferReadback(MTLD3D9SwapChain *chain, IDirect3DSurface9 *p
+   obj_handle_t src_texture_handle = src_tex_retain.handle;
+   obj_handle_t ring_buffer_handle = span.handle;
+   uint32_t src_mip = msaa_resolve != nullptr || front_canvas != nullptr ? 0 : front->mipLevel();
++  Rc<dxmt::Texture> src_access = msaa_resolve != nullptr ? msaa_resolve : front_canvas != nullptr ? front_canvas : front->dxmtTexture();
+   Rc<dxmt::Texture> resolve_src = msaa_resolve != nullptr ? front->dxmtTexture() : nullptr;
+ 
+   uint64_t signal_seq = m_currentCmdSeq;
+   obj_handle_t event_handle = m_completionEvent.handle;
+ 
+   auto *chunk = m_dxmtQueue->CurrentChunk();
+-  chunk->emitcc([src_tex_retain = std::move(src_tex_retain), src_texture_handle, ring_buffer_handle, block_offset,
++  chunk->emitcc([src_access = std::move(src_access), src_tex_retain = std::move(src_tex_retain), src_texture_handle, ring_buffer_handle, block_offset,
+                  src_pitch, src_w, src_h, src_mip, event_handle, signal_seq, resolve_src = std::move(resolve_src),
+                  resolve_dst = std::move(msaa_resolve)](ArgumentEncodingContext &ctx) mutable {
+     if (resolve_src != nullptr)
+@@ -5342,6 +5380,8 @@ MTLD3D9Device::frontBufferReadback(MTLD3D9SwapChain *chain, IDirect3DSurface9 *p
+           WMTScissorRect{0, 0, src_w, src_h}, WMTOrigin{0, 0, 0}, WMTSize{src_w, src_h, 1}
+       );
+     ctx.startBlitPass();
++    if (src_access != nullptr && d3d9CopyFences())
++      ctx.access<PipelineStage::Compute>(src_access, src_mip, 0u, ResourceAccess::Read);
+     auto &cmd = ctx.encodeBlitCommand<wmtcmd_blit_copy_from_texture_to_buffer>();
+     cmd.type = WMTBlitCommandCopyFromTextureToBuffer;
+     cmd.src = src_texture_handle;
+@@ -7545,7 +7585,8 @@ MTLD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, U
      if (ib_handle == 0)
        return D3D_OK;
      BatchedDraw draw{};
@@ -2330,7 +2595,7 @@ index 720f7de..d5aac89 100644
      draw.type = BatchedDraw::kIndexed;
      draw.primitive_type = D3DPT_TRIANGLELIST;
      draw.vertex_or_index_count = PrimitiveCount * 3;
-@@ -7559,7 +7561,7 @@ MTLD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, U
+@@ -7559,7 +7600,7 @@ MTLD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, U
    }
    UINT vertex_count = prim_to_vertex_count(PrimitiveType, PrimitiveCount);
    BatchedDraw draw{};
@@ -2339,7 +2604,7 @@ index 720f7de..d5aac89 100644
    draw.type = BatchedDraw::kNonIndexed;
    draw.primitive_type = PrimitiveType;
    draw.vertex_or_index_count = vertex_count;
-@@ -7739,7 +7741,7 @@ MTLD3D9Device::DrawIndexedPrimitive(
+@@ -7739,7 +7780,7 @@ MTLD3D9Device::DrawIndexedPrimitive(
  // Validation gate reads from capture (caller-provided or UP-built at queue time).
  // UP build at queue time ensures validation sees shader/RT bindings from draw thread, not FlushDrawBatch thread.
  MTLD3D9Device::D3D9DrawCapture
@@ -2348,7 +2613,7 @@ index 720f7de..d5aac89 100644
    // Bring every bound buffer's device copy up to date before the record timer
    // starts. The refresh charges itself to the staging axis, so timing it here as
    // well would count it on two axes that the frontend total adds together, and
-@@ -7747,9 +7749,47 @@ MTLD3D9Device::BuildDrawCapture(UINT ib_begin, UINT ib_end) {
+@@ -7747,9 +7788,47 @@ MTLD3D9Device::BuildDrawCapture(UINT ib_begin, UINT ib_end) {
    // cache is current, and refreshing every stream before any is frozen still
    // leaves each rename ahead of the freeze that names it. The pre-draw sweeps in
    // QueueBatchedDraw sit outside their timer for the same reason.
@@ -2398,7 +2663,7 @@ index 720f7de..d5aac89 100644
    }
    // The index buffer stores only the bytes the draw reads, nothing for a draw
    // that reads none of it (the declaration's comment).
-@@ -11249,7 +11289,7 @@ bool
+@@ -11249,7 +11328,7 @@ bool
  MTLD3D9Device::drainForDynamicRename() {
    static const bool enabled = [] {
      const bool value = env::getEnvVar("DXMT_D9_RENAME_WAIT") != "0";
@@ -2407,7 +2672,7 @@ index 720f7de..d5aac89 100644
      return value;
    }();
    if (!enabled)
-@@ -11284,7 +11324,7 @@ MTLD3D9Device::drainForDynamicRename() {
+@@ -11284,7 +11363,7 @@ MTLD3D9Device::drainForDynamicRename() {
    m_renameDrainUs += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
        std::chrono::steady_clock::now() - start).count();
    if (++m_renameDrains <= 4 || !(m_renameDrains % 256))
@@ -2416,7 +2681,7 @@ index 720f7de..d5aac89 100644
                               " in-place=", m_renameInPlace));
    return true;
  }
-@@ -11292,7 +11332,7 @@ MTLD3D9Device::drainForDynamicRename() {
+@@ -11292,7 +11371,7 @@ MTLD3D9Device::drainForDynamicRename() {
  void
  MTLD3D9Device::noteRenameInPlace() {
    if (++m_renameInPlace <= 4 || !(m_renameInPlace % 256))
@@ -2642,10 +2907,31 @@ index fe467cb..13d84da 100644
       * on BOTH arms -- the phase-2 arm before the ring append, the phase-1 arm
       * after a successful synchronous call -- so doing it again for every
 diff --git a/src/d3d9shim/d3d9shim_object.c b/src/d3d9shim/d3d9shim_object.c
-index fe6c19d..9451831 100644
+index fe6c19d..3f47081 100644
 --- a/src/d3d9shim/d3d9shim_object.c
 +++ b/src/d3d9shim/d3d9shim_object.c
-@@ -434,13 +434,23 @@ obj_release_locked(struct d3d9shim_object *obj)
+@@ -42,6 +42,20 @@
+  * per-kind tables
+  * ------------------------------------------------------------------------ */
+ 
++/* d3d9-native-refs: count a device's references and those of its children the way the NFS World profile does, for
++ * every program. env.MADEIRA_D3D9_NATIVE_REFS = 0: only with that profile, as before. */
++static int native_refs(void)
++{
++    static LONG on = -1;
++
++    if (on < 0) {
++        char value[8];
++        DWORD len = GetEnvironmentVariableA("MADEIRA_D3D9_NATIVE_REFS", value, sizeof(value));
++        InterlockedExchange(&on, !(len == 1 && value[0] == '0'));
++    }
++    return on || d3d9shim_nfsw_profile();
++}
++
+ static const struct {
+     const void *const *vtbl;
+     unsigned int       release_op;
+@@ -434,13 +448,23 @@ obj_release_locked(struct d3d9shim_object *obj)
  
      ref = (ULONG)(--obj->refcount);
      if (ref == 0) {
@@ -2657,7 +2943,7 @@ index fe6c19d..9451831 100644
 -            if (dev && dev != obj)
 -                obj_release_locked(dev);
 +            if (dev && dev != obj) {
-+                if (d3d9shim_nfsw_profile())
++                if (native_refs())
 +                    release_last = dev;
 +                else
 +                    obj_release_locked(dev);
@@ -2671,7 +2957,7 @@ index fe6c19d..9451831 100644
      }
      return ref;
  }
-@@ -527,11 +537,16 @@ obj_destroy(struct d3d9shim_impl *impl)
+@@ -527,11 +551,16 @@ obj_destroy(struct d3d9shim_impl *impl)
              drop_child(&impl->o.swapchain.back_buffers[i]);
      }
      if (obj->kind == D3D9SHIM_KIND_DEVICE) {
@@ -2680,7 +2966,7 @@ index fe6c19d..9451831 100644
 -        for (i = 0; i < D3D_MAX_SIMULTANEOUS_RENDERTARGETS; i++)
 -            drop_child(&impl->o.device.render_targets[i]);
 -        drop_child(&impl->o.device.depth_stencil);
-+        if (d3d9shim_nfsw_profile()) {
++        if (native_refs()) {
 +            /* Break the swapchain/back-buffer cycle before releasing it. */
 +            d3d9shim_device_invalidate_children(&impl->o.device);
 +        } else {
@@ -2693,16 +2979,16 @@ index fe6c19d..9451831 100644
          for (i = 0; i < D3D9SHIM_MAX_TEXTURE_SLOTS; i++)
              drop_child(&impl->o.device.textures[i]);
          for (i = 0; i < D3D9_MAX_VERTEX_STREAMS; i++)
-@@ -545,6 +560,8 @@ obj_destroy(struct d3d9shim_impl *impl)
+@@ -545,6 +574,8 @@ obj_destroy(struct d3d9shim_impl *impl)
              struct d3d9shim_object *parent = impl->o.device.d3d9;
  
              impl->o.device.d3d9 = NULL;
-+            if (d3d9shim_nfsw_profile())
++            if (native_refs())
 +                obj->parent = NULL; /* The public drop can free the interface. */
              obj_release_locked(parent);
          }
      }
-@@ -654,10 +671,23 @@ create_wrapper(unsigned int kind, uint64_t handle)
+@@ -654,10 +685,23 @@ create_wrapper(unsigned int kind, uint64_t handle)
      impl = obj_alloc_nolock(kind, handle, receiver, flags);
      if (!impl)
          return NULL;
@@ -2719,27 +3005,27 @@ index fe6c19d..9451831 100644
          impl->o.hdr.type_value = type_value;
 +    /* The allocator set the initial public count before we knew the
 +     * device. Apply the same 0 -> 1 edge as a subsequent acquisition. */
-+    if ((flags & D3D9SHIM_F_DEVICE_CHILD) && d3d9shim_nfsw_profile()) {
++    if ((flags & D3D9SHIM_F_DEVICE_CHILD) && native_refs()) {
 +        impl->o.hdr.refcount = 0;
 +        obj_addref_locked(&impl->o.hdr);
 +    }
      return &impl->o.hdr;
  }
  
-@@ -872,9 +902,15 @@ adopt_child(struct d3d9shim_object *container, unsigned int kind,
+@@ -872,9 +916,15 @@ adopt_child(struct d3d9shim_object *container, unsigned int kind,
              impl->o.surface.container = container;
          else if (child->kind == D3D9SHIM_KIND_VOLUME)
              impl->o.volume.container = container;
 +        /* obj_destroy drops one non-device container pin per wrapper,
 +         * even when a render target and back buffer alias each other. */
-+        if (d3d9shim_nfsw_profile() && !(extra_flags & D3D9SHIM_F_SUBRESOURCE)
++        if (native_refs() && !(extra_flags & D3D9SHIM_F_SUBRESOURCE)
 +            && container->kind != D3D9SHIM_KIND_DEVICE
 +            && container->kind != D3D9SHIM_KIND_D3D9)
 +            d3d9shim_obj_addref_private(container);
      }
      d3d9shim_obj_addref_private(child);
 -    if (!(D3D9SHIM_IMPL(child)->flags & D3D9SHIM_F_SUBRESOURCE))
-+    if (!d3d9shim_nfsw_profile() && !(D3D9SHIM_IMPL(child)->flags & D3D9SHIM_F_SUBRESOURCE))
++    if (!native_refs() && !(D3D9SHIM_IMPL(child)->flags & D3D9SHIM_F_SUBRESOURCE))
          d3d9shim_obj_addref_private(container);
      return child;
  }
@@ -2806,10 +3092,34 @@ index b42796c..26cec4f 100644
          o.append("")
      o.append("""_Static_assert(sizeof(dxmt_d3d9_unix_call_funcs)
 diff --git a/src/dxgi/dxgi_adapter.cpp b/src/dxgi/dxgi_adapter.cpp
-index 534013f..fb35f05 100644
+index 534013f..03d0f7b 100644
 --- a/src/dxgi/dxgi_adapter.cpp
 +++ b/src/dxgi/dxgi_adapter.cpp
-@@ -437,6 +437,27 @@ public:
+@@ -11,6 +11,8 @@
+ #include <cstdio>     /* ml1007 */
+ #include <cstdlib>
+ #include <mutex>
++#include <algorithm>
++#include "util_env.hpp"
+ #include <atomic> /* madeira-bcd: budget events */
+ #include <string>
+ #include <utility>
+@@ -345,7 +347,13 @@ public:
+     // winemetal_unix.c), so report it whole. The old "/2 on unified memory" was a
+     // guess compensating for a number that was far too large; halving a correct
+     // number would just starve the application of half its real budget.
+-    pDesc->DedicatedVideoMemory = device_.recommendedMaxWorkingSetSize();
++    uint64_t video_memory = device_.recommendedMaxWorkingSetSize();
++    // DedicatedVideoMemory is 32 bits wide in a 32-bit program: 4096 MB came out
++    // as 0 there and 4352 MB as 256 MB. Stop at 3 GB, as DXVK does.
++    if constexpr (sizeof(pDesc->DedicatedVideoMemory) == 4)
++      if (env::getEnvVar("MADEIRA_DXGI_VRAM32") != "0")   /* 0: cut off at 32 bits, as before */
++        video_memory = std::min<uint64_t>(video_memory, 0xC0000000ull);
++    pDesc->DedicatedVideoMemory = SIZE_T(video_memory);
+     pDesc->DedicatedSystemMemory = 0;
+     pDesc->SharedSystemMemory = 0;
+     pDesc->AdapterLuid = GetAdapterLuid(device_);
+@@ -437,6 +445,27 @@ public:
      pVideoMemoryInfo->Budget = device_.recommendedMaxWorkingSetSize();
      pVideoMemoryInfo->CurrentUsage = device_.currentAllocatedSize();
      madeira_budget_queried(pVideoMemoryInfo->Budget, pVideoMemoryInfo->CurrentUsage);
@@ -2974,7 +3284,7 @@ index 903ca43..186d39a 100644
    AllocateStagingBuffer(size_t size, size_t alignment) {
      auto [block, offset] = staging_allocator.allocate(ready_for_encode, cpu_coherent.signaledValue(), size, alignment);
 diff --git a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
-index b1150ed..0470065 100644
+index b1150ed..cac0e7f 100644
 --- a/src/dxmt/dxmt_context.cpp
 +++ b/src/dxmt/dxmt_context.cpp
 @@ -34,9 +34,711 @@
@@ -3719,7 +4029,27 @@ index b1150ed..0470065 100644
    auto BindingCount = reflection->NumArguments;
    uint64_t *encoded_buffer = getMappedArgumentBuffer<uint64_t, stage == PipelineStage::Compute>(offset);
  
-@@ -870,6 +1576,8 @@ ArgumentEncodingContext::startRenderPass(
+@@ -643,6 +1349,9 @@ ArgumentEncodingContext::resolveDepthTexture(
+   auto encoder_info = allocate<ResolveEncoderData>();
+   encoder_info->type = EncoderType::Resolve;
+   encoder_info->id = nextEncoderId();
++  encoder_info->fence_wait = {};
++  if (d3d9CopyFences())
++    encoder_info->fence_update = {encoder_info->id};
+   encoder_current = encoder_info;
+ 
+   encoder_info->src = access(src, src_view, ResourceAccess::Read);
+@@ -672,6 +1381,9 @@ ArgumentEncodingContext::stretchBlit(
+   auto encoder_info = allocate<StretchBlitEncoderData>();
+   encoder_info->type = EncoderType::StretchBlit;
+   encoder_info->id = nextEncoderId();
++  encoder_info->fence_wait = {};
++  if (d3d9CopyFences())
++    encoder_info->fence_update = {encoder_info->id};
+   encoder_current = encoder_info;
+ 
+   encoder_info->src = access(src, src_view, ResourceAccess::Read);
+@@ -870,6 +1582,8 @@ ArgumentEncodingContext::startRenderPass(
    encoder_current = encoder_info;
  
    currentFrameStatistics().render_pass_count++;
@@ -3728,7 +4058,7 @@ index b1150ed..0470065 100644
  
    vro_state_.beginEncoder();
  
-@@ -899,6 +1607,8 @@ ArgumentEncodingContext::startComputePass(uint64_t encoder_argbuf_size) {
+@@ -899,6 +1613,8 @@ ArgumentEncodingContext::startComputePass(uint64_t encoder_argbuf_size) {
    encoder_current = encoder_info;
  
    currentFrameStatistics().compute_pass_count++;
@@ -3737,7 +4067,7 @@ index b1150ed..0470065 100644
  
    return encoder_info;
  }
-@@ -1134,6 +1844,21 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
+@@ -1134,6 +1850,21 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
      }
    }
  
@@ -3759,7 +4089,58 @@ index b1150ed..0470065 100644
    QueryReadbacks readbacks{};
  
    if (auto count = vro_state_.reset()) {
-@@ -1909,6 +2634,27 @@ ArgumentEncodingContext::checkEncoderRelation(EncoderData *former, EncoderData *
+@@ -1487,6 +2218,8 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
+ 
+         auto encoder = cmdbuf.renderCommandEncoder(info);
+         encoder.setLabel(WMT::String::string("DepthResolvePass", WMTUTF8StringEncoding));
++        if (d3d9CopyFences())
++          data->fence_wait.forEach([&](auto id) { encoder.waitForFence(fence_pool_[id], WMTRenderStageFragment); });
+         struct ResolveMetadata {
+           uint32_t src_origin[2];
+           uint32_t dst_origin[2];
+@@ -1507,6 +2240,7 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
+              double(metadata.size[1]), 0.0, 1.0}
+         );
+         encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
++        data->fence_update.forEach([&](auto id) { encoder.updateFence(fence_pool_[id], WMTRenderStageFragment); });
+         encoder.endEncoding();
+         data->~ResolveEncoderData();
+         break;
+@@ -1539,6 +2273,8 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
+ 
+         auto encoder = cmdbuf.renderCommandEncoder(info);
+         encoder.setLabel(WMT::String::string("ShaderResolvePass", WMTUTF8StringEncoding));
++        if (d3d9CopyFences())
++          data->fence_wait.forEach([&](auto id) { encoder.waitForFence(fence_pool_[id], WMTRenderStageFragment); });
+         struct ResolveMetadata {
+           uint32_t src_origin[2];
+           uint32_t dst_origin[2];
+@@ -1558,6 +2294,7 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
+              double(metadata.size[1]), 0.0, 1.0}
+         );
+         encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
++        data->fence_update.forEach([&](auto id) { encoder.updateFence(fence_pool_[id], WMTRenderStageFragment); });
+         encoder.endEncoding();
+         data->~ResolveEncoderData();
+         break;
+@@ -1607,6 +2344,8 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
+ 
+         auto encoder = cmdbuf.renderCommandEncoder(info);
+         encoder.setLabel(WMT::String::string("StretchBlitPass", WMTUTF8StringEncoding));
++        if (d3d9CopyFences())
++          data->fence_wait.forEach([&](auto id) { encoder.waitForFence(fence_pool_[id], WMTRenderStageFragment); });
+         if (data->pso && data->sampler) {
+           struct {
+             float src_uv_origin[2];
+@@ -1626,6 +2365,7 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
+           );
+           encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+         }
++        data->fence_update.forEach([&](auto id) { encoder.updateFence(fence_pool_[id], WMTRenderStageFragment); });
+         encoder.endEncoding();
+       }
+       data->~StretchBlitEncoderData();
+@@ -1909,6 +2649,27 @@ ArgumentEncodingContext::checkEncoderRelation(EncoderData *former, EncoderData *
        r1->stencil.store_action = r0->stencil.store_action;
  
        if ((void *)r0->cmd_tail != &r0->cmd_head) {
@@ -3787,7 +4168,7 @@ index b1150ed..0470065 100644
          r0->cmd_tail->next.set(r1->cmd_head.next.get());
          r1->cmd_head.next.set(r0->cmd_head.next.get());
          r0->cmd_head.next.set(nullptr);
-@@ -1981,6 +2727,179 @@ ArgumentEncodingContext::hasDataDependency(EncoderData *latter, EncoderData *for
+@@ -1981,6 +2742,179 @@ ArgumentEncodingContext::hasDataDependency(EncoderData *latter, EncoderData *for
           latter->fence_update.intersectedWith(former->fence_wait);
  }
  
@@ -3967,7 +4348,7 @@ index b1150ed..0470065 100644
  bool
  ArgumentEncodingContext::isEncoderSignatureMatched(RenderEncoderData *r0, RenderEncoderData *r1) {
    // FIXME: it can be different?
-@@ -1996,9 +2915,11 @@ ArgumentEncodingContext::isEncoderSignatureMatched(RenderEncoderData *r0, Render
+@@ -1996,9 +2930,11 @@ ArgumentEncodingContext::isEncoderSignatureMatched(RenderEncoderData *r0, Render
    In case two encoder has different argument buffer
    It can be further optimized by inserting extra setBuffer() calls
    but let's just simplify it, as it's a rather rare case.
@@ -3981,7 +4362,7 @@ index b1150ed..0470065 100644
    if (r0->dsv_planar_flags & 1) {
      if (r0->depth.attachment != r1->depth.attachment)
        return false;
-@@ -2039,6 +2960,12 @@ ArgumentEncodingContext::isEncoderSignatureMatched(RenderEncoderData *r0, Render
+@@ -2039,6 +2975,12 @@ ArgumentEncodingContext::isEncoderSignatureMatched(RenderEncoderData *r0, Render
      if (a1.load_action != WMTLoadActionLoad)
        return false;
    }
@@ -3994,11 +4375,56 @@ index b1150ed..0470065 100644
    return true;
  }
  
+@@ -2071,9 +3013,36 @@ ArgumentEncodingContext::isClearStencilSignatureMatched(ClearEncoderData *clear,
+   return &render->stencil;
+ }
+ 
++/* env.MADEIRA_D3D9_PART_RESOLVE = 0: a shader resolve is always folded into the draw pass, as before. */
++static bool
++partResolveCheck() {
++  static const bool on = env::getEnvVar("MADEIRA_D3D9_PART_RESOLVE") != "0";
++  return on;
++}
++
+ ArgumentEncodingContext::ResolveSignatureMatchResult
+ ArgumentEncodingContext::isResolveSignatureMatched(RenderEncoderData *render, ResolveEncoderData *resolve) {
+   ResolveSignatureMatchResult ret{};
++  /* A shader resolve (pso set, Direct3D 9 only) can be a part of the source, go
++   * to another place or into another format. Metal's own resolve can do none of
++   * that: it always resolves the whole attachment, 1:1 and in one format. */
++  if (resolve->is_depth && partResolveCheck())
++    return ret;
++  if (resolve->pso && partResolveCheck()) {
++    auto &src = resolve->src->allocation->descriptor;
++    auto &dst = resolve->dst->allocation->descriptor;
++    const auto src_key = resolve->src->key, dst_key = resolve->dst->key;
++    const uint64_t w = src->width(src_key), h = src->height(src_key);
++    if (src->pixelFormat(src_key) != dst->pixelFormat(dst_key) || dst->width(dst_key) != w || dst->height(dst_key) != h)
++      return ret;
++    if (resolve->src_rect && (resolve->src_rect->x || resolve->src_rect->y))
++      return ret;
++    if (resolve->dst_origin.x || resolve->dst_origin.y)
++      return ret;
++    if ((resolve->resolve_size.width && resolve->resolve_size.width != w) ||
++        (resolve->resolve_size.height && resolve->resolve_size.height != h))
++      return ret;
++  }
+   for (unsigned i = 0; i < render->render_target_count; i++) {
+     auto &color = render->colors[i];
+     if (!color.attachment)
 diff --git a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
-index f8b1a0d..a49ee32 100644
+index f8b1a0d..4d94c46 100644
 --- a/src/dxmt/dxmt_context.hpp
 +++ b/src/dxmt/dxmt_context.hpp
-@@ -220,9 +220,11 @@ struct RenderEncoderData : EncoderData {
+@@ -19,6 +19,7 @@
+ #pragma once
+ 
+ #include <cstring>   /* ml1251: std::memset in encodeBlitCommand */
++#include "util_env.hpp"
+ #include "Metal.hpp"
+ #include "dxmt_buffer.hpp"
+ #if defined(__i386__)  /* madeira-bcd: 32-bit (i386) builds only, as the fork shipped it */
+@@ -220,9 +221,11 @@ struct RenderEncoderData : EncoderData {
    bool use_visibility_result = 0;
    bool use_tessellation = 0;
    bool use_geometry = 0;
@@ -4010,7 +4436,22 @@ index f8b1a0d..a49ee32 100644
  };
  
  struct ComputeEncoderData : EncoderData {
-@@ -567,12 +569,12 @@ public:
+@@ -369,6 +372,14 @@ struct AllocatedTempBufferSlice {
+   uint64_t gpu_address;
+ };
+ 
++/* d3d9-copy-order. env.MADEIRA_D3D9_COPY_FENCE = 0: a Direct3D 9 read-back, stretch or resolve does not wait for
++ * the draws before it, as before. */
++inline bool
++d3d9CopyFences() {
++  static const bool on = env::getEnvVar("MADEIRA_D3D9_COPY_FENCE") != "0";
++  return on;
++}
++
+ class ArgumentEncodingContext {
+   friend struct SimpleCommandContext<ArgumentEncodingContext>;
+ private:
+@@ -567,12 +578,12 @@ public:
      if (!src || off + bytes > alloc->length()) {
        unsigned n = !src ? ++nomap : ++oob;
        if (n <= 4 || (n & 0xffff) == 0)
@@ -4025,7 +4466,7 @@ index f8b1a0d..a49ee32 100644
      memcpy(getMappedArgumentBuffer<char>(pad_off), src + off, bytes);
      buf = getFinalArgumentBuffer();
      off = getFinalArgumentBufferOffset(pad_off);
-@@ -1016,6 +1018,9 @@ private:
+@@ -1016,6 +1027,9 @@ private:
    DXMT_ENCODER_LIST_OP checkEncoderRelation(EncoderData* former, EncoderData* latter);
    bool hasDataDependency(EncoderData* from, EncoderData* to);
    bool isEncoderSignatureMatched(RenderEncoderData* former, RenderEncoderData* latter);
@@ -4168,10 +4609,17 @@ index d767a8b..c48a583 100644
  Forget_sRGB(WMTPixelFormat format) {
    switch (format) {
 diff --git a/src/dxmt/dxmt_format.hpp b/src/dxmt/dxmt_format.hpp
-index 2b5f946..7f65c76 100644
+index 2b5f946..8fa574c 100644
 --- a/src/dxmt/dxmt_format.hpp
 +++ b/src/dxmt/dxmt_format.hpp
-@@ -26,6 +26,13 @@ public:
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "util_env.hpp"
+ #include "Metal.hpp"
+ #include <map>
+ 
+@@ -26,6 +27,13 @@ public:
    void Inspect(WMT::Device device);
  };
  
@@ -4185,6 +4633,21 @@ index 2b5f946..7f65c76 100644
  WMTPixelFormat Forget_sRGB(WMTPixelFormat format);
  WMTPixelFormat Recall_sRGB(WMTPixelFormat format);
  
+@@ -52,6 +60,14 @@ bool IsBlockCompressionFormat(WMTPixelFormat format);
+ 
+ uint32_t DepthStencilPlanarFlags(WMTPixelFormat format);
+ 
++/* dxmt-bc-dynamic. env.MADEIRA_DXMT_BC_PLAIN = 0: on a GPU without BC, dynamic BC textures and buffer copies of BC
++ * textures take the raw blocks as texels, as before. */
++inline bool
++bcPlainFix() {
++  static const bool on = env::getEnvVar("MADEIRA_DXMT_BC_PLAIN") != "0";
++  return on;
++}
++
+ enum MTL_DXGI_FORMAT_FLAG {
+   MTL_DXGI_FORMAT_TYPELESS = 1,
+   MTL_DXGI_FORMAT_BC = 2,
 diff --git a/src/dxmt/dxmt_keyed_mutex.cpp b/src/dxmt/dxmt_keyed_mutex.cpp
 index 4c03d4d..41a0663 100644
 --- a/src/dxmt/dxmt_keyed_mutex.cpp
@@ -4449,11 +4912,14 @@ index 40854c0..eb0ea89 100644
    layer_props_.drawable_width = width;
    colorspace_ = colorspace;
 diff --git a/src/dxmt/dxmt_resource_initializer.cpp b/src/dxmt/dxmt_resource_initializer.cpp
-index fd3351e..d6982bd 100644
+index fd3351e..31cc9e3 100644
 --- a/src/dxmt/dxmt_resource_initializer.cpp
 +++ b/src/dxmt/dxmt_resource_initializer.cpp
-@@ -19,12 +19,20 @@
+@@ -17,18 +17,40 @@
+  */
+ 
  #include <memory>
++#include "util_env.hpp"
  #include "Metal.hpp"
  #include "dxmt_resource_initializer.hpp"
 +#include "util_state_skip.hpp"   /* state-skip */
@@ -4473,7 +4939,84 @@ index fd3351e..d6982bd 100644
  #include "util_madeira_switch.hpp"
  
  namespace dxmt {
-@@ -205,6 +213,13 @@ ResourceInitializer::initWithZero(
+ 
++/* The macros below flush and `continue` when something is full: that has to run
++ * the block again, so it is a loop, not a do/while(0) (which `continue` leaves,
++ * dropping the upload). Three tries: one after a flush, one more after the zero
++ * buffer was let go; a buffer that cannot be made at all must not loop forever. */
++#define INIT_RETRY for (unsigned attempt = 0; attempt < initAttempts(); attempt++)
++
++/* env.MADEIRA_DXMT_INIT_RETRY = 0: one try, as before. */
++static unsigned
++initAttempts() {
++  static const unsigned attempts = env::getEnvVar("MADEIRA_DXMT_INIT_RETRY") != "0" ? 3 : 1;
++  return attempts;
++}
++
+ #define ALLOC_BLIT(type, cmd)                                                                                          \
+   type *cmd = nullptr;                                                                                                 \
+   if (!allocateBlit(&cmd)) {                                                                                           \
+@@ -87,7 +109,7 @@ uint64_t
+ ResourceInitializer::initWithZero(BufferAllocation *buffer, uint64_t offset, uint64_t length) {
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+ 
+-  do {
++  INIT_RETRY {
+     RETAIN(buffer);
+     ALLOC_BLIT(wmtcmd_blit_fillbuffer, fill);
+     fill->type = WMTBlitCommandFillBuffer;
+@@ -95,8 +117,8 @@ ResourceInitializer::initWithZero(BufferAllocation *buffer, uint64_t offset, uin
+     fill->offset = offset;
+     fill->length = length;
+     fill->value = 0;
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -109,7 +131,7 @@ ResourceInitializer::initDepthStencilWithZero(
+   auto height_sub = std::max(1u, texture->height() >> level);
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  do {
++  INIT_RETRY {
+     RETAIN(allocation);
+     ALLOC_CLEAR(info);
+ 
+@@ -132,8 +154,8 @@ ResourceInitializer::initDepthStencilWithZero(
+       info->stencil.slice = slice;
+       info->stencil.level = level;
+     }
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -146,7 +168,7 @@ ResourceInitializer::initRenderTargetWithZero(
+   auto height_sub = std::max(1u, texture->height() >> level);
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  do {
++  INIT_RETRY {
+     RETAIN(allocation);
+     ALLOC_CLEAR(info);
+ 
+@@ -159,8 +181,8 @@ ResourceInitializer::initRenderTargetWithZero(
+     info->colors[0].store_action = WMTStoreActionStore;
+     info->colors[0].slice = slice;
+     info->colors[0].level = level;
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -205,6 +227,13 @@ ResourceInitializer::initWithZero(
  
    bool is_3d_tex = texture->textureType() == WMTTextureType3D;
    size_t texel_size = MTLGetTexelSize(texture->pixelFormat());
@@ -4487,7 +5030,27 @@ index fd3351e..d6982bd 100644
    /* ml1251: on a GPU without BC the Metal texture is PHYSICALLY uncompressed
     * (remap_unsupported_bc), so the zero fill must be laid out in that format,
     * exactly as initWithData does for real data. With the BC layout a BC3
-@@ -489,6 +504,85 @@ int bc_decode_kind(enum WMTPixelFormat f) {
+@@ -224,7 +253,7 @@ ResourceInitializer::initWithZero(
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+ 
+-  do {
++  INIT_RETRY {
+     ALLOC_ZERO(zero, total_bytes_needed);
+     RETAIN(allocation);
+     ALLOC_BLIT(wmtcmd_blit_copy_from_buffer_to_texture, copy);
+@@ -239,8 +268,8 @@ ResourceInitializer::initWithZero(
+     copy->slice = slice;
+     copy->level = level;
+     copy->origin = {0, 0, 0};
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -489,6 +518,85 @@ int bc_decode_kind(enum WMTPixelFormat f) {
  
  /* ===================== end ml654 BC1/BC3 -> RGBA8 DECODE ==================== */
  
@@ -4573,7 +5136,7 @@ index fd3351e..d6982bd 100644
  uint64_t
  ResourceInitializer::initWithData(
      const Texture *texture, TextureAllocation *allocation, uint32_t slice, uint32_t level, const void *data,
-@@ -584,7 +678,21 @@ ResourceInitializer::initWithData(
+@@ -584,7 +692,21 @@ ResourceInitializer::initWithData(
    }
  
    const int bc_kind = bc_decode_kind(texture->pixelFormat());
@@ -4596,7 +5159,41 @@ index fd3351e..d6982bd 100644
      const uint32_t out_texel = bc_decode_texel_size(bc_kind);
      const size_t out_bytes = (size_t)width_sub * height_sub * out_texel;
      decoded.reset(new (std::nothrow) uint8_t[out_bytes]);
-@@ -683,7 +791,35 @@ ResourceInitializer::initDepthStencilWithData(
+@@ -619,12 +741,11 @@ ResourceInitializer::initWithData(
+   size_t total_bytes_needed = bytes_per_image_needed * depth_sub;
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  /* ml1243: flush BEFORE the block, not through ALLOC_GPU's failure path --
+-   * `continue` in a do/while(0) leaves the loop, so that path drops the upload. */
++  /* ml1243: flush BEFORE the block, not through ALLOC_GPU's failure path. */
+   if (upload_bytes_since_flush_ &&
+       upload_bytes_since_flush_ + total_bytes_needed > kResourceInitializerFlushThreshold)
+     flushInternal();
+-  do {
++  INIT_RETRY {
+     RETAIN(allocation);
+     ALLOC_BLIT(wmtcmd_blit_copy_from_buffer_to_texture, copy);
+     ALLOC_GPU(temp, total_bytes_needed);
+@@ -655,8 +776,8 @@ ResourceInitializer::initWithData(
+     copy->slice = slice;
+     copy->level = level;
+     copy->origin = {0, 0, 0};
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -676,14 +797,42 @@ ResourceInitializer::initDepthStencilWithData(
+   size_t stencil_bytes_per_image = stencil_bytes_per_row * height_sub;
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  do {
++  INIT_RETRY {
+     RETAIN(allocation);
+     ALLOC_BLIT(wmtcmd_blit_copy_from_buffer_to_texture_withblitoption, depth_copy);
+     ALLOC_BLIT(wmtcmd_blit_copy_from_buffer_to_texture_withblitoption, stencil_copy);
      ALLOC_GPU(depth_buf, depth_bytes_per_image);
      ALLOC_GPU(stencil_buf, stencil_bytes_per_image);
  
@@ -4633,7 +5230,18 @@ index fd3351e..d6982bd 100644
        auto src_data = ptr_add(data, row * row_pitch);
  
        if (is_d24s8) {
-@@ -743,6 +879,29 @@ ResourceInitializer::flushInternal() {
+@@ -725,8 +874,8 @@ ResourceInitializer::initDepthStencilWithData(
+     stencil_copy->level = level;
+     stencil_copy->origin = {0, 0, 0};
+     stencil_copy->options = WMTBlitOptionStencilFromDepthStencil;
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -743,6 +892,29 @@ ResourceInitializer::flushInternal() {
    reset();
    cached_coherent_seq_id = upload_queue_event_.signaledValue();
    gpu_command_heap_allocator.free_blocks(cached_coherent_seq_id);
@@ -4663,7 +5271,7 @@ index fd3351e..d6982bd 100644
    return seq_id;
  }
  
-@@ -751,6 +910,11 @@ ResourceInitializer::flushToWait() {
+@@ -751,6 +923,11 @@ ResourceInitializer::flushToWait() {
    std::lock_guard<dxmt::mutex> lock(mutex_);
  
    if (idle()) {
@@ -4676,10 +5284,18 @@ index fd3351e..d6982bd 100644
      if (cached_coherent_seq_id == current_seq_id_ - 1)
        return 0;
 diff --git a/src/dxmt/dxmt_resource_initializer.hpp b/src/dxmt/dxmt_resource_initializer.hpp
-index 9bda904..630f855 100644
+index 9bda904..ee19d2a 100644
 --- a/src/dxmt/dxmt_resource_initializer.hpp
 +++ b/src/dxmt/dxmt_resource_initializer.hpp
-@@ -186,6 +186,13 @@ int bc_decode_kind(enum WMTPixelFormat f);
+@@ -120,6 +120,7 @@ private:
+       blit_cmd_tail->next.set(ptr);
+       blit_cmd_tail = ptr;
+       ptr->next.set(nullptr);
++      ptr->type = WMTBlitCommandNop; /* linked before the caller fills it in */
+       *p = (T *)ptr;
+       return true;
+     }
+@@ -186,6 +187,13 @@ int bc_decode_kind(enum WMTPixelFormat f);
  uint32_t bc_decode_texel_size(int kind);
  void bc_decode_image(const uint8_t *src, size_t src_pitch, uint8_t *dst, uint32_t width,
                       uint32_t height, int kind);
@@ -5322,7 +5938,7 @@ index 5df1a3b..d1a2f22 100644
  void address_wake_all(const void *addr);
  
 diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
-index 11d10ff..1ba6706 100644
+index 11d10ff..84b86e5 100644
 --- a/src/winemetal/unix/winemetal_unix.c
 +++ b/src/winemetal/unix/winemetal_unix.c
 @@ -605,13 +605,17 @@ _MTLCommandQueue_commandBuffer(void *obj) {
@@ -5344,7 +5960,7 @@ index 11d10ff..1ba6706 100644
  }
  
  /* Busy seconds so far and command buffers counted; both only grow. */
-@@ -639,11 +643,287 @@ static void madeira_gpu_meter_attach(id<MTLCommandBuffer> cmdbuf) {
+@@ -639,11 +643,289 @@ static void madeira_gpu_meter_attach(id<MTLCommandBuffer> cmdbuf) {
        g_gpu_meter_busy_s += end - start;
      if (end > g_gpu_meter_last_end)
        g_gpu_meter_last_end = end;
@@ -5629,18 +6245,23 @@ index 11d10ff..1ba6706 100644
 +  [copy release];
 +}
 +
++extern void madeira_vframes_committed(void *cb) __attribute__((weak));   /* video-frames, see madeira_vframes_next below */
++
  static NTSTATUS
  _MTLCommandBuffer_commit(void *obj) {
    struct unixcall_generic_obj_noret *params = obj;
-@@ -668,6 +948,7 @@ _MTLCommandBuffer_commit(void *obj) {
+@@ -668,7 +950,10 @@ _MTLCommandBuffer_commit(void *obj) {
    }
    if (atomic_load_explicit(&g_madeira_gpu_meter, memory_order_relaxed))
      madeira_gpu_meter_attach((id<MTLCommandBuffer>)params->handle);
 +  madeira_pt_commit((id<MTLCommandBuffer>)params->handle); /* pass-time-1: no-op unless MADEIRA_PASS_TIME_TRACE */
    [(id<MTLCommandBuffer>)params->handle commit];
++  if (madeira_vframes_committed)
++    madeira_vframes_committed((void *)params->handle);   /* video-frames */
    return STATUS_SUCCESS;
  }
-@@ -945,7 +1226,7 @@ CREATES(_MTLDevice_newSamplerState)(void *obj) {
+ 
+@@ -945,7 +1230,7 @@ CREATES(_MTLDevice_newSamplerState)(void *obj) {
        int ok = [device supportsFamily:(MTLGPUFamily)1010] && [sampler_desc respondsToSelector:sel];
        if (ok) ((void (*)(id, SEL, NSUInteger))objc_msgSend)(sampler_desc, sel, (NSUInteger)(tag & 3));
        if (said++ < 6)
@@ -5649,7 +6270,7 @@ index 11d10ff..1ba6706 100644
                  tag == 0xA1 ? "MINIMUM" : "MAXIMUM",
                  ok ? "Metal reductionMode set" : "this device has no Metal reduction (needs an Apple10 GPU and iOS 26) -- averaging",
                  (unsigned long)info->min_filter, (unsigned long)info->mag_filter, (unsigned long)info->mip_filter);
-@@ -1278,6 +1559,27 @@ CREATES(_MTLDevice_newTexture)(void *obj) {
+@@ -1278,6 +1563,27 @@ CREATES(_MTLDevice_newTexture)(void *obj) {
    MTLTextureDescriptor *desc = [[MTLTextureDescriptor alloc] init];
    fill_texture_descriptor(desc, info);
  
@@ -5677,7 +6298,7 @@ index 11d10ff..1ba6706 100644
    id<MTLTexture> ret = [device newTextureWithDescriptor:desc];
    params->ret = (obj_handle_t)ret;
    info->gpu_resource_id = [ret gpuResourceID]._impl;
-@@ -1996,8 +2298,12 @@ _MTLCommandBuffer_computeCommandEncoder(void *obj) {
+@@ -1996,8 +2302,12 @@ _MTLCommandBuffer_computeCommandEncoder(void *obj) {
      if (!params->ret) fprintf(stderr, "[wmt-remote] host refused a compute encoder\n");
      return STATUS_SUCCESS;
    }
@@ -5692,7 +6313,7 @@ index 11d10ff..1ba6706 100644
    if (params->ret && madeira_frame_hooks_on()) ios_frame_pass(2, 0, 0, 0);
    return STATUS_SUCCESS;
  }
-@@ -2102,6 +2408,7 @@ _MTLCommandBuffer_renderCommandEncoder(void *obj) {
+@@ -2102,6 +2412,7 @@ _MTLCommandBuffer_renderCommandEncoder(void *obj) {
      descriptor.tileHeight = info->tile_height;
    }
  
@@ -5700,7 +6321,7 @@ index 11d10ff..1ba6706 100644
    params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor];
  
    /* Count realized native passes, including clears and the final present.
-@@ -2416,7 +2723,7 @@ static id<MTLFunction> madeira_null_fs_get(id<MTLDevice> dev) {
+@@ -2416,7 +2727,7 @@ static id<MTLFunction> madeira_null_fs_get(id<MTLDevice> dev) {
      madeira_null_fs_fn = madeira_null_fs_lib ? [madeira_null_fs_lib newFunctionWithName:@"madeira_null_fragment"] : nil;
      madeira_null_fs_dev = dev;
      if (!madeira_null_fs_fn)
@@ -5709,7 +6330,7 @@ index 11d10ff..1ba6706 100644
                e ? [[e localizedDescription] UTF8String] : "?");
    });
    return madeira_null_fs_dev == dev ? madeira_null_fs_fn : nil;
-@@ -2431,7 +2738,7 @@ static int madeira_null_fs_fix(id<MTLDevice> dev, MTLMeshRenderPipelineDescripto
+@@ -2431,7 +2742,7 @@ static int madeira_null_fs_fix(id<MTLDevice> dev, MTLMeshRenderPipelineDescripto
    f = on ? madeira_null_fs_get(dev) : nil;
    if (!f) {
      if (said++ < 8)
@@ -5718,7 +6339,7 @@ index 11d10ff..1ba6706 100644
                on ? "no empty fragment function" : "gs-null-fragment = 0");
      return 0;
    }
-@@ -2439,7 +2746,7 @@ static int madeira_null_fs_fix(id<MTLDevice> dev, MTLMeshRenderPipelineDescripto
+@@ -2439,7 +2750,7 @@ static int madeira_null_fs_fix(id<MTLDevice> dev, MTLMeshRenderPipelineDescripto
    for (unsigned c = 0; c < 8; c++) d.colorAttachments[c].writeMask = MTLColorWriteMaskNone;
    d.alphaToCoverageEnabled = NO;
    if (said++ < 8)
@@ -5727,7 +6348,7 @@ index 11d10ff..1ba6706 100644
                      "no colour writes (gs-null-fragment = 0 refuses it)\n", who);
    return 1;
  }
-@@ -2979,6 +3286,67 @@ static uint32_t wmt_compute_cmd_size(unsigned type, const struct wmtcmd_base *c,
+@@ -2979,6 +3290,67 @@ static uint32_t wmt_compute_cmd_size(unsigned type, const struct wmtcmd_base *c,
    }
  }
  
@@ -5795,7 +6416,7 @@ index 11d10ff..1ba6706 100644
  static NTSTATUS
  _MTLComputeCommandEncoder_encodeCommands(void *obj) {
    struct unixcall_generic_obj_cmd_noret *params = obj;
-@@ -3020,7 +3388,12 @@ _MTLComputeCommandEncoder_encodeCommands(void *obj) {
+@@ -3020,7 +3392,12 @@ _MTLComputeCommandEncoder_encodeCommands(void *obj) {
    wmt_census_batch(next, 1);
    id<MTLComputeCommandEncoder> encoder = (id<MTLComputeCommandEncoder>)params->encoder;
    MTLSize threadgroup_size = {0, 0, 0};
@@ -5808,7 +6429,7 @@ index 11d10ff..1ba6706 100644
      switch ((enum WMTComputeCommandType)next->type) {
      default:
        assert(!next->type && "unhandled compute command type");
-@@ -3046,6 +3419,15 @@ _MTLComputeCommandEncoder_encodeCommands(void *obj) {
+@@ -3046,6 +3423,15 @@ _MTLComputeCommandEncoder_encodeCommands(void *obj) {
      }
      case WMTComputeCommandSetPSO: {
        struct wmtcmd_compute_setpso *body = (struct wmtcmd_compute_setpso *)next;
@@ -5824,7 +6445,7 @@ index 11d10ff..1ba6706 100644
        [encoder setComputePipelineState:(id<MTLComputePipelineState>)body->pso];
        threadgroup_size.width = body->threadgroup_size.width;
        threadgroup_size.height = body->threadgroup_size.height;
-@@ -3188,7 +3570,12 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
+@@ -3188,7 +3574,12 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
    wmt_shadow_batch(next);
    wmt_census_batch(next, 0);
    id<MTLRenderCommandEncoder> encoder = (id<MTLRenderCommandEncoder>)params->encoder;
@@ -5837,7 +6458,7 @@ index 11d10ff..1ba6706 100644
      switch ((enum WMTRenderCommandType)next->type) {
      default:
        assert(!next->type && "unhandled render command type");
-@@ -3307,6 +3694,15 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
+@@ -3307,6 +3698,15 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
      }
      case WMTRenderCommandSetPSO: {
        struct wmtcmd_render_setpso *body = (struct wmtcmd_render_setpso *)next;
@@ -5853,7 +6474,29 @@ index 11d10ff..1ba6706 100644
        [encoder setRenderPipelineState:(id<MTLRenderPipelineState>)body->pso];
        break;
      }
-@@ -3913,11 +4309,259 @@ static unsigned long long madeira_present_limit_to(double period_s) {
+@@ -3776,6 +4176,21 @@ static inline void madeira_frame_mark_drawable(id drawable) {
+   if (madeira_frame_mark && drawable) madeira_frame_mark((const void *)[(id<CAMetalDrawable>)drawable layer]);
+ }
+ 
++/* screen-fx: the player's screen effects (app/Madeira/ScreenEffectsEngine.m), drawn over the finished picture
++ * on the game's own command buffer, right before it is presented. Weak, like the mark above. Nothing is encoded
++ * or allocated while no effect is on. env.MADEIRA_SCREEN_FX = 0 keeps them off (read by the app). */
++extern int madeira_sfx_wanted(void) __attribute__((weak));
++extern int madeira_sfx_apply(void *cb, void *drawable) __attribute__((weak));
++static inline void madeira_screen_fx(id cb, id drawable) {
++  if (madeira_sfx_apply && cb && drawable) madeira_sfx_apply((void *)cb, (void *)drawable);
++}
++
++/* video-frames: extra pictures from iOS 26's video frame interpolation (app/Madeira/VideoFrames.m). While a player has
++ * them on, nextDrawable hands out a stand-in for the drawable and a worker presents it after the game's commit. Weak, and
++ * one load each while they are off. env.MADEIRA_VIDEO_FRAMES = 0 keeps them off (read by the app). */
++extern int madeira_vframes_next(void *layer, int panel_hz, void **out) __attribute__((weak));
++extern int madeira_vframes_present(void *cb, void *drawable, double min_duration) __attribute__((weak));
++
+ /* iOS-Madeira 2026-05-18: exposed for SwiftUI FPS overlay. Reads the
+  * atomic counter on the calling thread (typically a 100ms Swift Timer). */
+ uint64_t madeira_get_present_count(void) {
+@@ -3913,11 +4328,259 @@ static unsigned long long madeira_present_limit_to(double period_s) {
   * (motionVectorScale, default 1) and MADEIRA_FRAMEGEN_MVSIGN (-1 flips the
   * vectors) tune it. The FPS caps do not apply while it is on (RAW keeps its
   * own path): the game's own rate is what gets doubled. */
@@ -6113,7 +6756,7 @@ index 11d10ff..1ba6706 100644
      if (g_fg_on)
        dprintf(STDERR_FILENO, "[framegen] ON (MADEIRA_FRAMEGEN): MetalFX frame interpolation between game frames\n");
    }
-@@ -4006,6 +4650,105 @@ static id<MTLTexture> madeira_fg_tex(id<MTLDevice> dev, MTLPixelFormat f, NSUInt
+@@ -4006,6 +4669,105 @@ static id<MTLTexture> madeira_fg_tex(id<MTLDevice> dev, MTLPixelFormat f, NSUInt
    return [dev newTextureWithDescriptor:d];
  }
  
@@ -6219,7 +6862,7 @@ index 11d10ff..1ba6706 100644
  /* Pipelines once, textures and the interpolator per drawable size/format. */
  static int madeira_fg_setup(id<MTLDevice> dev, id<MTLTexture> src) {
    if (g_fg.dead) return 0;
-@@ -4031,7 +4774,9 @@ static int madeira_fg_setup(id<MTLDevice> dev, id<MTLTexture> src) {
+@@ -4031,7 +4793,9 @@ static int madeira_fg_setup(id<MTLDevice> dev, id<MTLTexture> src) {
    }
    if (g_fg.interp && g_fg.w == src.width && g_fg.h == src.height && g_fg.fmt == src.pixelFormat) return 1;
  
@@ -6230,7 +6873,7 @@ index 11d10ff..1ba6706 100644
    g_fg.w = src.width; g_fg.h = src.height; g_fg.fmt = src.pixelFormat;
    if (@available(iOS 26.0, macOS 26.0, *)) {
      if (![MTLFXFrameInterpolatorDescriptor supportsDevice:dev]) {
-@@ -4090,7 +4835,7 @@ static void madeira_fg_dispatch(id<MTLComputeCommandEncoder> enc, id<MTLComputeP
+@@ -4090,7 +4854,7 @@ static void madeira_fg_dispatch(id<MTLComputeCommandEncoder> enc, id<MTLComputeP
  }
  
  /* Returns 1 when it presented (the generated frame, then the real one). */
@@ -6239,7 +6882,7 @@ index 11d10ff..1ba6706 100644
    static mach_timebase_info_data_t tb;
    id<MTLTexture> src = drawable.texture;
    id<MTLDevice> dev = src.device;
-@@ -4101,7 +4846,8 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
+@@ -4101,7 +4865,8 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
    if (g_fg.last_abs) {
      double d = (double)(now - g_fg.last_abs) * tb.numer / tb.denom / 1e9;
      if (d < 1.0 / 120.0) d = 1.0 / 120.0;
@@ -6249,7 +6892,7 @@ index 11d10ff..1ba6706 100644
      g_fg.dt = g_fg.dt > 0 ? g_fg.dt * 0.8 + d * 0.2 : d;
    }
    g_fg.last_abs = now;
-@@ -4109,6 +4855,8 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
+@@ -4109,6 +4874,8 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
  
    ni = g_fg.cur ^ 1;
    have_prev = g_fg.have_prev;
@@ -6258,7 +6901,7 @@ index 11d10ff..1ba6706 100644
    {
      id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
      [blit copyFromTexture:src toTexture:g_fg.hist[ni]];
-@@ -4119,8 +4867,9 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
+@@ -4119,8 +4886,9 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
      [enc setTexture:g_fg.hist[ni] atIndex:0];
      [enc setTexture:g_fg.luma[ni] atIndex:1];
      madeira_fg_dispatch(enc, g_fg.k_luma, g_fg.luma[ni].width, g_fg.luma[ni].height);
@@ -6270,7 +6913,7 @@ index 11d10ff..1ba6706 100644
        float scale = 8.0f * madeira_fg_envf("MADEIRA_FRAMEGEN_MVSIGN", 1.0f);
        if (radius < 1) radius = 1;
        if (radius > 16) radius = 16;
-@@ -4147,6 +4896,11 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
+@@ -4147,6 +4915,11 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
      g_fg.have_prev = 1;
      return 0;
    }
@@ -6282,7 +6925,7 @@ index 11d10ff..1ba6706 100644
  
    id<CAMetalDrawable> extra = nil;
    if (@available(iOS 26.0, macOS 26.0, *)) {
-@@ -4165,14 +4919,15 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
+@@ -4165,14 +4938,15 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
      fi.fieldOfView = 60.0f;
      fi.aspectRatio = (float)g_fg.w / (float)g_fg.h;
      fi.jitterOffsetX = 0; fi.jitterOffsetY = 0;
@@ -6301,15 +6944,16 @@ index 11d10ff..1ba6706 100644
      return 0;   /* the caller presents the real frame as usual */
    }
    {
-@@ -4180,6 +4935,7 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
+@@ -4180,6 +4954,8 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
      [blit copyFromTexture:g_fg.out toTexture:extra.texture];
      [blit endEncoding];
    }
++  madeira_screen_fx(cb, extra); madeira_screen_fx(cb, drawable);   /* screen-fx: on both pictures, after the history took the clean one */
 +  madeira_fgl_track(extra); madeira_fgl_track(drawable);   /* madeira-bcd: frame generation, live control: both are on their way to the screen */
    [cb presentDrawable:extra];
    [cb presentDrawable:drawable atTime:CACurrentMediaTime() + g_fg.dt * 0.5];
    g_fg.generated++;
-@@ -4188,6 +4944,77 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
+@@ -4188,6 +4964,77 @@ static int madeira_fg_present_inner(id<MTLCommandBuffer> cb, id<CAMetalDrawable>
              g_fg.generated, g_fg.frames, g_fg.no_drawable, g_fg.dt * 1000.0);
    return 1;
  }
@@ -6387,7 +7031,7 @@ index 11d10ff..1ba6706 100644
  /* One layer at a time: the largest one presenting. Every Wine process presents
   * through this call, so a launcher's or a browser helper's windows alternated
   * with the game's on the one shared state, from several threads, and rebuilt
-@@ -4247,6 +5074,26 @@ static int madeira_fg_present(id<MTLCommandBuffer> cb, id<CAMetalDrawable> drawa
+@@ -4247,6 +5094,26 @@ static int madeira_fg_present(id<MTLCommandBuffer> cb, id<CAMetalDrawable> drawa
    return r;
  }
  
@@ -6414,15 +7058,66 @@ index 11d10ff..1ba6706 100644
  static NTSTATUS
  _MTLCommandBuffer_presentDrawable(void *obj) {
    struct unixcall_generic_obj_obj_noret *params = obj;
-@@ -4268,6 +5115,7 @@ _MTLCommandBuffer_presentDrawable(void *obj) {
+@@ -4268,12 +5135,21 @@ _MTLCommandBuffer_presentDrawable(void *obj) {
    if (madeira_frame_hooks_on())
      ios_frame_encode_present(0);
    madeira_frame_mark_drawable((id)params->arg);
 +  madeira_fgl_idle();   /* madeira-bcd: frame generation, live control: switched off from the menu, its pictures are given back */
++  if (madeira_vframes_present && madeira_vframes_present((void *)params->handle, (void *)params->arg, 0.0)) {
++    /* video-frames: the FPS limits hold the game's own frames; the worker presents them with the pictures between */
++    if (mode == 1 || mode == 3 || mode == 4)
++      ios_frame_limiter(madeira_present_limit_to(mode == 3 ? (1.0 / 30.0) : mode == 4 ? (1.0 / 40.0) : (1.0 / 60.0)));
++    madeira_log_present_cadence("presentVideoFrames", 0.0);
++    return STATUS_SUCCESS;
++  }
    /* Frame generation presents both frames itself (madeira_fg_present). */
    if (mode != 2 && madeira_fg_enabled() &&
        madeira_fg_present((id<MTLCommandBuffer>)params->handle, (id<CAMetalDrawable>)params->arg)) {
-@@ -8296,7 +9144,7 @@ static int madeira_pso_warm_setup(void) {
+     madeira_log_present_cadence("presentFramegen", 0.0);
+     return STATUS_SUCCESS;
+   }
++  madeira_screen_fx((id)params->handle, (id)params->arg);   /* screen-fx */
+   if ((mode == 1 || mode == 3 || mode == 4) && madeira_present_limiter_enabled()) {
+     /* Opt-in precise pacing: hold the producer to the deadline and then ask
+      * for the next vblank with no minimum duration, so the cap is the
+@@ -4316,6 +5192,9 @@ _MTLCommandBuffer_presentDrawableAfterMinimumDuration(void *obj) {
+   struct unixcall_generic_obj_obj_double_noret *params = obj;
+   madeira_log_present_cadence("presentDrawableAfterMinDuration", params->arg1);
+   madeira_frame_mark_drawable((id)params->arg0);
++  if (madeira_vframes_present && madeira_vframes_present((void *)params->handle, (void *)params->arg0, params->arg1))
++    return STATUS_SUCCESS;   /* video-frames */
++  madeira_screen_fx((id)params->handle, (id)params->arg0);   /* screen-fx */
+   [(id<MTLCommandBuffer>)params->handle presentDrawable:(id<MTLDrawable>)params->arg0
+                                    afterMinimumDuration:params->arg1];
+   return STATUS_SUCCESS;
+@@ -4684,6 +5563,17 @@ _MetalLayer_nextDrawable(void *obj) {
+     }
+     last_acquire = now;
+   }
++  if (madeira_vframes_next) {   /* video-frames: not with MetalFX frame generation or in RAW mode (-1) */
++    void *stand_in = NULL;
++    int hz = g_madeira_intent_hz > 0 ? g_madeira_intent_hz : g_madeira_panel_hz > 0 ? 60 : 0;
++    int r = madeira_vframes_next((void *)params->handle, g_madeira_vsync_mode == 2 || madeira_fg_enabled() ? -1 : hz, &stand_in);
++    if (r) {
++      params->ret = r > 0 ? (obj_handle_t)stand_in : 0;
++      if (r < 0 && madeira_frame_hooks_on())
++        ios_frame_encode_present(1);   /* a frame that reaches no glass, as in RAW mode */
++      return STATUS_SUCCESS;
++    }
++  }
+   /* 2026-07-03: measure blocking time. When queued presentations never
+    * complete (render server not compositing the layer), all 3 pool
+    * drawables stay owned by the presentation queue and this call blocks
+@@ -4743,7 +5633,7 @@ _MetalLayer_setProps(void *obj) {
+   execute_on_main(^{
+     layer.device = (id<MTLDevice>)props->device;
+     layer.opaque = props->opaque;
+-    layer.framebufferOnly = madeira_fg_enabled() ? NO : props->framebuffer_only;   /* frame generation reads the drawable */
++    layer.framebufferOnly = madeira_fg_enabled() || (madeira_sfx_wanted && madeira_sfx_wanted()) ? NO : props->framebuffer_only;   /* frame generation and screen-fx read the drawable */
+     layer.contentsScale = props->contents_scale;
+ #if !TARGET_OS_IOS
+     layer.displaySyncEnabled = props->display_sync_enabled;
+@@ -8296,7 +9186,7 @@ static int madeira_pso_warm_setup(void) {
      dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
      for (long long i = 0; i < n; i++) madeira_pso_warm_q[i] = dispatch_queue_create("madeira.pso-warm", attr);
      madeira_pso_warm_nq = (unsigned)n;
@@ -6431,7 +7126,7 @@ index 11d10ff..1ba6706 100644
    });
    return madeira_pso_warm_nq > 0;
  }
-@@ -8322,7 +9170,7 @@ static void madeira_pso_warm_note(uint64_t ns, int ok) {
+@@ -8322,7 +9212,7 @@ static void madeira_pso_warm_note(uint64_t ns, int ok) {
      double msc = (double)atomic_load_explicit(&madeira_pso_warm_ns_compiled, memory_order_relaxed) / 1e6;
      double msh = (double)atomic_load_explicit(&madeira_pso_warm_ns_hits, memory_order_relaxed) / 1e6;
      atomic_store_explicit(&madeira_pso_warm_said_ns, now, memory_order_relaxed);
@@ -6440,7 +7135,7 @@ index 11d10ff..1ba6706 100644
                      "%ld already in Metal's cache (avg %.2f ms), %ld failed; %ld waiting\n",
              done, sent, compiled, compiled > 0 ? msc / compiled : 0.0, hits, hits ? msh / hits : 0.0, failed,
              sent > done ? sent - done : 0);
-@@ -8452,7 +9300,7 @@ static uint32_t madeira_scn_open(const char *dir) {
+@@ -8452,7 +9342,7 @@ static uint32_t madeira_scn_open(const char *dir) {
        madeira_scn_tab[madeira_scn_n].fd = fd;
        h = ++madeira_scn_n;
      } else
@@ -6449,7 +7144,7 @@ index 11d10ff..1ba6706 100644
                        "madeira-d3d12 keeps Wine's file calls\n", errno);
    }
    pthread_mutex_unlock(&madeira_scn_mu);
-@@ -8477,7 +9325,7 @@ static void madeira_scn_name(const uint64_t key[2], char out[64]) {
+@@ -8477,7 +9367,7 @@ static void madeira_scn_name(const uint64_t key[2], char out[64]) {
  static void madeira_scn_error(const char *what, int e) {
    uint32_t n = atomic_fetch_add_explicit(&madeira_scn_errors, 1, memory_order_relaxed) + 1;
    if (n <= 8)
@@ -6458,7 +7153,7 @@ index 11d10ff..1ba6706 100644
                      "that entry goes through Wine's file calls\n", what, e);
  }
  
-@@ -8556,7 +9404,7 @@ static uint32_t madeira_scn_put(const struct madeira_scn_io *io) {
+@@ -8556,7 +9446,7 @@ static uint32_t madeira_scn_put(const struct madeira_scn_io *io) {
        if (again) {
          uint64_t n = atomic_fetch_add_explicit(&madeira_scn_again, 1, memory_order_relaxed) + 1;
          if (n == 1 || n == 10 || n == 100 || n % 1000 == 0)

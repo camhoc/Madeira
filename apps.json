@@ -15,14 +15,23 @@
       "localizedDescription": "Windows games on iPhone and iPad. Source code for each build: github.com/willfaust/Madeira/releases (0.3.0 and newer), github.com/camhoc/Madeira/releases (older)",
       "iconURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/app/Madeira/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#E8772E",
-      "version": "0.3.4",
-      "buildVersion": "304",
+      "version": "0.3.6",
+      "buildVersion": "306",
       "versionDate": "2026-12-24",
-      "versionDescription": "Madeira 0.3.4\n\nNew since 0.3.3:\n- When a game fails the same way twice, Madeira tries the fix it knows for that at the next start, and keeps it only if it helped. Each game has its own switch: \"Fix this game automatically\"\n- 32-bit programs made with .NET 6 or newer no longer stop at start over a missing language data file\n- Settings changed on a game's page are kept when Madeira is swiped away or a download ends\n- Controllers: buttons no longer reach the page behind an open window or question, and a steady rumble no longer stops after 30 seconds\n- Touch and keyboard: two controls on one key no longer let go together, and holding a key on Wine Linux survives pressing another\n- Save backups made in the first run are found by games again; removing an old version of a mod no longer takes out the new one's plugin\n- GOG cloud saves are on again: an older save no longer replaces a newer one when the folder name differs only in capitals\n- Xbox: a new way to read which games you own, and Xbox start-up no longer holds up the launch\n- Safer downloads and installs for Epic, GOG, itch.io, EA and Xbox, and safer moves between drives\n- Sound that was silent before in 8-bit and 24-bit formats\n- Many repairs for DirectX 9, 10, 11 and 12, OpenGL, 32-bit games, memory and games that hang while closing\n- New settings for Black Ops III, Resident Evil Requiem, BeamNG.drive, Roblox Studio, PRAGMATA, SpaceEngine, Slay the Spire 2 on iPhone, and Sonic & SEGA All-Stars Racing\n- New credits page\n\nGood to know:\n- After Stop on the starting screen, Madeira closes itself 30 seconds later if the game is still running. Quit game already did this.",
-      "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.4/Madeira-0.3.4.ipa",
-      "size": 426374210,
+      "versionDescription": "Madeira 0.3.6\n\nNew since 0.3.4 (there is no public 0.3.5: everything made for it is in here):\n- Christmas look on December 24 and 25: snow and lights in the Library and on the starting screen, with soft fireworks while a game starts. The snowflake button at the top of the Library changes it or turns it off\n- On January 1 the app's spinners are small fireworks\n- Pause in the in-game menu holds a game that has no pause of its own (not on Wine Linux)\n- With touch controls, the iPhone vibrates where a controller would\n- Touch controls can hide when nobody uses them: \"Hide when not used\" in the in-game menu, set to Never at first\n- When nothing can control the game, one line says where the touch controls are\n- \"Fix this game automatically\" reads a game's log many times faster\n- Counter-Strike 2: \"Steam's online service\" on the game's Fixes page, off until you turn it on. Read the warning there first: a VAC ban is permanent\n- Batch files find the small Windows tools they call, windows that opened off the screen come back, and a folder or drive can be added on copies signed with another App ID\n- Xbox: a calmer download screen, asks for the right sign-in token in games that use PlayFab, and the game's own program is started instead of a helper\n- Copies of a game from another store get that game's settings too\n- Repairs for video, memory, DirectX 9, 11 and 12, and games that quit at start\n- New or updated settings and fixes for Counter-Strike 2, Resident Evil Requiem, Escape the Backrooms, Rocket League from Epic, Heroes of Might and Magic 3 from GOG, Hades, Hades II, Dark Souls: Remastered, Dying Light, Need for Speed: The Run, Hi-Fi RUSH and more\n- Seven pull requests are in: Steam downloads unpack on several cores, lighter work in Wine's server and log reading, and building for the iOS Simulator",
+      "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.6/Madeira-0.3.6.ipa",
+      "size": 426678915,
       "minOSVersion": "18.0",
       "versions": [
+        {
+          "version": "0.3.6",
+          "buildVersion": "306",
+          "date": "2026-12-24",
+          "localizedDescription": "Madeira 0.3.6\n\nNew since 0.3.4 (there is no public 0.3.5: everything made for it is in here):\n- Christmas look on December 24 and 25: snow and lights in the Library and on the starting screen, with soft fireworks while a game starts. The snowflake button at the top of the Library changes it or turns it off\n- On January 1 the app's spinners are small fireworks\n- Pause in the in-game menu holds a game that has no pause of its own (not on Wine Linux)\n- With touch controls, the iPhone vibrates where a controller would\n- Touch controls can hide when nobody uses them: \"Hide when not used\" in the in-game menu, set to Never at first\n- When nothing can control the game, one line says where the touch controls are\n- \"Fix this game automatically\" reads a game's log many times faster\n- Counter-Strike 2: \"Steam's online service\" on the game's Fixes page, off until you turn it on. Read the warning there first: a VAC ban is permanent\n- Batch files find the small Windows tools they call, windows that opened off the screen come back, and a folder or drive can be added on copies signed with another App ID\n- Xbox: a calmer download screen, asks for the right sign-in token in games that use PlayFab, and the game's own program is started instead of a helper\n- Copies of a game from another store get that game's settings too\n- Repairs for video, memory, DirectX 9, 11 and 12, and games that quit at start\n- New or updated settings and fixes for Counter-Strike 2, Resident Evil Requiem, Escape the Backrooms, Rocket League from Epic, Heroes of Might and Magic 3 from GOG, Hades, Hades II, Dark Souls: Remastered, Dying Light, Need for Speed: The Run, Hi-Fi RUSH and more\n- Seven pull requests are in: Steam downloads unpack on several cores, lighter work in Wine's server and log reading, and building for the iOS Simulator",
+          "downloadURL": "https://github.com/willfaust/Madeira/releases/download/v0.3.6/Madeira-0.3.6.ipa",
+          "size": 426678915,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.3.4",
           "buildVersion": "304",
@@ -266,6 +275,17 @@
     }
   ],
   "news": [
+    {
+      "title": "Madeira 0.3.6",
+      "identifier": "madeira-0.3.6",
+      "caption": "Snow, lights and fireworks for Christmas, a Pause button in the in-game menu, vibration with touch controls, and many repairs for games that stall or crash.",
+      "date": "2026-12-24",
+      "tintColor": "#E8772E",
+      "imageURL": "https://raw.githubusercontent.com/camhoc/Madeira/main/news/news-card.png",
+      "url": "https://github.com/willfaust/Madeira/releases/tag/v0.3.6",
+      "appID": "com.willfaust.madeora",
+      "notify": true
+    },
     {
       "title": "Madeira 0.3.4",
       "identifier": "madeira-0.3.4",

@@ -1,10 +1,11 @@
-# Madeira first-timer guides (updated for build 234, Dec 23 2026)
-One picture (PNG) and one HTML page per topic. Open the PNG to read the guide here. Each guide was checked against the Madeira 0.2.234 source (the public release 0.2.234-og) and says what is only an illustrated layout. Rows marked "new" are new since the last version of these guides.
+# Madeira first-timer guides (updated Dec 24 2026)
+One picture (PNG) and one HTML page per topic. Open the PNG to read the guide here. Each guide was checked against the Madeira 0.2.234 source (the public release 0.2.234-og) and says what is only an illustrated layout. Guide 16 is new and was checked against the SideStore 0.7.0 and Madeira 0.3.6 sources. Rows marked "new" are new since the last version of these guides.
 
 ## Getting started
 1. [01-install-madeira](01-install-madeira.png) ([html](01-install-madeira.html)): download, sideload, first-run setup, JIT
 2. [02-steam-sign-in](02-steam-sign-in.png) ([html](02-steam-sign-in.html)): password / QR / Steam Guard, Madeira Dock
-9. [09-jit-and-vpn](09-jit-and-vpn.png) ([html](09-jit-and-vpn.html)): JIT method, LocalDevVPN, the Madeira JIT shortcut
+9. [09-jit-and-vpn](09-jit-and-vpn.png) ([html](09-jit-and-vpn.html)): JIT method, the VPN, the Madeira JIT shortcut
+16. [16-jit-with-wireguard](16-jit-with-wireguard.png) ([html](16-jit-with-wireguard.html)): the VPN for JIT, now that LocalDevVPN is gone from the App Store
 14. [14-updating-madeira](14-updating-madeira.png) ([html](14-updating-madeira.html)): the update check, update without losing games
 
 ## Where things are

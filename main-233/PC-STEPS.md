@@ -1,4 +1,4 @@
-# Make 0.2.233 Will's main, then release it (PC, gh signed in as camhoc)
+# Make the 0.2.233 code Will's main, then release it (PC, gh signed in as camhoc)
 Run ONLY after the maintainer's own typed words name the step: open, merge, publish. One step at a time, in this order. STOP and report on any mismatch or failure. No force-push, no other branch, no other release.
 MAIN=fbad430410b4075192166172447c859714726de9   HEAD=7ca79cfe5d15b793785918b29bb2091f58deabf7   (P = this folder; sha256 of each bundle is at the end)
 
@@ -22,27 +22,31 @@ d. gh pr create -R willfaust/Madeira --base main --head madeira-0.2.233 --title 
    Report the link and the number N.
 Undo: gh pr close N -R willfaust/Madeira --delete-branch ; delete the four madeira-0.2.233 fork branches (on the maintainer's word).
 
+## 1b. Name it 0.3.0 (the maintainer, Dec 23 8:22 PM MT: "publish it as 0.3.0 instead of 0.2.233, rebuilt from the 233 code, and name our next nightlies 0.3.x")
+   In the clone of willfaust/Madeira: git fetch $P/main-030.bundle madeira-0.2.233:refs/heads/v030   (bundle sha256 bbddba9f467f2b1c7102009ea436f0b03a4fc36de74e960b7260d217a98033c3)
+   git rev-parse v030 -> 61af152d89c1a6edefc7e4bfee77a7d73f8a9763 ; its parent must be 7ca79cfe... ; 4 files changed
+   git push origin v030:madeira-0.2.233      (normal push, no force)
+   gh pr edit 721 -R willfaust/Madeira --title "$(cat $P/pr-title.txt)" --body-file $P/pr-body.md     (add nothing to the text: no names, no "Requested by")
+   HEAD is now 61af152d89c1a6edefc7e4bfee77a7d73f8a9763. GitHub starts a new build for it.
+
 ## 2. Merge (only when GitHub's build is green)
    gh pr checks N -R willfaust/Madeira      -> every check passes. The first build compiles LLVM, Wine and FEX, so it can take hours; look again later, don't loop.
    No checks at all, waiting for a runner, or any failure: STOP. Send the failing step's name and its last 60 log lines to the thread "Make our PRs easy for Will". Never skip a check, never merge red.
-   main is still $MAIN and the PR head is still the commit that was built green (HEAD, or a later fix from that thread):
+   main is still $MAIN and the PR head is still the commit that was built green (HEAD of step 1b, or a later fix from that thread):
    gh pr merge N -R willfaust/Madeira --merge --match-head-commit <green head>      (merge commit, not squash)
    Write down the merge commit M:  gh pr view N -R willfaust/Madeira --json mergeCommit -q .mergeCommit.oid
 Undo: gh pr revert N -R willfaust/Madeira (opens a revert PR; merging it gives $MAIN's files back, tested). Old main = $MAIN.
 
-## 3. Publish 0.2.233
-   gh release download 0.2.233-og -R camhoc/Madeira -D w233 ; sha256sum w233/*
-     29508970425f1699cd232a2b7141ad5e4e4382757660f35748e9d33e3274263e  Madeira.Nightly.233.og.ipa            (397513957 bytes)
-     f541c5c00299b100bc912bf2718084512cb67aad8c5373f66b096b6c1f181244  Madeira.Nightly.0.2.233.og.source.zip (208487041 bytes)
-   Rename the two files to v0.2.0's file name style with 0.2.233 (default: Madeira-0.2.233.ipa and Madeira-0.2.233-source.zip).
-   Tag like v0.2.0 (annotated, on main), from a clone of willfaust/Madeira:
-     git tag -a v0.2.233 -m "Madeira 0.2.233" <M> && git push origin v0.2.233
-   gh release create v0.2.233 -R willfaust/Madeira --verify-tag --draft --title "<v0.2.0's title style, default: Madeira 0.2.233>" --notes-file $P/release-notes.md w233/<ipa> w233/<zip>
-   gh release view v0.2.233 -R willfaust/Madeira --json assets,isDraft    -> 2 files, sizes and digests as above
-   gh release edit v0.2.233 -R willfaust/Madeira --draft=false --latest
-   Check: releases/latest gives v0.2.233, both files download with the hashes above, v0.2.0 is still there.
-   The released IPA is the tested 0.2.233 file, not the one GitHub built.
-Undo: gh release edit v0.2.0 -R willfaust/Madeira --latest ; gh release delete v0.2.233 -R willfaust/Madeira --cleanup-tag
+## 3. Publish 0.3.0 (HOLD until the thread "Make our PRs easy for Will" says all three are true)
+   (a) #721 is merged, merge commit M. (b) The build thread made the 0.3.0 IPA and source zip (build number 233) and their VERIFIED.md passed; use the names, sizes and hashes from there. (c) The Get Help server change for 0.3.x names is live.
+   Do not use the 0.2.233-og files.
+   Files: Madeira-0.3.0.ipa, Madeira-0.3.0.ipa.sha256 (as v0.2.0 has), Madeira-0.3.0-source.zip.
+   git tag -a v0.3.0 -m "Madeira 0.3.0" <M> && git push origin v0.3.0
+   gh release create v0.3.0 -R willfaust/Madeira --verify-tag --draft --title "Madeira 0.3.0" --notes-file $P/release-notes.md <3 files>
+   gh release view v0.3.0 -R willfaust/Madeira --json assets,isDraft    -> 3 files, sizes and digests as in VERIFIED.md
+   gh release edit v0.3.0 -R willfaust/Madeira --draft=false --latest
+   Check: releases/latest gives v0.3.0, the files download with the right hashes, v0.2.0 is still there. camhoc's apps.json is NOT changed.
+Undo: gh release edit v0.2.0 -R willfaust/Madeira --latest ; gh release delete v0.3.0 -R willfaust/Madeira --cleanup-tag
 
 ## 4. After the merge, if the maintainer's typed words include it
    Close our 15 app PRs (685, 687-697, 700-702), each with: "In main through #N." Leave wine 80, 81 and dxmt 59 open. Undo: gh pr reopen.

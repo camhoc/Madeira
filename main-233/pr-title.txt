@@ -1,1 +1,1 @@
-Madeira 0.2.233: the nightly source becomes main
+Madeira 0.3.0: the nightly source becomes main

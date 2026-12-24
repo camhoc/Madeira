@@ -1,4 +1,4 @@
-This moves main to the source of nightly 0.2.233, so main and the builds people run are the same code. It is one pull request because the app, the engine code and the engine pins need each other. It sits on `fbad4304` and has every commit of main under it.
+This moves main to the source of nightly 0.2.233 and names it 0.3.0. Later nightlies are named 0.3.x. It is one pull request because the app, the engine code and the engine pins need each other. It sits on `fbad4304` and has every commit of main under it.
 
 ### What changes for you
 
@@ -19,17 +19,19 @@ This moves main to the source of nightly 0.2.233, so main and the builds people 
 | cnc-ddraw and d3d8to9 | sources for older DirectX games |
 | Host checks | new and updated checks |
 | Docs, tools, licence texts and CI | README, `docs/`, `tools/`, `build.yml` |
+| Version 0.3.0, still build 233 | the new name; rules made for a build compare build numbers |
 
 ### Building
 
 - `tools/build-ipa.sh` and `build.yml` keep their steps. The file list for the Windows DLLs now has the ones the nightly adds (`build/windows-runtime/shipped-names.txt`).
 - The engine pins already hold our FEX, DXMT and Dock patches, so the `apply.sh` scripts have nothing left to do.
-- Not built by GitHub, so missing from its IPA: the Linux Wine engine, MetalVulkan, MetalCL, WineMetalGL, OpenAL Soft and the optional extra Windows DLLs. Each is optional in the code; an app without all of them has not been run. The released IPA has them.
+- Not built by GitHub, so missing from its IPA: the Linux Wine engine, MetalVulkan, MetalCL, WineMetalGL, OpenAL Soft and the optional extra Windows DLLs. Each is optional in the code; an app without all of them has not been run. The 0.3.0 release IPA is built separately and has them.
 
 ### Checked
 
 - Nightly 0.2.233 has been out since December 22 and was picked from player logs.
-- Host checks on Linux: 389 of 479 pass. 55 checks that pass on main fail here. The same 55 fail on the released 0.2.233 source.
+- 0.3.0 adds only the last commit to that nightly. That commit has not been run on a device.
+- Host checks on Linux, before that commit: 389 of 479 pass. 55 checks that pass on main fail here. The same 55 fail on the released 0.2.233 source.
 - Reverting the merge gives today's main back exactly.
 - Not checked before this pull request: the build on GitHub. It should be green before merging.
 

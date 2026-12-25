@@ -15,6 +15,7 @@ Tap a guide to read it here: many steps have a short looping clip of the real ap
 ## Fixing problems
 3. [03-steam-starts-and-launch-options](03-steam-starts-and-launch-options.md) ([one picture](03-steam-starts-and-launch-options.png), [html](03-steam-starts-and-launch-options.html)): game closes right away
 10. [10-steam-start-stuck-or-offline](10-steam-start-stuck-or-offline.md) ([one picture](10-steam-start-stuck-or-offline.png), [html](10-steam-start-stuck-or-offline.html)): starting-screen messages, offline, Not enough memory
+17. [17-memory-plus](17-memory-plus.md): turn on Memory+ with SideStore and a free Apple ID
 6. [06-runtimes](06-runtimes.md) ([one picture](06-runtimes.png), [html](06-runtimes.html)): Visual C++, .NET (Wine Mono), XAudio2, Gecko
 7. [07-get-help-and-share-logs](07-get-help-and-share-logs.md) ([one picture](07-get-help-and-share-logs.png), [html](07-get-help-and-share-logs.html))
 8. [08-live-logs-and-crash-debug](08-live-logs-and-crash-debug.md) ([one picture](08-live-logs-and-crash-debug.png), [html](08-live-logs-and-crash-debug.html))

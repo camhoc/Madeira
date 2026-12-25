@@ -36,7 +36,7 @@ An empty Library offers **Go to Stores** (Steam, Epic, GOG, itch.io, EA app, Ama
 Settings › JIT › Help with JIT has plain steps for the common problems. Check that the VPN is on (WireGuard, Guide 16, or LocalDevVPN) and the pairing file is imported. Madeira does not silently change methods after a failure.
 
 **Memory+ shows Off**  
-It depends on how this copy of Madeira was signed. JIT being on is the one that matters for playing.
+JIT still works, but iOS gives this copy about half the memory, so many games close while they start. [Guide 17](17-memory-plus.md) shows how to turn Memory+ on.
 
 **The app stopped opening after a week**  
 A free Apple ID signs for 7 days. Refresh it with the same sideloading app that installed it. Games and saves are kept.

@@ -28,7 +28,8 @@ are, unmodified, inside a single iOS app.
 > [!NOTE]
 > Madeira is an active research project. Many games start and some play well,
 > but performance and compatibility vary from game to game, and things change
-> quickly. Expect rough edges.
+> quickly. Compatibility reports for specific games are kept in
+> [`docs/compatibility/`](docs/compatibility). Expect rough edges.
 
 ## How it works
 
@@ -140,6 +141,7 @@ prerequisites, timing and re-run notes.
 | Keyboard, mouse and trackpad | [`docs/KEYBOARD_MOUSE.md`](docs/KEYBOARD_MOUSE.md) |
 | Audio and video | [`docs/MEDIA.md`](docs/MEDIA.md) |
 | Licensing in detail | [`docs/LICENSING.md`](docs/LICENSING.md) |
+| Game compatibility reports | [`docs/compatibility/`](docs/compatibility) |
 
 ## Licensing
 

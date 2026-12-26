@@ -1,0 +1,67 @@
+Batch6 / Native6. Shipped package, before signing.
+Base IPA SHA256 d387d2f352ae518812546bea36a9ef864d3481102fbd3b23db2648fc40241ec6
+Madeira SHA256 45e90ab9113e3af867d71ee62f6c4eda77e0238e9774f63ea188e393f95834c7 -> cf9b6a3ea785f3349d52a7a4d06001d8b2a13646b108a6d523b2b4218725d7df, slot 0 -> 0x103b2e250, 14 targets
+D3D9 SHA256 754330939fc9efba44fc25e5a8b55e8d5a04f2e7a29957aa178813c917db57ce -> 23ed57004c26e6f9f9656f9279e94fe7ea51c1668b48555ccb4c176989b2bf70, 12 exports, 81 imports
+com.willfaust.madeora.world 0.2.225 225.6
+com.willfaust.madeora.world.JITHelper 0.2.225 225.6
+com.willfaust.madeora.world.MemoryHost 0.2.225 225.6
+Verified 2841 ZIP entries, 740 i386 files and 910 runtime hashes
+Madeira-World-Batch6.ipa 368854166 bytes SHA256 df6e65d5a62182640f26381ddead0d94ca4ce77ebc51136f885eee830845d27b
+Requires normal user signing before installation.
+PASS i386 PE to ARM64 receiver: handshake, 3 packets, duplicate states, VS/PS copies, indexed draws, synchronous HRESULT and direct fallback after device loss
+
+Clean build from pinned inputs, using cached tool downloads.
+nightly.zip: OK
+original.ipa: OK
+llvm.tar.xz: OK
+deps/bison.deb: OK
+deps/flex.deb: OK
+deps/m4.deb: OK
+d3d9shim.dll: imports=76, exports=12, .text identical=True, same except timestamps and debug GUID=True, SHA-256=f531cc27a7b49bb9156e065c2b73659370c306324d157f5dc0e2540d0039c09d
+d3d9.dll: imports=76, exports=12, .text identical=True, same except timestamps and debug GUID=True, SHA-256=f531cc27a7b49bb9156e065c2b73659370c306324d157f5dc0e2540d0039c09d
+d3d9shim.dll: imports=81, exports=12, .text identical=False, same except timestamps and debug GUID=False, SHA-256=665da8f2681da52ebdd2a6a08cda73dc25ec91c7ee1cdf7fb565d8e1c87752e1
+d3d9.dll: imports=81, exports=12, .text identical=False, same except timestamps and debug GUID=False, SHA-256=665da8f2681da52ebdd2a6a08cda73dc25ec91c7ee1cdf7fb565d8e1c87752e1
+Control: first state block does not hold a device reference (3, expected 4)
+After #172: device alive, state blocks released=1, modeled device refs=64
+After #180: device alive, state blocks released=2, modeled device refs=65
+After #192: device alive, state blocks released=3, modeled device refs=66
+PASS: public/private ownership, 13 child kinds, cached identity, allocation failure, child-first cleanup, subresources, 10000 reacquisitions
+PASS: 400 reset cycles, both RT/BB orders, aliasing, app-held surfaces, teardown without reset, texture/stream/index and shader bindings
+PASS: game scope, AA values 0..16, quality 0..2, 5 surface/chain slots, probe release on success and failure
+PASS: simulated Reset/Ex, failure propagation, 306850 mock rejections with bounded extra diagnostics, subsequent success
+PASS: phase 1, 324 opcodes + unknown, 15 TLS/lock and 10 TLS-only paths omitted
+PASS: phase 2, 324 opcodes + unknown, 0 TLS/lock and 0 TLS-only paths omitted
+PASS: 3000 synthetic handles, comparisons per successful lookup 6.794 -> 1.000
+PASS: 6000 synthetic handles, comparisons per successful lookup 12.616 -> 1.000
+PASS: 12000 synthetic handles, comparisons per successful lookup 24.330 -> 1.000
+PASS: 49152 synthetic handles, comparisons per successful lookup 96.626 -> 2.000
+PASS: collision chains, stale generation rejection, slot reuse, complete removal
+PASS: mock DXMT 225, 9 updates of 6 mips, identical bytes, modeled drains 5 -> 0 outside host cache. Eligibility, concurrent mip locks, limits, teardown, injected transport and HRESULT errors passed.
+PASS: generated CreateTexture, LockRect, UnlockRect and mirror report, descending mip order, shared, off and usage exclusions
+PASS: i386 LTO code for 5 frequent methods, folded helper calls, arena growth and required binding updates present
+PASS: mock DP/UP and indexed UP, 16/32-bit rebasing, guest shadow, restoration, validation, mirror lifetime and injected failures
+PASS: actual cached thunks, value changes, shader ranges, references, recording, Apply, UP draws, cache off, HRESULT and transport errors
+PASS: lock timing buckets
+PASS: state slots, signed zero/NaN payloads, unaligned reads, failure/rollover and 120000 overlapping VS/PS write checks
+PASS: 120000 randomized vertex spans, boundary/overflow cases, exact DP/16/32-bit indexed fetches, scratch canaries
+Frame windows, p95, p99, 60 FPS budget, 20/33 ms thresholds, spikes and pause handling: PASS
+Game filter, disable switch, rate, timing, resolution switch: PASS
+Synthetic 120 x (11 state calls + draw + Present): 1560 identical events, 1560 -> 240 dispatcher calls, 1320 saved
+PASS Native6 guest + C host: order, data copies, fallback, limits, barriers, device lifetime and errors
+__TEXT file offset 0x3b2e250, 1112/7600 bytes, receiver SHA256 3716c065a6e07cf6316766b8f47ebe67a7cc78e4b116ed495beb6a766936d082
+Verified ARM64 BRANCH26 relocations: 15
+Linked Madeira SHA256 cf9b6a3ea785f3349d52a7a4d06001d8b2a13646b108a6d523b2b4218725d7df
+All bytes except receiver and slot 0 unchanged. Rebase next preserved.
+Decoded all 15 branches against 14 indexed functions at three image slides.
+llvm-objdump verified the new dyld target and six neighboring table entries.
+Seven negative tests passed. No source IPA modified.
+PASS linked ARM64 receiver at 0x103b2e250: 82 runs, 13 methods, init/fallback, order, limits, atomic validation, HRESULT/NTSTATUS and counters
+Verified 2841 ZIP entries, 740 i386 files and 910 runtime hashes
+Madeira-World-Batch6.ipa 368854168 bytes SHA256 31f7ae10b525c9cbe91d40128a75f4c0b57af842e5772808227274afde41b90a
+PASS i386 PE to ARM64 receiver: handshake, 3 packets, duplicate states, VS/PS copies, indexed draws, synchronous HRESULT and direct fallback after device loss
+Clean-build PE and distributed PE compared below. The PE timestamp and build metadata can differ.
+Matched .text a311a5a8d9e92f687d3092b849bcbb68a721d36b6da14fb303b31eaf21975ec4
+Matched .rdata 797d5413e0fa849f4f7990f37965afc766eb42b721313f98637e2f62d051c607
+Matched .data ece61564bb5c77fd85d720f24cb6f2530bcfdc532654321298ce989b179ee475
+Matched .tls ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7
+Matched .reloc f77d65a1cf3104357c262c5ca841163d584c04829a8d59aa8938c49b813420c9

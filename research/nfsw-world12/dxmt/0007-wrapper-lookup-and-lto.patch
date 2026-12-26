@@ -1,0 +1,102 @@
+diff --git a/src/d3d9shim/d3d9shim_arena.c b/src/d3d9shim/d3d9shim_arena.c
+index 2aa1851ab1fee0b9d3555789dfb395abffca013b..cc7e060290d1c7cf1e175aef4c52932cc4fe3f58 100644
+--- a/src/d3d9shim/d3d9shim_arena.c
++++ b/src/d3d9shim/d3d9shim_arena.c
+@@ -189,6 +189,7 @@ arena_add_chunk(size_t need)
+     return D3D_OK;
+ }
+ 
++__attribute__((noinline,cold))
+ HRESULT
+ d3d9shim_arena_grow(size_t hint)
+ {
+diff --git a/src/d3d9shim/d3d9shim_main.c b/src/d3d9shim/d3d9shim_main.c
+index 2e7150f01911cd68b0c7369d48acf5b125a6ca5f..be6b4535d0ffe6291c07c2132405c3eab32a0eae 100644
+--- a/src/d3d9shim/d3d9shim_main.c
++++ b/src/d3d9shim/d3d9shim_main.c
+@@ -256,6 +256,7 @@ d3d9shim_transport_init(void)
+ 
+ /* The one crossing.  Everything generated funnels through here, which is also
+  * why the shadow update and the creation context hang off it. */
++__attribute__((always_inline))
+ uint32_t
+ d3d9shim_native_call(unsigned int slot, void *block, unsigned int size)
+ {
+diff --git a/src/d3d9shim/d3d9shim_object.c b/src/d3d9shim/d3d9shim_object.c
+index be79e1678aa6b086e275575b0cabaec4790f692f..283bb62d202a46b73c4c809ab182cffcbeb8a7ca 100644
+--- a/src/d3d9shim/d3d9shim_object.c
++++ b/src/d3d9shim/d3d9shim_object.c
+@@ -93,7 +93,9 @@ _Static_assert(sizeof(struct d3d9shim_release_block)
+  * ------------------------------------------------------------------------ */
+ 
+ volatile LONG nf5_total;
+-#define D3D9SHIM_HASH_BUCKETS 257u
++#define D3D9SHIM_HASH_BUCKETS 16384u
++_Static_assert((D3D9SHIM_HASH_BUCKETS & (D3D9SHIM_HASH_BUCKETS - 1u)) == 0,
++               "D3D9 wrapper bucket count must be a power of two");
+ 
+ static struct d3d9shim_impl *d3d9shim_hash[D3D9SHIM_HASH_BUCKETS];
+ static CRITICAL_SECTION      d3d9shim_table_cs;
+@@ -121,12 +123,9 @@ table_unlock(void)
+ static unsigned int
+ hash_of(uint64_t native)
+ {
+-    uint64_t h = native;
+-
+-    h ^= h >> 32;
+-    h *= 0x9e3779b1u;
+-    h ^= h >> 16;
+-    return (unsigned int)(h % D3D9SHIM_HASH_BUCKETS);
++    /* The low half is the dense slot index plus one. Full handle
++     * comparison below rejects stale generations and bucket collisions. */
++    return (uint32_t)native & (D3D9SHIM_HASH_BUCKETS - 1u);
+ }
+ 
+ struct d3d9shim_impl *
+@@ -375,11 +374,32 @@ nfsw_no_guest_bookkeeping(unsigned int op)
+     return 0;
+ }
+ 
++__attribute__((always_inline))
+ void
+ d3d9shim_obj_note_call(unsigned int op, const void *block)
+ {
+     if (nfsw_no_guest_bookkeeping(op))
+         return;
++#if D3D9SHIM_PHASE == 1
++    /* No new wrapper is returned by these calls. Omit only the two
++     * creation-context TLS writes. Binding updates still acquire the
++     * table lock and retain and release the original private references. */
++    switch (op) {
++    case D3D9OP_Device9Ex_SetTexture:
++    case D3D9OP_Device9Ex_SetStreamSource:
++    case D3D9OP_Device9Ex_SetIndices:
++    case D3D9OP_Device9Ex_SetVertexDeclaration:
++    case D3D9OP_Device9Ex_SetVertexShader:
++    case D3D9OP_Device9Ex_SetPixelShader:
++    case D3D9OP_Device9Ex_DrawPrimitiveUP:
++    case D3D9OP_Device9Ex_DrawIndexedPrimitiveUP:
++    case D3D9OP_VertexBuffer9_Lock:
++    case D3D9OP_VertexBuffer9_Unlock:
++        return;
++    default:
++        break;
++    }
++#endif
+     note_slots_init();
+     if (tls_note_op == TLS_OUT_OF_INDEXES || tls_note_block == TLS_OUT_OF_INDEXES)
+         return;
+diff --git a/src/d3d9shim/meson.build b/src/d3d9shim/meson.build
+index fb605250923ab164597be428c06971d1cfe04a8d..326db04b6bb6df796614b9a27f08587e11751e1c 100644
+--- a/src/d3d9shim/meson.build
++++ b/src/d3d9shim/meson.build
+@@ -39,7 +39,8 @@ d3d9shim_dll = shared_library('d3d9shim', d3d9shim_src,
+   install_dir         : windows_native_install_dir,
+   install_tag         : 'runtime-metal3',
+   vs_module_defs      : 'd3d9.def',
+-  link_args           : [ '-L' + windows_native_install_dir ],
++  c_args              : [ '-flto' ],
++  link_args           : [ '-flto', '-L' + windows_native_install_dir ],
+ )
+ 
+ if wine_builtin_dll

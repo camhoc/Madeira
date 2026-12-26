@@ -1,0 +1,136 @@
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index d9c8720..5826a31 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -14,6 +14,9 @@ $end_info$
+ #include <Zydis/Zydis.h>
+ #endif
+ #include "Interface/Core/ArchHelpers/Arm64Emitter.h"
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++#include "Interface/Core/nf7_l1.h"
++#endif
+ #include "Interface/Core/LookupCache.h"
+ #include "Interface/Core/CPUBackend.h"
+ #include "Interface/Core/CPUID.h"
+@@ -3343,6 +3346,16 @@ void ContextImpl::InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadS
+ 
+   if (Thread->LookupCache->InvalidateCacheRange(Start, Length)) {
+     FEXCORE_PROFILE_SCOPED("InvalidateCallRet");
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    // The executable map and code caches have already been invalidated.
++    // In this module no call or callback writes the return predictor. Skip
++    // redundant decommit on range invalidation only, keep full resets at
++    // thread creation, code buffer changes, explicit clears and teardown.
++    static_assert(!FEXCore::CPU::CallRetStackUsed());
++    if (Nfsw7::Hot11) {
++      return;
++    }
++#endif
+ #if defined(FEX_IOS_HOST) && defined(_WIN32)
+     if (IosSkipInvalidationCallRetReset(Thread)) {
+       return;
+diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+index ea6ec0d..da667f3 100644
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -417,7 +417,22 @@ DEF_OP(ExitFunction) {
+           // TMP2 is only read again on a hit (SkipFullLookup) or overwritten below, so a miss here is harmless.
+           ARMEmitter::ForwardLabel L1NullMiss;
+           (void)cbnz(ARMEmitter::Size::i64Bit, TMP1, &L1NullMiss);
+-          (void)cbnz(ARMEmitter::Size::i64Bit, TMP2, &SkipFullLookup);
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++          // The first hit now falls through after two non-taken checks. Never
++          // change a call's LR, the null-host check, or the second-way path.
++          if (Nfsw7::Hot11 && Nfsw7::FixedL1 && Way == 0 &&
++              (Op->Hint == IR::BranchHint::Return || Op->Hint == IR::BranchHint::None)) {
++            (void)cbz(ARMEmitter::Size::i64Bit, TMP2, &L1NullMiss);
++            if (Op->Hint == IR::BranchHint::Return) {
++              ret(TMP2);
++            } else {
++              br(TMP2);
++            }
++          } else
++#endif
++          {
++            (void)cbnz(ARMEmitter::Size::i64Bit, TMP2, &SkipFullLookup);
++          }
+           (void)Bind(&L1NullMiss);
+         } else {
+           (void)cbz(ARMEmitter::Size::i64Bit, TMP1, &SkipFullLookup);
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+index 653c068..1bd3c46 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -10,6 +10,9 @@ $end_info$
+ #include "FEXCore/Utils/Telemetry.h"
+ #include "Interface/Context/Context.h"
+ #include "Interface/Core/OpcodeDispatcher.h"
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++#include "Interface/Core/nf7_l1.h"
++#endif
+ #include "Interface/Core/X86Tables/X86Tables.h"
+ #include "Interface/IR/IR.h"
+ #include "Interface/IR/IREmitter.h"
+@@ -107,6 +110,22 @@ void OpDispatchBuilder::NOPOp(OpcodeArgs) {}
+ void OpDispatchBuilder::RETOp(OpcodeArgs) {
+   const auto GPRSize = GetGPROpSize();
+ 
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  // NFSW11 stdcall: Pop in a guest window is a plain load through the original
++  // 32-bit ESP followed by an increment. Keep that load first (including on a
++  // fault) and fold the argument bytes into the increment. C3 stays available
++  // for PopTwo. Never specialize a relocatable or patchable operand.
++  if (Nfsw7::Hot11 && GPRSize == OpSize::i32Bit && CTX->GetGuestBase() && Op->OP == 0xC2 &&
++      Op->Src[0].IsLiteral() && Op->Src[0].Data.Literal.Size == 2 && Op->Src[0].Literal() <= 4091) {
++    const Ref OldSP = LoadGPRRegister(X86State::REG_RSP);
++    const Ref RetPC = _LoadMemGPR(GPRSize, OldSP, OpSize::i8Bit);
++    StoreGPRRegister(X86State::REG_RSP, Add(GPRSize, OldSP, 4ULL + Op->Src[0].Literal()));
++    ExitFunction(RetPC, BranchHint::Return);
++    BlockSetRIP = true;
++    return;
++  }
++#endif
++
+   Ref SP = _RMWHandle(LoadGPRRegister(X86State::REG_RSP));
+   Ref NewRIP = Pop(GPRSize, SP);
+ 
+diff --git a/FEXCore/Source/Interface/Core/nf7_l1.h b/FEXCore/Source/Interface/Core/nf7_l1.h
+index 56b9088..fc46ffe 100644
+--- a/FEXCore/Source/Interface/Core/nf7_l1.h
++++ b/FEXCore/Source/Interface/Core/nf7_l1.h
+@@ -5,4 +5,8 @@ namespace Nfsw7 {
+ // Set once during BTCpuProcessInit, before creation of the dispatcher or any JIT.
+ inline bool Enabled = false;
+ inline bool FixedL1 = false;
++inline bool Hot11 = false;
++constexpr bool Select11(bool enabled, bool disk, const char* setting) {
++  return enabled && !disk && (!setting || !*setting || std::string_view{setting}=="1");
++}
+ } // namespace Nfsw7
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index b8c9e01..71d8729 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -1319,6 +1319,22 @@ void BTCpuProcessInit() {
+   }
+ #endif
+ 
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  {
++    FEX_CONFIG_OPT(NfswDisk, DISKCACHE);
++    Nfsw7::Hot11 = Nfsw7::Select11(Nfsw7::Enabled, NfswDisk(), getenv("MADEIRA_NFSW_FEX11"));
++    if (Nfsw7::Hot11 && !FEXCore::Config::Exists(FEXCore::Config::CONFIG_DISABLETELEMETRY)) {
++      FEXCore::Config::Set(FEXCore::Config::CONFIG_DISABLETELEMETRY, "1");
++    }
++    FEX_CONFIG_OPT(NfswMetricsOff, DISABLETELEMETRY);
++    if (Nfsw7::Enabled) {
++      LogMan::Msg::EFmt("[nfsw-fex11] app=nfsw.exe hot={} telemetry_off={} disk={}",
++                         static_cast<unsigned>(Nfsw7::Hot11), static_cast<unsigned>(NfswMetricsOff()),
++                         static_cast<unsigned>(NfswDisk()));
++    }
++  }
++#endif
++
+   /* MADEIRA ml950: 64-bit x87 is the DEFAULT for 32-bit guests on this host.
+    *
+    * Why: with the compiled-in default (80-bit, X87ReducedPrecision=0) every x87 op that FEXCore

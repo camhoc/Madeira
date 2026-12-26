@@ -1,0 +1,487 @@
+diff --git a/src/d3d9shim/gen_d3d9_thunks.py b/src/d3d9shim/gen_d3d9_thunks.py
+index b42796cd5bf7c6322f3fa7b0657541dda7a662f3..652ae67a63b6307842215caab59d3202f2bc2941 100644
+--- a/src/d3d9shim/gen_d3d9_thunks.py
++++ b/src/d3d9shim/gen_d3d9_thunks.py
+@@ -1082,7 +1082,42 @@ def emit_thunks_c():
+ 
+ #include <string.h>
+ 
+-#include "d3d9shim_objects_gen.h"
++#include "d3d9shim_object.h"
++#include "nf_stream.h"
++#include "nf_guard.h"
++#if defined(__i386__) && defined(_WIN32)
++#include "nf10_const.h"
++extern int nf10_cpu;
++int nf12_scalar(struct d3d9shim_device *, unsigned, uint32_t, uint32_t, uint32_t);
++int nf10_constants(struct d3d9shim_device *dev, struct nf4_cache *cache,
++        unsigned group, unsigned first, unsigned count, const void *source);
++#endif
++
++static inline __attribute__((always_inline)) uint32_t
++nf6_route(struct d3d9shim_device *dev,unsigned op,void *block,unsigned size,
++          unsigned ret_at,unsigned kind,int allowed)
++{
++    if (allowed) {
++        int result=nf6_record_call(dev,op,block,size,ret_at,kind);
++        if (result>=0) return (uint32_t)result;
++    }
++    return d3d9shim_native_call(op,block,size);
++}
++
++/* Do not read back a cached value on other applications, Ex or MT devices.
++ * During recording the device's live values do not reflect the block. */
++static inline struct nf4_cache *nf4_any(struct d3d9shim_device *d)
++{
++    struct d3d9shim_device_extra *e=d?D3D9SHIM_IMPL(d)->extra:NULL;
++    return e && e->nf_cache.enabled?&e->nf_cache:NULL;
++}
++static inline struct nf4_cache *nf4_active(struct d3d9shim_device *d)
++{
++    struct nf4_cache *c=nf4_any(d);
++    return c && !c->recording ? c:NULL;
++}
++_Static_assert(sizeof(((struct nf_stream_state *)0)->scratch)/sizeof(uint32_t)==NF_MAX_INDICES,
++               "Index work area must fit a complete compact draw");
+ 
+ /* A slot with no body at all is impossible: the vtable initialisers below
+  * are emitted from the same table the bodies are, and the _Static_assert on
+@@ -1099,12 +1134,16 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_slot_unimplemented(void *iface)
+     return E_NOTIMPL;
+ }
+ """)
+-    for it, m in api.iter_methods():
+-        o.append("static %s STDMETHODCALLTYPE d3d9shim_%s(%s)"
+-                 % (native_ret(m), api.symbol(it, m), shim_params(it, m)))
+-        o.append("{")
+-        o += emit_body(it, m)
+-        o.append("}")
++    from world12_thunks import emit_guest
++    if api.api_hash() != 0xf49329770a2bc97b:
++        raise ValueError("review World 12 guest call layouts for the new D3D9 API")
++    for opcode, (_, it, m) in enumerate(OPS):
++        if it is None:
++            continue
++        name = api.symbol(it, m)
++        signature = "static %s STDMETHODCALLTYPE d3d9shim_%s(%s)" % (
++            native_ret(m), name, shim_params(it, m))
++        o += emit_guest(name, opcode, signature, emit_body(it, m))
+         o.append("")
+ 
+     for it in api.INTERFACES:
+diff --git a/src/d3d9shim/world12_thunks.py b/src/d3d9shim/world12_thunks.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..60959f017556a05c81fd3ad3f231b617fa98249f
+--- /dev/null
++++ b/src/d3d9shim/world12_thunks.py
+@@ -0,0 +1,410 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""World 12 specializations for the 225 i386 thunk emitter.
++
++Use the API's interface-qualified symbol as the key. Each hook consumes
++one complete statement in the stock method. Any ambiguous or missing
++insertion point fails generation before any output is written.
++"""
++
++
++def _splice(name, body, line, text, replace=False):
++    if body.count(line) != 1:
++        raise ValueError(f"{name} needs exactly one occurrence of {line!r}")
++    i = body.index(line)
++    stop = i + 1 if replace else i
++    body[i:stop] = text.splitlines()
++
++
++_SCALARS = {
++    "Device9Ex_SetRenderState": ("NF4_RENDER", "0", 16),
++    "Device9Ex_SetTextureStageState": ("NF4_STAGE", "stage", 20),
++    "Device9Ex_SetSamplerState": ("NF4_SAMPLER", "sampler_idx", 20),
++}
++
++_CONSTANTS = {
++    "Device9Ex_SetVertexShaderConstantF": ("NF4_VS", 256),
++    "Device9Ex_SetPixelShaderConstantF": ("NF4_PS", 224),
++}
++
++
++def _setter(name, opcode, signature, body):
++    # Keep one ordinary fallback and one i386 tail-call wrapper per setter.
++    symbol = "d3d9shim_" + name
++    if name in _SCALARS:
++        group, index, ret_at = _SCALARS[name]
++        slow = "nf12_slow_" + name.split("_", 1)[1]
++        args = "iface,state,value"
++        pack_index = ""
++        if index != "0":
++            args = f"iface,{index},state,value"
++            pack_index = f"            _p.{index} = (uint32_t){index};\n"
++        cached = f"""\
++#if D3D9SHIM_PHASE == 1
++    struct nf4_cache *cache=nf4_active(_self);
++    if (cache) {{
++        struct nf4_word *cell=nf4_entry(cache,{group},{index},state);
++        if (cell) {{
++            if (nf4_word_hit(cache,cell,{group},value)) return D3D_OK;
++            memset(&_p, 0, sizeof(_p));
++            _p.self = _self->hdr.native;
++{pack_index}            _p.state = (uint32_t)state;
++            _p.value = (uint32_t)value;
++            if (nf6_route(_self, D3D9OP_{name}, &_p, sizeof(_p), {ret_at}, 0, 1)) {{
++                nf4_failure(cache);
++                return E_FAIL;
++            }}
++            if ((HRESULT)_p.ret==D3D_OK) {{
++                nf4_word_commit(cache,cell,value);
++            }} else nf4_failure(cache);
++            return (HRESULT)_p.ret;
++        }}
++    }}
++#endif"""
++        fast = f"""\
++    if (__builtin_expect(nf12_scalar((struct d3d9shim_device *)iface,{group},{index},state,value),1))
++        return D3D_OK;"""
++    else:
++        group, limit = _CONSTANTS[name]
++        slow = "nf12_slow_" + symbol
++        args = "iface,reg_idx,data,count"
++        cached = f"""\
++#if D3D9SHIM_PHASE == 1
++    struct nf4_cache *cache=nf4_active(_self);
++    if (cache) {{
++        if (nf4_const_range({group},reg_idx,count,data)) {{
++#if defined(__i386__) && defined(_WIN32)
++            if (nf12_arm) {{
++                /* A cold setter may use
++                   the regular batch or synchronous path. Its arguments can
++                   overlap any preceding or following set, so retire the
++                   previous ARM mirror generation. */
++                nf4_clear(cache);
++            }}
++            if (nf10_cpu) {{
++                if (nf10_match(cache,{group},reg_idx,count,data) ||
++                    nf10_constants(_self,cache,{group},reg_idx,count,data)) return D3D_OK;
++            }} else
++#endif
++            if (nf4_const_hit(cache,{group},reg_idx,count,data)) return D3D_OK;
++            memset(&_p, 0, sizeof(_p));
++            _p.self = _self->hdr.native;
++            _p.reg_idx = (uint32_t)reg_idx;
++            _p.data = (uint32_t)(ULONG_PTR)data;
++            _p.count = (uint32_t)count;
++            if (nf6_route(_self, D3D9OP_{name}, &_p, sizeof(_p), 20, {limit}, 1)) {{
++                nf4_failure(cache);
++                return E_FAIL;
++            }}
++            if ((HRESULT)_p.ret==D3D_OK) {{
++                nf4_const_commit(cache,{group},reg_idx,count,data);
++            }} else nf4_failure(cache);
++            return (HRESULT)_p.ret;
++        }} else if (count) {{
++            /* Arbitrary writes can overlap the hot part of a mixed-VP file. */
++            nf4_clear(cache);
++        }}
++    }}
++#endif"""
++        fast = f"""\
++    int handled=nf12_queue((struct d3d9shim_device *)iface,{opcode}u,reg_idx,count,data);
++    if (__builtin_expect(handled!=0,1)) return handled>0?D3D_OK:E_FAIL;"""
++    _splice(name, body, "    struct d3d9shim_device *_dev = d3d9shim_device_of(&_self->hdr);", cached)
++    guard = "#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)"
++    return [
++        guard, f"#define {symbol} {slow}", "__attribute__((noinline,used))", "#endif",
++        signature, "{", *body, "}",
++        guard, f"#undef {symbol}", signature, "{", fast,
++        f"    __attribute__((musttail)) return {slow}({args});",
++        "}", "#endif",
++    ]
++
++
++_STREAM_BEGIN = """\
++    struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
++    struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
++    if (nf && _dev->multithreaded) d3d9shim_lock(_dev);"""
++
++# stream holds the success path under the optional device lock.
++# call replaces only the opening condition of the native error path.
++# finish runs after output unpacking and the optional device unlock.
++_CLEAR_CACHE = """\
++    struct nf4_cache *cache=nf4_any(_dev);
++    if (cache) nf4_clear(cache);"""
++_DISABLE_CACHE = '        if (cache) { nf4_failure(cache); cache->enabled=0; }'
++_SHADOW_CACHE = '    if (SUCCEEDED((HRESULT)_p.ret) && (!nf4_any(_dev) || cache))'
++_SHADOW_STREAM = '    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording))'
++_COMMIT_BINDING = """\
++    if (cache) {
++        if ((HRESULT)_p.ret!=D3D_OK) nf4_failure(cache);
++        else if (bit) cache->bind_known|=bit;
++    }"""
++_SHADOW_STREAM_CACHE = '    if (SUCCEEDED((HRESULT)_p.ret) && (!nf || !nf->recording) && (!nf4_any(_dev) || cache))'
++_LOCK_TIMER = '    int64_t nf_start=nf4_lock_start(_dev);'
++_NOTE_UNLOCK = '            if (D3D9SHIM_IMPL(_self)->nf_locks) --D3D9SHIM_IMPL(_self)->nf_locks;'
++
++_HOOKS = {
++    "Device9Ex_CreateTexture": dict(
++        finish="""\
++    if ((HRESULT)_p.ret==D3D_OK && texture && *texture && !shared_handle)
++        nf5_init(&D3D9SHIM_IMPL(*texture)->nf_t,nf5_get(_dev),width,height,levels,usage,format,pool);""",
++    ),
++    "Device9Ex_CreateVertexBuffer": dict(
++        finish="""\
++    if (SUCCEEDED((HRESULT)_p.ret) && buffer && *buffer && !_p.shared_handle &&
++            d3d9shim_extra(_dev) && d3d9shim_extra(_dev)->nf_s.mode) {
++        struct d3d9shim_impl *obj=D3D9SHIM_IMPL(*buffer);
++        obj->nf_size=_p.size;
++        obj->nf_format=0;
++    }""",
++    ),
++    "Device9Ex_CreateIndexBuffer": dict(
++        finish="""\
++    if (SUCCEEDED((HRESULT)_p.ret) && buffer && *buffer && !_p.shared_handle &&
++            d3d9shim_extra(_dev) && d3d9shim_extra(_dev)->nf_s.mode) {
++        struct d3d9shim_impl *obj=D3D9SHIM_IMPL(*buffer);
++        obj->nf_size=_p.size;
++        obj->nf_format=_p.format;
++    }""",
++    ),
++    "Device9Ex_BeginStateBlock": dict(
++        pre_flush=_CLEAR_CACHE,
++        pre_call_error=_DISABLE_CACHE,
++        stream='            nf->recording=1;',
++        finish='    if (cache && SUCCEEDED((HRESULT)_p.ret)) cache->recording=1;',
++    ),
++    "Device9Ex_EndStateBlock": dict(
++        pre_flush=_CLEAR_CACHE,
++        pre_call_error=_DISABLE_CACHE,
++        stream='            nf->recording=0;',
++        finish='    if (cache && SUCCEEDED((HRESULT)_p.ret)) cache->recording=0;',
++    ),
++    "Device9Ex_SetTexture": dict(
++        pre_flush="""\
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=nf4_slot(stage);
++    uint32_t bit=cache && (nf_key<20)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_TEX,(cache->tex_known&bit) && ((_dev->textures[nf_key]==(struct d3d9shim_object *)texture))))
++        return D3D_OK;""",
++        call="""\
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetTexture, &_p, sizeof(_p), 20, 0, stage<16 && d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)texture))) {
++        if (cache) nf4_failure(cache);""",
++        shadow=_SHADOW_CACHE,
++        finish="""\
++    if (cache) {
++        if ((HRESULT)_p.ret!=D3D_OK) nf4_failure(cache);
++        else if (bit) cache->tex_known|=bit;
++    }""",
++    ),
++    "Device9Ex_DrawPrimitive": dict(
++        call="""\
++    if (nf && nf_stream_draw(_dev,nf,_p.primitive_type,_p.primitive_count,_p.start_vertex,0,0,&_hr)) {
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++        if (FAILED(_hr) || !nf->mode) {
++            struct nf4_cache *cache=nf4_any(_dev);
++            if (cache) nf4_failure(cache);
++        }
++        return _hr;
++    }
++    if (nf && !nf->mode) {
++        struct nf4_cache *cache=nf4_any(_dev);
++        if (cache) nf4_failure(cache);
++    }
++    if (nf6_route(_self, D3D9OP_Device9Ex_DrawPrimitive, &_p, sizeof(_p), 20, 1, 1)) {""",
++        stream='            if (_p.primitive_count) nf_original_draw(_dev,nf);',
++    ),
++    "Device9Ex_DrawIndexedPrimitive": dict(
++        call="""\
++    if (nf && _p.vertex_count && nf_stream_draw(_dev,nf,_p.primitive_type,_p.primitive_count,(int32_t)_p.base_vertex_idx,_p.start_idx,1,&_hr)) {
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++        if (FAILED(_hr) || !nf->mode) {
++            struct nf4_cache *cache=nf4_any(_dev);
++            if (cache) nf4_failure(cache);
++        }
++        return _hr;
++    }
++    if (nf && !nf->mode) {
++        struct nf4_cache *cache=nf4_any(_dev);
++        if (cache) nf4_failure(cache);
++    }
++    unsigned kind9=nf9_can_draw(_self,nf,&_p) ? NF9_KIND : 1;
++    if (nf6_route(_self, D3D9OP_Device9Ex_DrawIndexedPrimitive, &_p, sizeof(_p), 32, kind9, 1)) {""",
++        stream='            if (_p.primitive_count && _p.vertex_count) nf_original_draw(_dev,nf);',
++    ),
++    "Device9Ex_DrawPrimitiveUP": dict(
++        pre_flush="""\
++    struct nf4_cache *cache=nf4_any(_dev);
++    if (cache) cache->bind_known&=~1u;""",
++        pre_call='    if (nf) nf->known&=~NF_VERTEX_KNOWN;',
++        stream='            nf->known&=~NF_VERTEX_KNOWN;',
++    ),
++    "Device9Ex_DrawIndexedPrimitiveUP": dict(
++        pre_flush="""\
++    struct nf4_cache *cache=nf4_any(_dev);
++    if (cache) cache->bind_known&=~(1u|(1u<<NF4_IB));""",
++        pre_call='    if (nf) nf->known&=~(NF_VERTEX_KNOWN|NF_INDEX_KNOWN);',
++        stream='            nf->known&=~(NF_VERTEX_KNOWN|NF_INDEX_KNOWN);',
++    ),
++    "Device9Ex_CreateVertexDeclaration": dict(
++        finish="""\
++    if (SUCCEEDED((HRESULT)_p.ret) && declaration && *declaration &&
++            d3d9shim_extra(_dev) && d3d9shim_extra(_dev)->nf_s.mode)
++        D3D9SHIM_IMPL(*declaration)->nf_extent=nf_decl_width(elements);""",
++    ),
++    "Device9Ex_SetVertexDeclaration": dict(
++        call='    if (nf6_route(_self, D3D9OP_Device9Ex_SetVertexDeclaration, &_p, sizeof(_p), 16, 0, d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)declaration))) {',
++        shadow=_SHADOW_STREAM,
++        stream='            if (!nf->recording) { nf->fvf_width=0; nf->known|=NF_DECL_KNOWN; }',
++    ),
++    "Device9Ex_SetFVF": dict(
++        shadow=_SHADOW_STREAM,
++        stream='            if (!nf->recording) { nf->fvf_width=nf_fvf_width(_p.fvf); nf->known|=NF_DECL_KNOWN; }',
++    ),
++    "Device9Ex_SetVertexShader": dict(
++        pre_flush="""\
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=NF4_VERTEX_SHADER;
++    uint32_t bit=cache && (1)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_SHADER,(cache->bind_known&bit) && ((_dev->vertex_shader==(struct d3d9shim_object *)shader))))
++        return D3D_OK;""",
++        call="""\
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetVertexShader, &_p, sizeof(_p), 16, 0, d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)shader))) {
++        if (cache) nf4_failure(cache);""",
++        shadow=_SHADOW_CACHE,
++        finish=_COMMIT_BINDING,
++    ),
++    "Device9Ex_SetStreamSource": dict(
++        pre_flush="""\
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=stream_idx;
++    uint32_t bit=cache && (nf_key<16)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_BUFFER,(cache->bind_known&bit) && (buffer && _dev->stream_buffers[nf_key]==(struct d3d9shim_object *)buffer && _dev->stream_offsets[nf_key]==offset && _dev->stream_strides[nf_key]==stride)))
++        return D3D_OK;""",
++        call="""\
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetStreamSource, &_p, sizeof(_p), 28, 0, stream_idx<16 && d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)buffer))) {
++        if (cache) nf4_failure(cache);""",
++        shadow=_SHADOW_STREAM_CACHE,
++        stream='            if (!nf->recording && !_p.stream_idx) nf->known|=NF_VERTEX_KNOWN;',
++        finish=_COMMIT_BINDING,
++    ),
++    "Device9Ex_SetStreamSourceFreq": dict(
++        stream='            nf_frequency(nf,_p.stream_idx,_p.frequency);',
++    ),
++    "Device9Ex_SetIndices": dict(
++        pre_flush="""\
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=NF4_IB;
++    uint32_t bit=cache && (1)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_BUFFER,(cache->bind_known&bit) && ((_dev->index_buffer==(struct d3d9shim_object *)buffer))))
++        return D3D_OK;""",
++        call="""\
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetIndices, &_p, sizeof(_p), 16, 0, d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)buffer))) {
++        if (cache) nf4_failure(cache);""",
++        shadow=_SHADOW_STREAM_CACHE,
++        stream='            if (!nf->recording) nf->known|=NF_INDEX_KNOWN;',
++        finish=_COMMIT_BINDING,
++    ),
++    "Device9Ex_SetPixelShader": dict(
++        pre_flush="""\
++    struct nf4_cache *cache=nf4_active(_dev);
++    unsigned nf_key=NF4_PIXEL_SHADER;
++    uint32_t bit=cache && (1)?(1u<<nf_key):0;
++    if (bit && nf4_hit(cache,NF4_SHADER,(cache->bind_known&bit) && ((_dev->pixel_shader==(struct d3d9shim_object *)shader))))
++        return D3D_OK;""",
++        call="""\
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetPixelShader, &_p, sizeof(_p), 16, 0, d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)shader))) {
++        if (cache) nf4_failure(cache);""",
++        shadow=_SHADOW_CACHE,
++        finish=_COMMIT_BINDING,
++    ),
++    "Surface9_LockRect": dict(
++        pre_call=_LOCK_TIMER,
++        finish='    if (nf_start) nf4_lock_end(_dev,nf_start,1,_p.flags,!_p.rect);',
++    ),
++    "Texture9_LockRect": dict(
++        pre_call=_LOCK_TIMER,
++        finish="""\
++    struct d3d9shim_device_extra *nx=_dev?D3D9SHIM_IMPL(_dev)->extra:NULL;
++    unsigned slow_before=nx?nx->nf_cache.locks.slow:0;
++    if (nf_start) nf4_lock_end(_dev,nf_start,0,_p.flags,!_p.rect);
++    if ((HRESULT)_p.ret==D3D_OK && nx && nx->nf_m.enabled)
++        nf5_locked(&D3D9SHIM_IMPL(_self)->nf_t,&nx->nf_m,level,flags,rect==NULL,
++                   nx->nf_cache.locks.slow!=slow_before);""",
++    ),
++    "Texture9_UnlockRect": dict(
++        call='    if (nf5_unlock(&D3D9SHIM_IMPL(_self)->nf_t,nf5_get(_dev),&_p)) {',
++    ),
++    "CubeTexture9_LockRect": dict(
++        pre_call=_LOCK_TIMER,
++        finish='    if (nf_start) nf4_lock_end(_dev,nf_start,2,_p.flags,!_p.rect);',
++    ),
++    "VertexBuffer9_Lock": dict(
++        pre_call="""\
++    if (nf && !_dev->multithreaded && !nf->busy && !nf->recording &&
++        nf11_reuse(_dev,D3D9SHIM_IMPL(_self),_p.self,_p.OffsetToLock,_p.SizeToLock,_p.Flags)) {
++        uint32_t data=D3D9SHIM_IMPL(_self)->nf_base + _p.OffsetToLock;
++        *ppbData=(void *)(ULONG_PTR)data;
++        nf_note_lock(D3D9SHIM_IMPL(_self),data,_p.OffsetToLock);
++        return D3D_OK;
++    }""",
++        stream="""\
++            nf_note_lock(D3D9SHIM_IMPL(_self),_p.ppbData,_p.OffsetToLock);
++            if (!_dev->multithreaded && !nf->busy && !nf->recording && _p.ret==D3D_OK)
++                nf11_note(_dev,D3D9SHIM_IMPL(_self),_p.self,_p.OffsetToLock,_p.SizeToLock,_p.Flags);""",
++    ),
++    "VertexBuffer9_Unlock": dict(
++        pre_call="""\
++    if (nf && !_dev->multithreaded && !nf->busy && !nf->recording &&
++        nf11_defer(_dev,D3D9SHIM_IMPL(_self),_p.self)) {
++        --D3D9SHIM_IMPL(_self)->nf_locks;
++        return D3D_OK;
++    }""",
++        stream=_NOTE_UNLOCK,
++    ),
++    "IndexBuffer9_Lock": dict(
++        stream='            nf_note_lock(D3D9SHIM_IMPL(_self),_p.ppbData,_p.OffsetToLock);',
++    ),
++    "IndexBuffer9_Unlock": dict(
++        stream=_NOTE_UNLOCK,
++    ),
++    "StateBlock9_Apply": dict(
++        pre_flush=_CLEAR_CACHE,
++        pre_call_error=_DISABLE_CACHE,
++        stream='            nf->known=nf->fvf_width=0; nf->freq_bad=nf->freq_seen;',
++    ),
++}
++
++
++def _ordinary(name, body, *, pre_flush=None, pre_call=None, call=None,
++              pre_call_error=None, shadow=None, stream=None, finish=None):
++    if pre_flush:
++        _splice(name, body, "    _hr = d3d9shim_flush(_dev);", pre_flush)
++    native = f"    if (d3d9shim_native_call(D3D9OP_{name}, &_p, sizeof(_p))) {{"
++    if stream:
++        _splice(name, body, native, _STREAM_BEGIN)
++        _splice(name, body, "        return E_FAIL;",
++                "        if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);")
++    if pre_call:
++        _splice(name, body, native, pre_call)
++    if call or pre_call_error:
++        _splice(name, body, native, call or (native + "\n" + pre_call_error), replace=True)
++    if shadow:
++        _splice(name, body, "    if (SUCCEEDED((HRESULT)_p.ret))", shadow, replace=True)
++    ret = "    return (HRESULT)_p.ret;"
++    if stream:
++        _splice(name, body, ret, f"""\
++    if (nf) {{
++        if (SUCCEEDED((HRESULT)_p.ret)) {{
++{stream}
++        }}
++        if (_dev->multithreaded) d3d9shim_unlock(_dev);
++    }}""")
++    if finish:
++        _splice(name, body, ret, finish)
++
++
++def emit_guest(name, opcode, signature, body):
++    if name in _SCALARS or name in _CONSTANTS:
++        return _setter(name, opcode, signature, body)
++    if name in _HOOKS:
++        _ordinary(name, body, **_HOOKS[name])
++    return [signature, "{", *body, "}"]

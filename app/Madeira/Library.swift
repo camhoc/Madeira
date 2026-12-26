@@ -1036,6 +1036,7 @@ final class LibraryModel: ObservableObject {
     /// Close Madeira is offered if the session is still up `forceCloseAfter` seconds later.
     @Published var dockGameEnded = false
     private var dockGameEndedAt: Date?
+    private var patchQuitRequested = false
     private var quitRequestedAt: Date?
     @Published var launching = false
     @Published var overlayFields = ["FPS", "Frame time", "RAM", "Battery"]
@@ -1101,7 +1102,11 @@ final class LibraryModel: ObservableObject {
             do {
                 let doc = try JSONDecoder().decode(Document.self, from: Data(contentsOf: file))
                 guard doc.version == 1 else { throw LibraryError.message("This library uses a newer format.") }
-                entries = doc.entries
+                let cleaned = doc.entries.filter { !GamePatchCore.isPatchRelativePath($0.relativePath) }
+                entries = cleaned
+                if cleaned.count != doc.entries.count {
+                    persist(cleaned)
+                }
             } catch {
                 readOnly = true
                 self.error = "Library could not be opened. The original file was preserved. " + error.localizedDescription
@@ -1153,6 +1158,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func save(_ entry: LibraryEntry, metadata: Bool = false) {
+        guard !GamePatchRunner.isPatchEntry(entry) else { return }
         guard !readOnly else { error = "The library file could not be read. Preserve or repair it before making changes."; return }
         var next = entries
         var entry = entry
@@ -1707,6 +1713,7 @@ final class LibraryModel: ObservableObject {
         wine_exit_status_reset()
         JITPoolMeter.reset(); smallPoolNoted = false
         quitRequested = false
+        patchQuitRequested = false
  quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil
         LibraryController.shared.configure(enabled: enabled, ownsInput: false)
         Self.sessionsThisRun += 1
@@ -1787,6 +1794,14 @@ final class LibraryModel: ObservableObject {
             sawProcess = true
             if sessionMessage == "Starting…" { sessionMessage = "" }
         } else if sawProcess && wineserver_is_running() == 0 { finish() }
+        if let entry = activeEntry, GamePatchRunner.isPatchEntry(entry),
+           !patchQuitRequested, GamePatchRunner.hasFinishedMarker(entryID: entry.id) {
+            patchQuitRequested = true
+            quitRequestedAt = Date()
+            LogStore.shared.log("[game-patch] installer exited; closing session and returning to library")
+            sessionMessage = L("Patch finished. Returning to the library…")
+            winios_close_desktop()
+        }
         if current != nil, !forceCloseOffered, let asked = quitRequestedAt,
            Date().timeIntervalSince(asked) > Self.forceCloseAfter {
             forceCloseOffered = true
@@ -1920,7 +1935,19 @@ final class LibraryModel: ObservableObject {
         controls.controls = savedControls; controls.visible = savedVisible; controls.sizeScale = savedSize
         GestureZonesModel.shared.selected = nil; GestureZonesModel.shared.zones = savedZones
         if ControlPresetsModel.enabled { controls.layoutID = savedLayout }
+        let finishedEntry = activeEntry
         current = nil; activeEntry = nil; menu = false; sessionMessage = ""
+        if let finishedEntry {
+            let entryID = finishedEntry.id
+            let isPatch = GamePatchRunner.isPatchEntry(finishedEntry)
+            if isPatch, entries.contains(where: { $0.id == entryID }) {
+                remove(entryID)
+            }
+            Task { @MainActor in
+                _ = GamePatchRunner.sessionFinished(entryID: entryID)
+            }
+        }
+        patchQuitRequested = false
         quitRequestedAt = nil; forceCloseOffered = false; dockGameEnded = false; dockGameEndedAt = nil
         displayMode = .fit
         LogStore.shared.setDisplayActive(true)
@@ -3946,6 +3973,7 @@ struct LibraryDetail: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var model = LibraryModel.shared
     @State private var importCover = false
+    @State private var pickedPatch: PickedPatchRequest?
     /// madeira-bcd: this game's own switches as the fork stores them (reloadBCD).
     @State private var bcd = BCDGameValues()
     @State private var findCover = false
@@ -4544,6 +4572,9 @@ struct LibraryDetail: View {
                         }
                     }
                 }
+                GamePatchSection(entry: entry) { url in
+                    pickedPatch = PickedPatchRequest(sourceURL: url)
+                }
                 // madeira-bcd: always last, for every entry, the Desktop too (GameRecommendationsApply.swift).
                 Section {
                     Button("Share Setup", systemImage: "square.and.arrow.up") { model.save(entry); shareSetup = true }
@@ -4606,6 +4637,13 @@ struct LibraryDetail: View {
             Button("OK", role: .cancel) {}
         } message: { Text(setupError ?? "") }
         .sheet(isPresented: $findCover) { SteamSearchView(query: entry.title) { match in entry.steamID = match.id; entry.title = match.name; entry.coverFile = nil } }
+        .sheet(item: $pickedPatch) { request in
+            GamePatchSheet(entry: entry, initialFile: request.sourceURL) { patchEntry in
+                model.save(entry)
+                play(patchEntry)
+                dismiss()
+            }
+        }
         .fileImporter(isPresented: $importCover, allowedContentTypes: [.image]) { result in
             do {
                 let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -4626,7 +4664,7 @@ struct LibraryDetail: View {
         }
         .onDisappear { if !leaving { model.save(entry) } }
         .onReceive(LibraryController.shared.commands) { command in
-            guard !leaving, !findCover, !importCover, !remove, !confirmReset else { return }
+            guard !leaving, !findCover, !importCover, pickedPatch == nil, !remove, !confirmReset else { return }
             if command == "back" {
                 if path.isEmpty { model.save(entry); dismiss() } else { path.removeLast() }
             }

@@ -4,10 +4,6 @@ name: Check Nyxian kit
 # (Swift 6.3 and the iOS 26.5 SDK, from Xcode 26.5), so errors Nyxian hides show up here.
 
 on:
-  pull_request:
-    paths:
-      - 'tools/nyxian/**'
-      - '.github/workflows/nyxian-kit-check.yml'
   workflow_dispatch:
     inputs:
       run_id:

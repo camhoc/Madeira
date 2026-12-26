@@ -1,9 +1,7 @@
 name: Build IPA
 
+# By hand only on camhoc/Madeira: the real builds run on willfaust/Madeira.
 on:
-  push:
-    branches: [main, 'codex/pr-build-*']
-  pull_request:
   workflow_dispatch:
     inputs:
       nyxian_kit:

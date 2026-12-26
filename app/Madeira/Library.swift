@@ -182,6 +182,12 @@ struct LibraryEntry: Codable, Identifiable {
     var bits: Int
     /// A user-chosen cover in Documents/madeira-art/.
     var coverFile: String?
+    /// A user-chosen wide hero / backdrop image in Documents/madeira-art/ (SteamGridDB).
+    var heroFile: String?
+    /// A user-chosen transparent title logo in Documents/madeira-art/ (SteamGridDB).
+    var logoFile: String?
+    /// Whether any custom artwork slot (cover, hero, or logo) is set.
+    var hasCustomArtwork: Bool { coverFile != nil || heroFile != nil || logoFile != nil }
     /// The Steam store app this game was matched to (Game details › Find on
     /// Steam). Only its public artwork is used: the library cover and the
     /// starting screen's background, when no cover file is chosen.
@@ -981,6 +987,84 @@ final class LibraryModel: ObservableObject {
     private static let driveLock = NSLock()
     @Published var enabled = false
     @Published var entries: [LibraryEntry] = []
+    /// Incremented whenever custom artwork (cover, hero, logo) is written or cleared so views refresh immediately.
+    @Published var artRevision = 0
+    /// Directory storing custom per-game covers, heroes, and logos (`Documents/madeira-art/`).
+    static var artDirectory: URL { documents.appendingPathComponent("madeira-art", isDirectory: true) }
+    /// Resolves a stored artwork leaf filename inside `Documents/madeira-art/`.
+    static func artFileURL(named name: String) -> URL {
+        artDirectory.appendingPathComponent(URL(fileURLWithPath: name, isDirectory: false).lastPathComponent, isDirectory: false)
+    }
+    /// Saves normalized custom artwork data (cover/hero/logo) for an entry, invalidates caches, deletes orphaned files, and saves the library.
+    @MainActor
+    @discardableResult
+    func applyCustomArtwork(_ data: Data, kind: SGDBAssetKind, assetID: Int, to entry: inout LibraryEntry) throws -> String {
+        let dir = Self.artDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let leaf = "\(entry.id.uuidString)-sgdb-\(kind.rawValue)-\(assetID).\(kind.fileExtension)"
+        try data.write(to: dir.appendingPathComponent(leaf, isDirectory: false), options: .atomic)
+
+        let previous: String?
+        switch kind {
+        case .grid:
+            previous = entry.coverFile
+            entry.coverFile = leaf
+        case .hero:
+            previous = entry.heroFile
+            entry.heroFile = leaf
+        case .logo:
+            previous = entry.logoFile
+            entry.logoFile = leaf
+        }
+
+        LibraryCoverCache.Source.coverFileChanged(named: leaf)
+        if let previous, previous != leaf {
+            LibraryCoverCache.Source.coverFileChanged(named: previous)
+            deleteArtFileIfUnused(previous, ignoring: entry.id)
+        }
+        save(entry)
+        artRevision += 1
+        return leaf
+    }
+    /// Clears one custom artwork slot (or all slots when `kind == nil`), deletes orphaned files, invalidates caches, and saves the library.
+    @MainActor
+    func clearCustomArtwork(kind: SGDBAssetKind?, from entry: inout LibraryEntry) {
+        var removed: [String] = []
+        if kind == nil || kind == .grid, let old = entry.coverFile {
+            entry.coverFile = nil
+            removed.append(old)
+        }
+        if kind == nil || kind == .hero, let old = entry.heroFile {
+            entry.heroFile = nil
+            removed.append(old)
+        }
+        if kind == nil || kind == .logo, let old = entry.logoFile {
+            entry.logoFile = nil
+            removed.append(old)
+        }
+        guard !removed.isEmpty else { return }
+        for name in removed {
+            LibraryCoverCache.Source.coverFileChanged(named: name)
+            deleteArtFileIfUnused(name, ignoring: entry.id)
+        }
+        save(entry)
+        artRevision += 1
+    }
+    private func deleteArtFileIfUnused(_ name: String, ignoring id: UUID) {
+        let leaf = URL(fileURLWithPath: name, isDirectory: false).lastPathComponent
+        let stillUsed = entries.contains { other in
+            other.id != id && (
+                other.coverFile.map { URL(fileURLWithPath: $0, isDirectory: false).lastPathComponent == leaf } == true ||
+                other.heroFile.map { URL(fileURLWithPath: $0, isDirectory: false).lastPathComponent == leaf } == true ||
+                other.logoFile.map { URL(fileURLWithPath: $0, isDirectory: false).lastPathComponent == leaf } == true
+            )
+        }
+        guard !stillUsed else { return }
+        let file = Self.artFileURL(named: leaf)
+        if FileManager.default.fileExists(atPath: file.path) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
     /// The library document's change counter and the last changes (newest last). `persist` is the only writer.
     private(set) var revision = 0
     private var publicationLog: [LibraryPublication] = []
@@ -2365,8 +2449,12 @@ struct LibraryArtwork: View {
         ZStack {
             Color(uiColor: .secondarySystemFill)
             Image(systemName: entry.desktop == true ? "desktopcomputer" : "gamecontroller.fill").font(.largeTitle).foregroundStyle(.secondary)
-            if let name = entry.coverFile,
-               let image = UIImage(contentsOfFile: LibraryModel.documents.appendingPathComponent("madeira-art/" + URL(fileURLWithPath: name).lastPathComponent).path) {
+            if backdrop, let hero = entry.heroFile,
+               let image = UIImage(contentsOfFile: LibraryModel.artFileURL(named: hero).path) {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center).clipped()
+            } else if let name = entry.coverFile,
+               let image = UIImage(contentsOfFile: LibraryModel.artFileURL(named: name).path) {
                 Image(uiImage: image).resizable().scaledToFill()
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center).clipped()
             } else if let id = entry.steamID ?? entry.steamAppID {   // a store match, else the Steam game itself
@@ -3568,6 +3656,9 @@ struct LibraryView: View {
                     Text("Flowing chrome on the bars and the Desktop button. Off, they use the system's Liquid Glass.")
                 }
             }
+            if SteamGridDBSettings.enabled, settingsShow("steamgriddb", "artwork", "cover", "hero", "logo", "api key") {
+                SteamGridDBSettingsPage()
+            }
             if settingsShow("appearance", "grid", "library", "new", "zoom", "pinch", "haptics", "cards") {
                 Section {
                     Toggle("New library grid", isOn: $zoomableGrid)
@@ -3946,6 +4037,8 @@ struct LibraryDetail: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var model = LibraryModel.shared
     @State private var importCover = false
+    @State private var openSteamGridDB = false
+    @State private var artRevision = 0
     /// madeira-bcd: this game's own switches as the fork stores them (reloadBCD).
     @State private var bcd = BCDGameValues()
     @State private var findCover = false
@@ -4089,7 +4182,7 @@ struct LibraryDetail: View {
     }
     /// A Steam game without a chosen cover shows Steam's store artwork.
     @ViewBuilder private func artwork(backdrop: Bool) -> some View {
-        if let appID = entry.steamAppID, entry.coverFile == nil {
+        if !backdrop, let appID = entry.steamAppID, entry.coverFile == nil {
             SteamGameArtwork(appID: appID)
         } else {
             LibraryArtwork(entry: entry, backdrop: backdrop)
@@ -4419,8 +4512,22 @@ struct LibraryDetail: View {
         if entry.desktop != true { Section("Library details") {
             TextField("Title", text: $entry.title)
             Button("Find on Steam", systemImage: "magnifyingglass") { findCover = true }
+            if SteamGridDBSettings.enabled {
+                Button("SteamGridDB Artwork", systemImage: "photo.on.rectangle.angled") { openSteamGridDB = true }
+            }
             Button("Choose cover image", systemImage: "photo") { importCover = true }
-            if entry.coverFile != nil { Button((entry.steamAppID ?? entry.steamID) != nil ? L("Use Steam artwork") : L("Remove cover image")) { entry.coverFile = nil } }
+            if entry.coverFile != nil {
+                Button((entry.steamAppID ?? entry.steamID) != nil ? L("Use Steam artwork") : L("Remove cover image")) {
+                    LibraryModel.shared.clearCustomArtwork(kind: .grid, from: &entry)
+                    artRevision += 1
+                }
+            }
+            if entry.hasCustomArtwork {
+                Button("Reset Custom Artwork", role: .destructive) {
+                    LibraryModel.shared.clearCustomArtwork(kind: nil, from: &entry)
+                    artRevision += 1
+                }
+            }
         } }
         // A link that starts this game from a Home Screen icon (SavesAndShortcuts.swift).
         if entry.desktop != true {
@@ -4478,8 +4585,11 @@ struct LibraryDetail: View {
                 Section {
                     HStack(spacing: 20) {
                         artwork(backdrop: false).frame(width: 120, height: 180).clipShape(RoundedRectangle(cornerRadius: 14))
+                            .id("cover-\(entry.coverFile ?? "")-\(artRevision)")
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(entry.title).font(.title2.bold())
+                            LibraryLogoView(entry: entry, maxHeight: 56, maxWidth: 220) {
+                                Text(entry.title).font(.title2.bold())
+                            }
                             LibraryBadges(entry: entry)
                             if let appID = entry.steamAppID, let summary = SteamOwnedLibrary.shared.playtime[appID]?.summary {
                                 Text(summary).font(.subheadline).foregroundStyle(.secondary)
@@ -4507,6 +4617,7 @@ struct LibraryDetail: View {
                     }.padding(.vertical, 24)
                         .listRowBackground(
                             artwork(backdrop: true).blur(radius: 4)
+                                .id("hero-\(entry.heroFile ?? "")-\(entry.coverFile ?? "")-\(artRevision)")
                                 .overlay(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.48))
                                 .overlay(alignment: .bottom) {
                                     LinearGradient(colors: [.clear, Color(uiColor: .secondarySystemGroupedBackground)], startPoint: .top, endPoint: .bottom).frame(height: 70)
@@ -4544,6 +4655,14 @@ struct LibraryDetail: View {
                         }
                     }
                 }
+                SteamGridDBGameSection(
+                    entry: $entry,
+                    openPicker: { openSteamGridDB = true },
+                    onResetAll: {
+                        LibraryModel.shared.clearCustomArtwork(kind: nil, from: &entry)
+                        artRevision += 1
+                    }
+                )
                 // madeira-bcd: always last, for every entry, the Desktop too (GameRecommendationsApply.swift).
                 Section {
                     Button("Share Setup", systemImage: "square.and.arrow.up") { model.save(entry); shareSetup = true }
@@ -4605,7 +4724,17 @@ struct LibraryDetail: View {
         .alert("Shared setup", isPresented: Binding(get: { setupError != nil }, set: { if !$0 { setupError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(setupError ?? "") }
-        .sheet(isPresented: $findCover) { SteamSearchView(query: entry.title) { match in entry.steamID = match.id; entry.title = match.name; entry.coverFile = nil } }
+        .sheet(isPresented: $findCover) { SteamSearchView(query: entry.title) { match in
+            entry.steamID = match.id
+            entry.title = match.name
+            LibraryModel.shared.clearCustomArtwork(kind: .grid, from: &entry)
+            artRevision += 1
+        } }
+        .sheet(isPresented: $openSteamGridDB) {
+            SteamGridDBPickerSheet(entry: $entry) {
+                artRevision += 1
+            }
+        }
         .fileImporter(isPresented: $importCover, allowedContentTypes: [.image]) { result in
             do {
                 let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -4626,7 +4755,7 @@ struct LibraryDetail: View {
         }
         .onDisappear { if !leaving { model.save(entry) } }
         .onReceive(LibraryController.shared.commands) { command in
-            guard !leaving, !findCover, !importCover, !remove, !confirmReset else { return }
+            guard !leaving, !findCover, !importCover, !openSteamGridDB, !remove, !confirmReset else { return }
             if command == "back" {
                 if path.isEmpty { model.save(entry); dismiss() } else { path.removeLast() }
             }

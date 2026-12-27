@@ -6,7 +6,7 @@ With FlekStore you don't need to refresh every 7 days: it lasts a year.
 
 **First-timer guides:** [Madeira guides](docs/guides/README.md)
 
-**Support me:** [Buy Me a Coffee](https://buymeacoffee.com/camhawk)
+**Support me:** [Ko-fi](https://ko-fi.com/camhoc)
 
 ---
 

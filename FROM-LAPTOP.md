@@ -1961,3 +1961,8 @@ Status: DONE
 ## 2026-12-29T08:27Z from laptop — nightly apply-all
 Status: DONE
 176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-29.
+
+
+## 2026-12-30T08:28Z from laptop — nightly apply-all
+Status: DONE
+176/199 patches apply in sequence; rejects in: oversize-reserve-min-mb. Swift typecheck: 0 new error(s). Host tests newly failing vs clean 0.2.180: 1. Since last night: new failing tests none, fixed none; rejects added none. Details: ~/madeira-laptop-tools/work/nightly/2026-12-30.

@@ -1,0 +1,427 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index b2df2f7382fbcafe2f46bad836a2db7de436f13f..8a6a4eb53e38a396ee4398b197e9dab4c314ef04 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -106,6 +106,8 @@ unsigned nf10_modes(void)
+ {
+     if (!nf_is_game()) return 0;
+     return 4u | (nf_option("MADEIRA_NFSW_CPU10") ? 1u : 0u)
++              | (nf_option("MADEIRA_NFSW_MEASURE12") ? 16u : 0u)
++              | (nf_option("MADEIRA_NFSW_ARM12") ? 8u : 0u)
+               | (nf_option("MADEIRA_NFSW_TEX10") ? 2u : 0u);
+ }
+ static int64_t nf_now(void)
+@@ -133,6 +135,7 @@ static void nf_report(const void *chain, int64_t start, int64_t end, int64_t syn
+     int64_t dt=end-w.last;
+     ready=nf_push(&w,hz,start,end,sync,wait);
+     struct d3d9shim_device *d=(struct d3d9shim_device *)chain;
++    nf12_frame(d,ready,w.n,hz);
+     struct d3d9shim_device_extra *ex=d3d9shim_extra(d);
+     if (ex && !d->multithreaded && ex->nf_cache.enabled) {
+         struct nf10_times *u=&ex->nf_times;
+diff --git a/src/d3d9shim/d3d9shim_main.c b/src/d3d9shim/d3d9shim_main.c
+index ee0b455000c6859ffe39275d4af03574fb0f9bf2..a95734b85c5c770dc921b4e5ce6e66d71be0f023 100644
+--- a/src/d3d9shim/d3d9shim_main.c
++++ b/src/d3d9shim/d3d9shim_main.c
+@@ -203,12 +203,16 @@ extern LONG WINAPI __wine_init_unix_call(void);
+ 
+ /* Set once on transport initialization, before handing out a device. */
+ __attribute__((used)) int nf10_cpu;
++__attribute__((used)) int nf12_arm;
++int nf12_measure;
++#include "nf12_wire.h"
+ #define NF10_QUERY 0x41514e4644423031ull
+ #define NF10_ACK   0x41414e4644423031ull
+ #define NF11_VB 1
+ #include "nf6_guest.h"
+ #include "nf8_guest.h"
+ #include "nf9_guest.h"
++#include "nf12_guest.h"
+ #define NF10_APPEND
+ #include "nf10_const.h"
+ #undef NF10_APPEND
+@@ -241,7 +245,9 @@ d3d9shim_transport_init(void)
+     memset(&params, 0, sizeof(params));
+     params.api_hash = D3D9SHIM_API_HASH;
+     unsigned modes=nf10_modes();
++    nf12_measure=(modes&16u)!=0;
+     params.native_hash = (modes&2) ? NF10_QUERY : NF9_QUERY;
++    if ((modes&15u)==15u) params.native_hash=NF12_QUERY;
+     params.api_version = D3D9SHIM_API_VERSION;
+     params.ptr_size = (uint32_t)sizeof(void *);
+     params.op_count = D3D9SHIM_OP_COUNT;
+@@ -263,9 +269,11 @@ d3d9shim_transport_init(void)
+         transport_state = -1;
+         return 0;
+     }
+-    unsigned retained=(modes&2) && params.native_hash==NF10_ACK;
++    nf12_arm=(modes&15u)==15u && params.native_hash==NF12_ACK;
++    unsigned retained=nf12_arm || ((modes&2) && params.native_hash==NF10_ACK);
+     q6.negotiated = (retained || params.native_hash == NF9_ACK) ? 3 : 0;
+     nf10_cpu=(modes & 1u) && q6.negotiated==3;
++    if (modes&4u) NF6_OUT(nf12_arm?"[nfsw-arm12] negotiated=1\n":"[nfsw-arm12] negotiated=0\n");
+     if (modes&4) {
+         char line[160];
+         snprintf(line,sizeof(line),"[nfsw-10] cpu=%u textures=%u requested=%u host=%u\n",
+diff --git a/src/d3d9shim/d3d9shim_object.h b/src/d3d9shim/d3d9shim_object.h
+index 18ea989c7823ad15760c37546a430a267676a76e..9746d82d1430eb6ec7f445d50764f44232a31a95 100644
+--- a/src/d3d9shim/d3d9shim_object.h
++++ b/src/d3d9shim/d3d9shim_object.h
+@@ -141,6 +141,10 @@ struct nf_stream_state {
+ #include "nf_state.h"
+ #include "nf10_timing.h"
+ extern int nf10_cpu;
++extern int nf12_arm;
++extern int nf12_measure;
++void nf12_frame(struct d3d9shim_device *,int,unsigned,int64_t);
++int nf12_queue(struct d3d9shim_device *,unsigned,unsigned,unsigned,const void *);
+ unsigned nf10_modes(void);
+ struct d3d9shim_device_extra {
+     /* d3d9shim_lock.c -- recursive, keyed by GetCurrentThreadId (8.2(d)) */
+diff --git a/src/d3d9shim/d3d9shim_thunks.c b/src/d3d9shim/d3d9shim_thunks.c
+index 378650eddf0048ad915d365df09f8e6421910906..ef3a3d0557a5009c96eff6ab6dd4c83f26b1a9f8 100644
+--- a/src/d3d9shim/d3d9shim_thunks.c
++++ b/src/d3d9shim/d3d9shim_thunks.c
+@@ -3084,6 +3084,10 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_GetVertexShader(IDirect3DDev
+     return D3D_OK;
+ }
+ 
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#define d3d9shim_Device9Ex_SetVertexShaderConstantF nf12_slow_d3d9shim_Device9Ex_SetVertexShaderConstantF
++__attribute__((noinline,used))
++#endif
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShaderConstantF(IDirect3DDevice9Ex *iface, UINT reg_idx, const float * data, UINT count)
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+@@ -3093,6 +3097,13 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShaderConstantF(IDi
+     if (cache) {
+         if (nf4_const_range(NF4_VS,reg_idx,count,data)) {
+ #if defined(__i386__) && defined(_WIN32)
++            if (nf12_arm) {
++                /* A cold setter may use
++                   the regular batch or synchronous path. Its arguments can
++                   overlap any preceding or following set, so retire the
++                   previous ARM mirror generation. */
++                nf4_clear(cache);
++            }
+             if (nf10_cpu) {
+                 if (nf10_match(cache,NF4_VS,reg_idx,count,data) ||
+                     nf10_constants(_self,cache,NF4_VS,reg_idx,count,data)) return D3D_OK;
+@@ -3156,6 +3167,15 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShaderConstantF(IDi
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetVertexShaderConstantF, &_p);
+     return (HRESULT)_p.ret;
+ }
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#undef d3d9shim_Device9Ex_SetVertexShaderConstantF
++static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShaderConstantF(IDirect3DDevice9Ex *iface, UINT reg_idx, const float * data, UINT count)
++{
++    int handled=nf12_queue((struct d3d9shim_device *)iface,117u,reg_idx,count,data);
++    if (__builtin_expect(handled!=0,1)) return handled>0?D3D_OK:E_FAIL;
++    __attribute__((musttail)) return nf12_slow_d3d9shim_Device9Ex_SetVertexShaderConstantF(iface,reg_idx,data,count);
++}
++#endif
+ 
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_GetVertexShaderConstantF(IDirect3DDevice9Ex *iface, UINT reg_idx, float * data, UINT count)
+ {
+@@ -3629,6 +3649,10 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_GetPixelShader(IDirect3DDevi
+     return D3D_OK;
+ }
+ 
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#define d3d9shim_Device9Ex_SetPixelShaderConstantF nf12_slow_d3d9shim_Device9Ex_SetPixelShaderConstantF
++__attribute__((noinline,used))
++#endif
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShaderConstantF(IDirect3DDevice9Ex *iface, UINT reg_idx, const float * data, UINT count)
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+@@ -3638,6 +3662,13 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShaderConstantF(IDir
+     if (cache) {
+         if (nf4_const_range(NF4_PS,reg_idx,count,data)) {
+ #if defined(__i386__) && defined(_WIN32)
++            if (nf12_arm) {
++                /* A cold setter may use
++                   the regular batch or synchronous path. Its arguments can
++                   overlap any preceding or following set, so retire the
++                   previous ARM mirror generation. */
++                nf4_clear(cache);
++            }
+             if (nf10_cpu) {
+                 if (nf10_match(cache,NF4_PS,reg_idx,count,data) ||
+                     nf10_constants(_self,cache,NF4_PS,reg_idx,count,data)) return D3D_OK;
+@@ -3701,6 +3732,15 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShaderConstantF(IDir
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetPixelShaderConstantF, &_p);
+     return (HRESULT)_p.ret;
+ }
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#undef d3d9shim_Device9Ex_SetPixelShaderConstantF
++static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShaderConstantF(IDirect3DDevice9Ex *iface, UINT reg_idx, const float * data, UINT count)
++{
++    int handled=nf12_queue((struct d3d9shim_device *)iface,132u,reg_idx,count,data);
++    if (__builtin_expect(handled!=0,1)) return handled>0?D3D_OK:E_FAIL;
++    __attribute__((musttail)) return nf12_slow_d3d9shim_Device9Ex_SetPixelShaderConstantF(iface,reg_idx,data,count);
++}
++#endif
+ 
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_GetPixelShaderConstantF(IDirect3DDevice9Ex *iface, UINT reg_idx, float * data, UINT count)
+ {
+diff --git a/src/d3d9shim/nf12_guest.h b/src/d3d9shim/nf12_guest.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c57e43902492bd28a1f5ff081076fb4f09bd7af6
+--- /dev/null
++++ b/src/d3d9shim/nf12_guest.h
+@@ -0,0 +1,54 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * One bounded copy into the device packet. The caller has validated the
++ * source range, count, device cache, generation and state block flags.
++ * No external pointers survive this method. The native receiver owns
++ * comparisons and epoch updates, in the same order as the draws.
++ */
++#ifndef NF12_GUEST_H
++#define NF12_GUEST_H
++#include <emmintrin.h>
++
++static __attribute__((noinline)) int nf12_space(void)
++{
++    return !nf6_drain(NULL) && q6.on && !q6.busy &&
++        q6.owner==NF6_THREAD() && q6.cache->enabled && !q6.cache->recording;
++}
++__attribute__((always_inline))
++int nf12_queue(struct d3d9shim_device *dev, 
++               unsigned op, unsigned reg, unsigned count, const void *data)
++{
++    struct nf6_packet *p=&q6.p;
++    struct nf4_cache *cache=q6.cache;
++    if (!nf12_arm || q6.dev!=dev || !q6.on || q6.busy ||
++        !cache->enabled || cache->recording ||
++        !nf4_const_range(op==117?NF4_VS:NF4_PS,reg,count,data)) return 0;
++    unsigned len=32u+16u*count;
++    if (!cache->generation) return 0;
++    void *tid=NF6_THREAD();
++    if (q6.owner!=tid) {
++        if (q6.owner || !tid) return 0;
++        q6.owner=tid;
++    }
++    if ((p->count>=NF6_MAX || p->size>NF6_CAP-len) && !nf12_space()) return -1;
++    unsigned char *b=p->data+p->size;
++    unsigned char *dst=b+32;
++    const unsigned char *src=data;
++    uint32_t hdr[8]={op|NF12_MARK,len,0,0,
++        reg,(uint32_t)(uintptr_t)dst,count,cache->generation};
++    __builtin_memcpy(hdr+2,&p->device,8);
++    __builtin_memcpy(b,hdr,32);
++#pragma clang loop unroll(disable)
++    while (count>=4) {
++        __builtin_memcpy(dst,src,64);
++        count-=4; src+=64; dst+=64;
++    }
++    if (count&2) {
++        __builtin_memcpy(dst,src,32);
++        src+=32; dst+=32;
++    }
++    if (count&1) __builtin_memcpy(dst,src,16);
++    p->size+=len;
++    ++p->count;
++    return 1;
++}
++#endif
+diff --git a/src/d3d9shim/nf12_timing.h b/src/d3d9shim/nf12_timing.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..60e41abbbdd09849b0f2f3ab85bc29c206d4071c
+--- /dev/null
++++ b/src/d3d9shim/nf12_timing.h
+@@ -0,0 +1,63 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Bound overhead to one sparse sample per ~128 packet dispatches. Timing
++ * is independent of the cache toggle. Direct, non-packet calls are excluded.
++ * A back-to-back clock read estimates the measurement baseline. */
++#ifndef NF12_TIMING_H
++#define NF12_TIMING_H
++#include <stdint.h>
++struct nf12_sample {
++    uint32_t samples, calls;
++    uint64_t raw, tick, worst;
++};
++static struct nf12_sample s12;
++static uint32_t dice12=0x9e3779b9u;
++static int sampling12;
++static inline int nf12_pick(void) {
++    if (!sampling12) return 0;
++    ++s12.calls;
++    dice12=dice12*1664525u+1013904223u;
++    return (dice12>>25)==0;
++}
++static inline void nf12_account(int64_t a,int64_t b,int64_t c) {
++    if (a<=0 || b<a || c<b) return;
++    uint64_t cost=(uint64_t)(c-b);
++    ++s12.samples;
++    s12.raw+=cost;
++    s12.tick+=(uint64_t)(b-a);
++    if (s12.worst<cost) s12.worst=cost;
++}
++static inline uint32_t nf12_us(uint64_t ticks,uint64_t hz) {
++    if (!hz || ticks>UINT64_MAX/1000000u) return 0;
++    uint64_t us=ticks*1000000u/hz;
++    return us>UINT32_MAX?UINT32_MAX:(uint32_t)us;
++}
++#ifndef NF12_TEST
++static __attribute__((noinline)) int32_t nf12_sample_dispatch(struct nf6_packet *p)
++{
++    LARGE_INTEGER a={0},b={0},c={0};
++    int ok=QueryPerformanceCounter(&a);
++    ok&=!!QueryPerformanceCounter(&b);
++    int32_t rc=__wine_unix_call_dispatcher(__wine_unixlib_handle,D3D9OP_init,p);
++    if (QueryPerformanceCounter(&c) && ok)
++        nf12_account(a.QuadPart,b.QuadPart,c.QuadPart);
++    return rc;
++}
++static inline int32_t nf12_dispatch(struct nf6_packet *p)
++{
++    if (__builtin_expect(nf12_pick(),0)) return nf12_sample_dispatch(p);
++    return __wine_unix_call_dispatcher(__wine_unixlib_handle,D3D9OP_init,p);
++}
++void nf12_frame(struct d3d9shim_device *d,int ready,unsigned n,int64_t hz)
++{
++    if (!ready || d!=q6.dev) return;
++    if (ready>0 && sampling12 && s12.calls) {
++        char line[230];
++        snprintf(line,sizeof(line),"[nfsw-dispatch12] n=%u calls=%u samples=%u rawUs=%u clockUs=%u peakUs=%u\n",
++                 n,s12.calls,s12.samples,nf12_us(s12.raw,hz),nf12_us(s12.tick,hz),nf12_us(s12.worst,hz));
++        NF6_OUT(line);
++    }
++    s12=(struct nf12_sample){0};
++    sampling12=q6.on && !d->multithreaded && hz>0 && nf12_measure;
++}
++#endif
++#endif
+diff --git a/src/d3d9shim/nf12_wire.h b/src/d3d9shim/nf12_wire.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..136008afbcc6a1a28b6c08fb1c98b70e133dfacf
+--- /dev/null
++++ b/src/d3d9shim/nf12_wire.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Per-device, in-window extension at a fixed offset from the same
++ * synchronous packet. Never use a guest-supplied pointer as scratch. */
++#ifndef NF12_WIRE_H
++#define NF12_WIRE_H
++#include <stdint.h>
++#include <stddef.h>
++#define NF12_QUERY 0x43514e4644423031ull
++#define NF12_ACK   0x43414e4644423031ull
++#define NF12_STAMP 0x43434e4644423031ull
++#define NF12_MARK  0x40000000u
++#define NF12_AT 16640u
++struct nf12_bank {
++    uint32_t epoch[256];
++    uint32_t data[256][4];
++};
++struct nf12_shadow {
++    uint64_t magic, device;
++    uint32_t checks,hits,vectors,last;
++    struct nf12_bank bank[2];
++};
++_Static_assert(sizeof(struct nf12_shadow)==10272,"ARM12 state");
++_Static_assert(offsetof(struct nf12_shadow,bank)==32,"ARM12 banks");
++#endif
+diff --git a/src/d3d9shim/nf6_guest.h b/src/d3d9shim/nf6_guest.h
+index a827bea0e535f24de9cc17c104488823042e7f4f..8a14db8923bfd09bb5812a508a634082590abc64 100644
+--- a/src/d3d9shim/nf6_guest.h
++++ b/src/d3d9shim/nf6_guest.h
+@@ -14,6 +14,10 @@ NF6_OPS(NF_ABI)
+ _Static_assert(D3D9SHIM_API_HASH==NF6_API && D3D9SHIM_OP_COUNT==324,"Expected DXMT 225");
+ struct nf6_stats { uint32_t direct, packets, ops, peak, draws, bytes, frames, merged, with_state, avoided; };
+ struct nf6_context {
++#ifdef NF11_VB
++    union {
++    struct {
++#endif
+     struct nf6_packet p;
+     struct nf6_stats stats;
+     struct d3d9shim_device *dev;
+@@ -22,8 +26,17 @@ struct nf6_context {
+     unsigned busy, on, errors, negotiated, stream8;
+     unsigned draw9, pending9;
+     struct nf9_stats {unsigned candidates,topology,state,bind,buffer,range,draws,packets,peak;} g9;
++#ifdef NF11_VB
++    };
++    unsigned char prefix12[NF12_AT];
++    };
++    struct nf12_shadow shadow12;
++#endif
+ };
+ static struct nf6_context q6 __attribute__((aligned(16)));
++#ifdef NF11_VB
++_Static_assert(offsetof(struct nf6_context,shadow12)==NF12_AT,"ARM12 state offset");
++#endif
+ #ifndef NF6_THREAD
+ #define NF6_THREAD() ((void *)NtCurrentTeb())
+ #endif
+@@ -47,6 +60,7 @@ static void nf6_stop(unsigned op, int32_t reason)
+ }
+ #ifdef NF11_VB
+ #include "nf11_vb.h"
++#include "nf12_timing.h"
+ #endif
+ /* Synchronous packet. No normal arena-exhaustion retry on this call:
+  * any prefix may already have executed. Successful draws return their
+@@ -68,7 +82,11 @@ static int nf6_drain(const void *draw)
+     if (grouped) p->magic=NF9_PACKET;
+     p->done=p->seal=p->error=p->fail_op=0;
+     p->hr=p->rc=0;
++#ifdef NF11_VB
++    int32_t rc=nf12_dispatch(p);
++#else
+     int32_t rc=__wine_unix_call_dispatcher(__wine_unixlib_handle,D3D9OP_init,p);
++#endif
+     if (grouped) {
+         p->magic=NF6_PACKET;
+         q6.pending9=0;
+@@ -110,6 +128,16 @@ void nf6_open(struct d3d9shim_device *dev,struct nf4_cache *cache,unsigned enabl
+     q6.cache=cache;
+     q6.p.magic=NF6_PACKET;
+     q6.p.device=dev->hdr.native;
++#ifdef NF11_VB
++    sampling12=0;
++    s12=(struct nf12_sample){0};
++#endif
++#ifdef NF11_VB
++    if (nf12_arm) {
++        q6.shadow12.magic=NF12_STAMP;
++        q6.shadow12.device=q6.p.device;
++    }
++#endif
+     q6.on=negotiated && enable && cache && cache->enabled && !!q6.p.device;
+     char line[132];
+     snprintf(line,sizeof(line),"[nfsw-batch] host=%u enabled=%u protocol=1 commands=%u bytes=%u\n",
+@@ -132,6 +160,15 @@ void nf6_report(struct d3d9shim_device *dev)
+     struct nf6_stats *s=&q6.stats;
+     if (q6.dev!=dev || ++s->frames!=120) return;
+     char line[256];
++#ifdef NF11_VB
++    if (nf12_arm) {
++        struct nf12_shadow *z=&q6.shadow12;
++        snprintf(line,sizeof(line),"[nfsw-arm12] frames=120 enabled=%u checks=%u hits=%u vectors=%u errors=%u\n",
++            q6.on,z->checks,z->hits,z->vectors,q6.errors);
++        NF6_OUT(line);
++        z->checks=z->hits=z->vectors=0;
++    }
++#endif
+ #ifdef NF11_VB
+     if (q6.negotiated==3) {
+         snprintf(line,sizeof(line),"[nfsw-vb11] frames=120 enabled=%u locks=%u reused=%u saved=%u deferred=%u flushed=%u errors=%u\n",
+diff --git a/src/d3d9shim/nf8_guest.h b/src/d3d9shim/nf8_guest.h
+index 588d35d72e8d3ade7a301d009a0d34c3d4ff5d51..b681264e23d1e00d887bce27b25888b5b7d417e5 100644
+--- a/src/d3d9shim/nf8_guest.h
++++ b/src/d3d9shim/nf8_guest.h
+@@ -56,7 +56,11 @@ int nf8_submit(struct d3d9shim_device *dev, const struct nf8_stream *req, int32_
+     p->done=p->seal=p->error=p->fail_op=0;
+     p->hr=p->rc=0;
+     q6.busy=1;
++#ifdef NF11_VB
++    int32_t rc=nf12_dispatch(p);
++#else
+     int32_t rc=__wine_unix_call_dispatcher(__wine_unixlib_handle,D3D9OP_init,p);
++#endif
+     uint32_t status;
+     int32_t hr;
+     memcpy(&hr,b+8+offsetof(struct nf8_stream,ret),4);

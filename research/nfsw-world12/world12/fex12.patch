@@ -1,0 +1,137 @@
+--- a/FEXCore/Source/Interface/Core/nf7_l1.h
++++ b/FEXCore/Source/Interface/Core/nf7_l1.h
+@@ -6,6 +6,7 @@
+ inline bool Enabled = false;
+ inline bool FixedL1 = false;
+ inline bool Hot11 = false;
++inline bool Hot12 = false;
+ constexpr bool Select11(bool enabled, bool disk, const char* setting) {
+   return enabled && !disk && (!setting || !*setting || std::string_view{setting}=="1");
+ }
+--- a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
++++ b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+@@ -1,5 +1,8 @@
+ // SPDX-License-Identifier: MIT
+ #include "Interface/Core/ArchHelpers/Arm64Emitter.h"
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++#include "Interface/Core/nf7_l1.h"
++#endif
+ #include "Interface/Core/Dispatcher/Dispatcher.h"
+ #include "Interface/Context/Context.h"
+ 
+@@ -925,6 +928,21 @@
+   // No-op unless a guest window is configured.
+   LoadGuestBaseReg();
+ #endif
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++  // WoW64 has no return predictor. X25 is saved/restored by the dispatcher
++  // and absent from both guest register lists. State.L1Pointer is assigned
++  // exactly once at thread creation. Every entry, callback and re-entry
++  // that fills X19 also restores this pointer before entering guest code.
++  static_assert(!CallRetStackUsed() && REG_CALLRET_SP == ARMEmitter::XReg::x25);
++  static_assert([]{
++    for (auto r : x32::RA) if (r == REG_CALLRET_SP.R()) return false;
++    for (auto r : x32::SRA) if (r == REG_CALLRET_SP.R()) return false;
++    return true;
++  }());
++  if (Nfsw7::Hot12) {
++    ldr(REG_CALLRET_SP, STATE.R(), offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++  }
++#endif
+ 
+   if (Options.NZCV) {
+     // Regardless of what GPRs/FPRs we're filling, we need to fill NZCV since it
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -399,7 +399,12 @@
+ #if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
+       if (Nfsw7::FixedL1) {
+         // Same set as the pre-scaled mask. Extract RIP bits independently of the pointer load.
+-        ldr(TMP3, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++        if (!Nfsw7::Hot12)
++#endif
++        {
++          ldr(TMP3, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++        }
+         ubfiz(ARMEmitter::Size::i64Bit, TMP2, RipReg, FEXCore::ilog2(LookupCache::L1_SET_BYTES), LookupCache::FixedL1SetBits());
+       } else
+ #endif
+@@ -407,7 +412,14 @@
+         ldp<ARMEmitter::IndexType::OFFSET>(TMP3, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
+         and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, RipReg, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(LookupCache::L1_SET_BYTES));
+       }
+-      add(TMP3, TMP3, TMP2);
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++      if (Nfsw7::Hot12 && Nfsw7::FixedL1) {
++        add(TMP3, ARMEmitter::XReg::x25, TMP2);
++      } else
++#endif
++      {
++        add(TMP3, TMP3, TMP2);
++      }
+ 
+       for (size_t Way = 0; Way < LookupCache::L1_WAYS; ++Way) {
+         ldp<ARMEmitter::IndexType::OFFSET>(TMP2, TMP1, TMP3, Way * sizeof(LookupCache::LookupCacheEntry));
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -332,7 +332,12 @@
+ #if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
+     if (Nfsw7::FixedL1) {
+       // Same set as the pre-scaled mask. Extract RIP bits independently of the pointer load.
+-      ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++      if (!Nfsw7::Hot12)
++#endif
++      {
++        ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++      }
+       ubfiz(ARMEmitter::Size::i64Bit, TMP2, RipReg, FEXCore::ilog2(LookupCache::L1_SET_BYTES), LookupCache::FixedL1SetBits());
+     } else
+ #endif
+@@ -344,7 +349,14 @@
+       // instruction; TMP1 survives each way's ldp so the extra ways cost no re-derivation.
+       and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, RipReg, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(LookupCache::L1_SET_BYTES));
+     }
+-    add(TMP1, TMP1, TMP2);
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    if (Nfsw7::Hot12 && Nfsw7::FixedL1) {
++      add(TMP1, ARMEmitter::XReg::x25, TMP2);
++    } else
++#endif
++    {
++      add(TMP1, TMP1, TMP2);
++    }
+     for (size_t Way = 0; Way < LookupCache::L1_WAYS; ++Way) {
+       ARMEmitter::ForwardLabel NextWay;
+       const bool LastWay = (Way + 1) == LookupCache::L1_WAYS;
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -1323,6 +1323,10 @@
+   {
+     FEX_CONFIG_OPT(NfswDisk, DISKCACHE);
+     Nfsw7::Hot11 = Nfsw7::Select11(Nfsw7::Enabled, NfswDisk(), getenv("MADEIRA_NFSW_FEX11"));
++    Nfsw7::Hot12 = Nfsw7::Select11(Nfsw7::Hot11 && Nfsw7::FixedL1, NfswDisk(), getenv("MADEIRA_NFSW_FEX12"));
++    if (Nfsw7::Enabled) {
++      LogMan::Msg::EFmt("[nfsw-fex12] app=nfsw.exe cached_l1={}", static_cast<unsigned>(Nfsw7::Hot12));
++    }
+     if (Nfsw7::Hot11 && !FEXCore::Config::Exists(FEXCore::Config::CONFIG_DISABLETELEMETRY)) {
+       FEXCore::Config::Set(FEXCore::Config::CONFIG_DISABLETELEMETRY, "1");
+     }
+@@ -2259,7 +2263,15 @@
+     // that wow64.dll's single uniform conversion is correct.
+     const auto FaultAddress = static_cast<uint64_t>(Exception->ExceptionInformation[1]);
+ 
+-    if (FEX::Windows::CallRetStack::HandleAccessViolation(Thread, FaultAddress, Context->X25)) {
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && defined(FEX_GUEST_WINDOW) && !defined(ARCHITECTURE_arm64ec)
++    // The disabled predictor never reads X25. Keep guard accounting live
++    // but do not replace the per-thread table address in a resume context.
++    uint64_t UnusedCallRetSP {};
++    auto& PredictorSP = Nfsw7::Hot12 ? UnusedCallRetSP : Context->X25;
++#else
++    auto& PredictorSP = Context->X25;
++#endif
++    if (FEX::Windows::CallRetStack::HandleAccessViolation(Thread, FaultAddress, PredictorSP)) {
+       return true;
+     }
+ 

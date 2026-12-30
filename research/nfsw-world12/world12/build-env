@@ -1,0 +1,3 @@
+export W="$PWD"
+export PATH="$W/llvm/bin:$W/deps/usr/bin:$PATH"
+export BISON_PKGDATADIR="$W/deps/usr/share/bison" M4="$W/deps/usr/bin/m4"

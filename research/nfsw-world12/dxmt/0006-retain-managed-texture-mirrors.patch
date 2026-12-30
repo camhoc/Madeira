@@ -1,0 +1,322 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index 8cdd4178ac6d174d57045326be7e8c55c58a8b6e..6d681993432fcc135f8080465f79135a741697bb 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -173,6 +173,18 @@ void nf4_lock_end(struct d3d9shim_device *dev,int64_t t,unsigned kind,unsigned f
+         nf4_lock_time(&c->locks,kind,(unsigned)((end-t)*1000000/c->clock_hz),flags&D3DLOCK_READONLY,full);
+ }
+ 
++static void nf5_report(struct nf5_stats *s)
++{
++    char line[320];
++    if (!s->enabled || ++s->frames<120) return;
++    snprintf(line,sizeof(line),
++        "[nfsw-mirror] frames=%u new=%u tracked=%u slow=%u reuse=%u closing=%u guarded=%u first=%u limited=%u busy=%u errors=%u chargedKiB=%u capKiB=%u\n",
++        s->frames,s->created,s->tracked,s->tracked_slow,s->again,s->closing,s->guarded,
++        s->first,s->limited,s->busy,s->failures,(uint32_t)InterlockedCompareExchange(&nf5_total,0,0)>>10,NF5_BUDGET>>10);
++    __wine_dbg_output(line);
++    memset(s,0,sizeof(*s));
++    s->enabled=1;
++}
+ static void nf4_report(struct nf4_cache *c)
+ {
+     char line[320];
+@@ -374,6 +386,8 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+     if (extra) {
+         extra->is_ex = is_ex;
+         extra->nf_game = game;
++        extra->nf_m.enabled = game && !is_ex && !dev->multithreaded &&
++                D3D9SHIM_PHASE==1 && nf_option("MADEIRA_NFSW_MIRROR");
+         nf4_init(&extra->nf_cache, game && !is_ex && !dev->multithreaded &&
+                 D3D9SHIM_PHASE==1 && nf_option("MADEIRA_NFSW_CACHE"));
+         extra->nf_s.mode = game && !is_ex ? nf_stream_mode() : 0;
+@@ -401,10 +415,10 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+     if (game) {
+         char line[192];
+         snprintf(line, sizeof(line),
+-                "[nfsw-native4] create requested=%u sent=%u bbSamples=%u ex=%u stream=%u mt=%u cache=%u\n",
++                "[nfsw-native5] create requested=%u sent=%u bbSamples=%u ex=%u stream=%u mt=%u cache=%u mirror=%u\n",
+                 requested, sent, extra ? extra->nf_samples : 0, (unsigned int)is_ex,
+                 extra ? extra->nf_s.mode : 0, (unsigned int)dev->multithreaded,
+-                extra ? extra->nf_cache.enabled : 0);
++                extra ? extra->nf_cache.enabled : 0, extra ? extra->nf_m.enabled : 0);
+         __wine_dbg_output(line);
+     }
+     *device_out = dev;
+@@ -505,14 +519,14 @@ custom_reset(IDirect3DDevice9Ex *iface, D3DPRESENT_PARAMETERS *parameters,
+         if (seq <= 4 || !(seq & (seq-1)) || SUCCEEDED(hr)) {
+             char line[224];
+             snprintf(line, sizeof(line),
+-                    "[nfsw-native4] reset #%u requested=%u sent=%u dropped=%u result=0x%08x\n",
++                    "[nfsw-native5] reset #%u requested=%u sent=%u dropped=%u result=0x%08x\n",
+                     seq, requested, sent, dropped, (unsigned int)hr);
+             __wine_dbg_output(line);
+             if (FAILED(hr) && cleanup) {
+                 unsigned int c[7] = {0};
+                 nfsw_reset_inventory(dev, c);
+                 snprintf(line, sizeof(line),
+-                        "[nfsw-native4] held implicitPublic=%u implicitPrivate=%u blocks=%u defaultPublic=%u defaultPrivate=%u rtDs=%u additionalChains=%u\n",
++                        "[nfsw-native5] held implicitPublic=%u implicitPrivate=%u blocks=%u defaultPublic=%u defaultPrivate=%u rtDs=%u additionalChains=%u\n",
+                         c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
+                 __wine_dbg_output(line);
+             }
+@@ -625,6 +639,8 @@ custom_present(struct d3d9shim_device *dev, uint64_t self, unsigned int op,
+         nf_stream_report(&extra->nf_s);
+     if (frame_start && hr == D3D_OK && extra)
+         nf4_report(&extra->nf_cache);
++    if (frame_start && hr == D3D_OK && extra)
++        nf5_report(&extra->nf_m);
+     d3d9shim_unlock(dev);
+     if (frame_start && hr == D3D_OK) {
+         /* Zero bbSamples = no descriptor measured for this swapchain. */
+diff --git a/src/d3d9shim/d3d9shim_object.c b/src/d3d9shim/d3d9shim_object.c
+index b6891b7b6012e66882bdf2777e14993c80c76b23..be79e1678aa6b086e275575b0cabaec4790f692f 100644
+--- a/src/d3d9shim/d3d9shim_object.c
++++ b/src/d3d9shim/d3d9shim_object.c
+@@ -92,6 +92,7 @@ _Static_assert(sizeof(struct d3d9shim_release_block)
+  * application asked for, this one is an implementation detail.
+  * ------------------------------------------------------------------------ */
+ 
++volatile LONG nf5_total;
+ #define D3D9SHIM_HASH_BUCKETS 257u
+ 
+ static struct d3d9shim_impl *d3d9shim_hash[D3D9SHIM_HASH_BUCKETS];
+@@ -550,14 +551,15 @@ obj_destroy(struct d3d9shim_impl *impl)
+     unsigned int i;
+ 
+     impl->flags |= D3D9SHIM_F_DEAD;
++    if (obj->kind == D3D9SHIM_KIND_TEXTURE) nf5_release(&impl->nf_t);
+     if (obj->kind == D3D9SHIM_KIND_STATEBLOCK) {
+         static unsigned int seen; /* table_lock held */
+         if (seen < 8) {
+             ++seen;
+             if (seen == 3)
+-                __wine_dbg_output("[nfsw-native4] state block teardown 3\n");
++                __wine_dbg_output("[nfsw-native5] state block teardown 3\n");
+             if (seen == 8)
+-                __wine_dbg_output("[nfsw-native4] state block teardown 8\n");
++                __wine_dbg_output("[nfsw-native5] state block teardown 8\n");
+         }
+     }
+ 
+diff --git a/src/d3d9shim/d3d9shim_object.h b/src/d3d9shim/d3d9shim_object.h
+index f39ce87aebe359326fd292f106fc24afb97e6246..f214c55e1de6ccec0dabdc1fe5d92a0315f01c4b 100644
+--- a/src/d3d9shim/d3d9shim_object.h
++++ b/src/d3d9shim/d3d9shim_object.h
+@@ -93,6 +93,7 @@ _Static_assert(D3D9SHIM_OP_arena_register == 321
+ #define NFSW_DEFAULT_POOL 0x0040u
+ #define D3D9SHIM_F_DEAD          0x0020u /* destruction in progress */
+ 
++#include "nf_mirror.h"
+ struct d3d9shim_device_extra;
+ 
+ struct d3d9shim_impl {
+@@ -123,6 +124,7 @@ struct d3d9shim_impl {
+     HANDLE                         gdi_bitmap;
+     /* Private, per-wrapper: never recover a base from a recycled handle. */
+     uint32_t nf_size, nf_base, nf_format, nf_extent, nf_dirty, nf_locks;
++    struct nf5_tex nf_t;
+ };
+ 
+ #define D3D9SHIM_IMPL(obj) ((struct d3d9shim_impl *)(void *)(obj))
+@@ -164,6 +166,7 @@ struct d3d9shim_device_extra {
+     int            nf_game;
+     struct nf_stream_state nf_s;
+     struct nf4_cache nf_cache;
++    struct nf5_stats nf_m;
+     int            windowed;
+     int            is_ex;
+ };
+diff --git a/src/d3d9shim/d3d9shim_thunks.c b/src/d3d9shim/d3d9shim_thunks.c
+index f61b684df4a716fd3a9514056d230d773425a957..7cf254db98d7fcd9c4b2fcf3cbe9734f64f30de3 100644
+--- a/src/d3d9shim/d3d9shim_thunks.c
++++ b/src/d3d9shim/d3d9shim_thunks.c
+@@ -33,6 +33,7 @@
+ 
+ #include "d3d9shim_object.h"
+ #include "nf_stream.h"
++#include "nf_guard.h"
+ 
+ /* Do not read back a cached value on other applications, Ex or MT devices.
+  * During recording the device's live values do not reflect the block. */
+@@ -827,6 +828,8 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_CreateTexture(IDirect3DDevic
+     }
+     if (texture)
+         *texture = (IDirect3DTexture9 *)(_p.texture ? d3d9shim_obj_from_native(D3D9SHIM_KIND_TEXTURE, _p.texture) : NULL);
++    if ((HRESULT)_p.ret==D3D_OK && texture && *texture && !shared_handle)
++        nf5_init(&D3D9SHIM_IMPL(*texture)->nf_t,nf5_get(_dev),width,height,levels,usage,format,pool);
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -5116,7 +5119,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Texture9_LockRect(IDirect3DTexture9 *i
+         d3d9shim_log_once("unix call failed: IDirect3DTexture9::LockRect");
+         return E_FAIL;
+     }
++    struct d3d9shim_device_extra *nx=_dev?D3D9SHIM_IMPL(_dev)->extra:NULL;
++    unsigned slow_before=nx?nx->nf_cache.locks.slow:0;
+     if (nf_start) nf4_lock_end(_dev,nf_start,0,_p.flags,!_p.rect);
++    if ((HRESULT)_p.ret==D3D_OK && nx && nx->nf_m.enabled)
++        nf5_locked(&D3D9SHIM_IMPL(_self)->nf_t,&nx->nf_m,level,flags,rect==NULL,
++                   nx->nf_cache.locks.slow!=slow_before);
+     return (HRESULT)_p.ret;
+ }
+ 
+@@ -5133,7 +5141,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Texture9_UnlockRect(IDirect3DTexture9
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
+     _p.Level = (uint32_t)Level;
+-    if (d3d9shim_native_call(D3D9OP_Texture9_UnlockRect, &_p, sizeof(_p))) {
++    if (nf5_unlock(&D3D9SHIM_IMPL(_self)->nf_t,nf5_get(_dev),&_p)) {
+         d3d9shim_log_once("unix call failed: IDirect3DTexture9::UnlockRect");
+         return E_FAIL;
+     }
+diff --git a/src/d3d9shim/nf_guard.h b/src/d3d9shim/nf_guard.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5ffa57b0d0c0c31fa40fbdf542220dcce3d6b19c
+--- /dev/null
++++ b/src/d3d9shim/nf_guard.h
+@@ -0,0 +1,57 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Native DXMT 225 clears its shared backing in dropMirror only if NO
++ * mip is locked. READONLY Unlock does not upload, dirty, or trigger
++ * noteLevelUploaded. Hold one already-written sibling solely around
++ * the original write Unlock. Never dereference a mapped pointer or
++ * unlock a mip whose temporary lock did not succeed. */
++#pragma once
++static inline struct nf5_stats *nf5_get(struct d3d9shim_device *d)
++{
++    struct d3d9shim_device_extra *e=d?D3D9SHIM_IMPL(d)->extra:NULL;
++    return e && e->nf_m.enabled ? &e->nf_m:NULL;
++}
++static inline int nf5_unlock(struct nf5_tex *t,struct nf5_stats *s,
++                            struct d3d9_Texture9_UnlockRect_params *p)
++{
++    unsigned level=p->Level, bit=nf5_bit(t,level), other=level?0:1;
++    int taken=0, crossed;
++    if (!s || !(t->writing&bit))
++        return d3d9shim_native_call(D3D9OP_Texture9_UnlockRect,p,sizeof(*p));
++    t->writing&=~bit;
++    if ((t->written|bit)==t->mask && !t->writing) {
++        ++s->closing;
++        if (nf5_reserve(t)) {
++            D3DLOCKED_RECT target={0};
++            struct d3d9_Texture9_LockRect_params g={0};
++            g.self=p->self;
++            g.level=other;
++            g.flags=D3DLOCK_READONLY;
++            g.locked_rect=(uint32_t)(ULONG_PTR)&target;
++            g.ret=E_FAIL;
++            if (!d3d9shim_native_call(D3D9OP_Texture9_LockRect,&g,sizeof(g)) &&
++                    (HRESULT)g.ret==D3D_OK) taken=1;
++            else ++s->busy;
++        } else ++s->limited;
++    }
++    crossed=d3d9shim_native_call(D3D9OP_Texture9_UnlockRect,p,sizeof(*p));
++    /* Cleanup on all paths, including failure of the original operation.
++     * Preserve the caller's original status, never resubmit its write. */
++    if (taken) {
++        struct d3d9_Texture9_UnlockRect_params u={0};
++        u.self=p->self;
++        u.Level=other;
++        u.ret=E_FAIL;
++        if (d3d9shim_native_call(D3D9OP_Texture9_UnlockRect,&u,sizeof(u)) ||
++                (HRESULT)u.ret!=D3D_OK) {
++            ++s->failures;
++            t->mask=0;
++            d3d9shim_log_once("[nfsw-mirror] sibling unlock failed, disabling this texture");
++        } else if (!crossed && (HRESULT)p->ret==D3D_OK) {
++            ++s->guarded;
++            if (t->written!=t->mask) ++s->first;
++        }
++    }
++    if (!crossed && (HRESULT)p->ret==D3D_OK) t->written|=bit;
++    else { ++s->failures; t->mask=0; }
++    return crossed;
++}
+diff --git a/src/d3d9shim/nf_mirror.h b/src/d3d9shim/nf_mirror.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..667908d8231fedb1abc2327bf5a7cac4ec98a027
+--- /dev/null
++++ b/src/d3d9shim/nf_mirror.h
+@@ -0,0 +1,81 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * NFS World / Madeira Nightly 225. Keep the CPU copy of selected, small
++ * managed textures across re-use. Charge live guest wrappers in 16 KiB
++ * units. The host can independently retain copies without this hint. */
++#ifndef NF_MIRROR_H
++#define NF_MIRROR_H
++#include <stdint.h>
++#define NF5_BUDGET (112u*1024u*1024u)
++#define NF5_MAX (192u*1024u)
++struct nf5_tex {
++    uint32_t mask, written, writing, charge, held;
++};
++struct nf5_stats {
++    uint32_t enabled, frames, created, closing, guarded, first, limited, busy, failures;
++    uint32_t again, tracked, tracked_slow;
++};
++extern volatile LONG nf5_total;
++
++static inline void nf5_release(struct nf5_tex *t)
++{
++    if (t->held) {
++        InterlockedExchangeAdd(&nf5_total,-(LONG)t->held);
++        t->held=0;
++    }
++}
++
++static inline int nf5_reserve(struct nf5_tex *t)
++{
++    LONG old;
++    if (t->held) return 1;
++    if (!t->charge || t->charge>NF5_MAX) return 0;
++    do {
++        old=InterlockedCompareExchange(&nf5_total,0,0);
++        if ((uint32_t)old>NF5_BUDGET-t->charge) return 0;
++    } while (InterlockedCompareExchange(&nf5_total,old+(LONG)t->charge,old)!=old);
++    t->held=t->charge;
++    return 1;
++}
++
++/* Source: MTLD3D9Device::CreateTexture and buildLevelsAndMirror. Limit
++ * dimensions before the products; every accepted row is 4-byte aligned.
++ * 0 means the full chain. No autogen, special usages or shared storage. */
++static inline void nf5_init(struct nf5_tex *t,struct nf5_stats *s,
++        uint32_t w,uint32_t h,uint32_t levels,uint32_t usage,uint32_t fmt,uint32_t pool)
++{
++    uint32_t hi, cap=0, bytes=0, block=0, i;
++    if (!s || !s->enabled || t->mask || usage || pool!=D3DPOOL_MANAGED ||
++        !w || !h || w>2048 || h>2048 || levels==1) return;
++    if (fmt==D3DFMT_DXT1) block=8;
++    else if (fmt==D3DFMT_DXT3 || fmt==D3DFMT_DXT5) block=16;
++    else if (fmt!=D3DFMT_A8R8G8B8 && fmt!=D3DFMT_X8R8G8B8) return;
++    for (hi=w>h?w:h;hi;hi>>=1) ++cap;
++    if (!levels) levels=cap;
++    if (levels<2 || levels>cap) return;
++    for (i=0;i<levels;i++) {
++        bytes+=block? ((w+3)/4)*((h+3)/4)*block : w*h*4;
++        if (bytes>NF5_MAX) return;
++        if (w>1) w>>=1;
++        if (h>1) h>>=1;
++    }
++    t->mask=(1u<<levels)-1;
++    t->charge=(bytes+16383u)&~16383u;
++    ++s->created;
++}
++static inline uint32_t nf5_bit(const struct nf5_tex *t,unsigned level)
++{
++    return level<12 ? (1u<<level)&t->mask : 0;
++}
++static inline void nf5_locked(struct nf5_tex *t,struct nf5_stats *s,
++        unsigned level,unsigned flags,int full,int slow)
++{
++    uint32_t bit=nf5_bit(t,level);
++    if (!bit || !s || !s->enabled) return;
++    t->writing&=~bit;
++    if (!full || (flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE))) return;
++    t->writing|=bit;
++    ++s->tracked;
++    if (slow) ++s->tracked_slow;
++    if (t->held && (t->written&bit)) ++s->again;
++}
++#endif

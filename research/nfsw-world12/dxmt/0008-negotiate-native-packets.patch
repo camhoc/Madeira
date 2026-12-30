@@ -1,0 +1,527 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index 6d681993432fcc135f8080465f79135a741697bb..c8ae164d960dbb6db00b3d69f28117ccf95f3a8d 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -413,9 +413,11 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+ 
+     InterlockedExchange(&nf_enabled, game && nf_option("MADEIRA_NFSW_PROBE"));
+     if (game) {
++        if (extra && !is_ex && !dev->multithreaded)
++            nf6_open(dev,&extra->nf_cache,nf_option("MADEIRA_NFSW_BATCH"));
+         char line[192];
+         snprintf(line, sizeof(line),
+-                "[nfsw-native5] create requested=%u sent=%u bbSamples=%u ex=%u stream=%u mt=%u cache=%u mirror=%u\n",
++                "[nfsw-native6] create requested=%u sent=%u bbSamples=%u ex=%u stream=%u mt=%u cache=%u mirror=%u\n",
+                 requested, sent, extra ? extra->nf_samples : 0, (unsigned int)is_ex,
+                 extra ? extra->nf_s.mode : 0, (unsigned int)dev->multithreaded,
+                 extra ? extra->nf_cache.enabled : 0, extra ? extra->nf_m.enabled : 0);
+@@ -519,14 +521,14 @@ custom_reset(IDirect3DDevice9Ex *iface, D3DPRESENT_PARAMETERS *parameters,
+         if (seq <= 4 || !(seq & (seq-1)) || SUCCEEDED(hr)) {
+             char line[224];
+             snprintf(line, sizeof(line),
+-                    "[nfsw-native5] reset #%u requested=%u sent=%u dropped=%u result=0x%08x\n",
++                    "[nfsw-native6] reset #%u requested=%u sent=%u dropped=%u result=0x%08x\n",
+                     seq, requested, sent, dropped, (unsigned int)hr);
+             __wine_dbg_output(line);
+             if (FAILED(hr) && cleanup) {
+                 unsigned int c[7] = {0};
+                 nfsw_reset_inventory(dev, c);
+                 snprintf(line, sizeof(line),
+-                        "[nfsw-native5] held implicitPublic=%u implicitPrivate=%u blocks=%u defaultPublic=%u defaultPrivate=%u rtDs=%u additionalChains=%u\n",
++                        "[nfsw-native6] held implicitPublic=%u implicitPrivate=%u blocks=%u defaultPublic=%u defaultPrivate=%u rtDs=%u additionalChains=%u\n",
+                         c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
+                 __wine_dbg_output(line);
+             }
+@@ -641,6 +643,8 @@ custom_present(struct d3d9shim_device *dev, uint64_t self, unsigned int op,
+         nf4_report(&extra->nf_cache);
+     if (frame_start && hr == D3D_OK && extra)
+         nf5_report(&extra->nf_m);
++    if (frame_start && hr == D3D_OK && extra && extra->nf_game)
++        nf6_report(dev);
+     d3d9shim_unlock(dev);
+     if (frame_start && hr == D3D_OK) {
+         /* Zero bbSamples = no descriptor measured for this swapchain. */
+diff --git a/src/d3d9shim/d3d9shim_main.c b/src/d3d9shim/d3d9shim_main.c
+index be6b4535d0ffe6291c07c2132405c3eab32a0eae..cc37d9c33030562ecd37a35c584ec5b8cf55ea2c 100644
+--- a/src/d3d9shim/d3d9shim_main.c
++++ b/src/d3d9shim/d3d9shim_main.c
+@@ -201,6 +201,8 @@ extern LONG (WINAPI *__wine_unix_call_dispatcher)(d3d9shim_unixlib_handle_t,
+                                                   unsigned int, void *);
+ extern LONG WINAPI __wine_init_unix_call(void);
+ 
++#include "nf6_guest.h"
++
+ static LONG transport_state;   /* 0 = untried, 1 = ready, -1 = failed */
+ 
+ int
+@@ -228,6 +230,7 @@ d3d9shim_transport_init(void)
+ 
+     memset(&params, 0, sizeof(params));
+     params.api_hash = D3D9SHIM_API_HASH;
++    params.native_hash = NF6_QUERY;
+     params.api_version = D3D9SHIM_API_VERSION;
+     params.ptr_size = (uint32_t)sizeof(void *);
+     params.op_count = D3D9SHIM_OP_COUNT;
+@@ -249,6 +252,7 @@ d3d9shim_transport_init(void)
+         transport_state = -1;
+         return 0;
+     }
++    q6.negotiated = params.native_hash == NF6_ACK;
+     transport_state = 1;
+     d3d9shim_arena_init();
+     return 1;
+@@ -265,6 +269,9 @@ d3d9shim_native_call(unsigned int slot, void *block, unsigned int size)
+     (void)size;
+     if (transport_state != 1 && !d3d9shim_transport_init())
+         return 1;
++    /* Phase 1's flush hook precedes even a cached setter. Only an
++       actual independent native call is a Native6 barrier. */
++    nf6_direct();
+ 
+     /* Remember what is in flight so d3d9shim_obj_from_native() can find the
+      * new object's parent device without a second crossing. */
+diff --git a/src/d3d9shim/d3d9shim_object.c b/src/d3d9shim/d3d9shim_object.c
+index 283bb62d202a46b73c4c809ab182cffcbeb8a7ca..f996e52e9845495c9692936d6b6bdeda9a41f077 100644
+--- a/src/d3d9shim/d3d9shim_object.c
++++ b/src/d3d9shim/d3d9shim_object.c
+@@ -570,6 +570,8 @@ obj_destroy(struct d3d9shim_impl *impl)
+     uint32_t *level_count;
+     unsigned int i;
+ 
++    if (obj->kind == D3D9SHIM_KIND_DEVICE)
++        nf6_close(&impl->o.device);
+     impl->flags |= D3D9SHIM_F_DEAD;
+     if (obj->kind == D3D9SHIM_KIND_TEXTURE) nf5_release(&impl->nf_t);
+     if (obj->kind == D3D9SHIM_KIND_STATEBLOCK) {
+@@ -577,9 +579,9 @@ obj_destroy(struct d3d9shim_impl *impl)
+         if (seen < 8) {
+             ++seen;
+             if (seen == 3)
+-                __wine_dbg_output("[nfsw-native5] state block teardown 3\n");
++                __wine_dbg_output("[nfsw-native6] state block teardown 3\n");
+             if (seen == 8)
+-                __wine_dbg_output("[nfsw-native5] state block teardown 8\n");
++                __wine_dbg_output("[nfsw-native6] state block teardown 8\n");
+         }
+     }
+ 
+diff --git a/src/d3d9shim/d3d9shim_object.h b/src/d3d9shim/d3d9shim_object.h
+index f214c55e1de6ccec0dabdc1fe5d92a0315f01c4b..3240de889a8930578dd45b3a2dddffc92d97945b 100644
+--- a/src/d3d9shim/d3d9shim_object.h
++++ b/src/d3d9shim/d3d9shim_object.h
+@@ -196,6 +196,11 @@ static inline unsigned int nfsw_samples(unsigned int requested, unsigned int qua
+ /* Reset invalidates every cached implicit child identity. */
+ void  d3d9shim_device_invalidate_children(struct d3d9shim_device *dev);
+ struct d3d9shim_device_extra *d3d9shim_extra(struct d3d9shim_device *dev);
++void nf6_open(struct d3d9shim_device *dev,struct nf4_cache *cache,unsigned enable);
++void nf6_close(struct d3d9shim_device *dev);
++void nf6_report(struct d3d9shim_device *dev);
++int nf6_record_call(struct d3d9shim_device *dev,unsigned op,void *block,
++                    unsigned size,unsigned ret_offset,unsigned kind);
+ const void *d3d9shim_kind_vtbl(unsigned int kind);
+ 
+ /* ---- d3d9shim_main.c (transport) --------------------------------------- */
+diff --git a/src/d3d9shim/d3d9shim_thunks.c b/src/d3d9shim/d3d9shim_thunks.c
+index 7cf254db98d7fcd9c4b2fcf3cbe9734f64f30de3..f408656cb2dcb815e3423087af16efda6e5e3aee 100644
+--- a/src/d3d9shim/d3d9shim_thunks.c
++++ b/src/d3d9shim/d3d9shim_thunks.c
+@@ -35,6 +35,17 @@
+ #include "nf_stream.h"
+ #include "nf_guard.h"
+ 
++static inline __attribute__((always_inline)) uint32_t
++nf6_route(struct d3d9shim_device *dev,unsigned op,void *block,unsigned size,
++          unsigned ret_at,unsigned kind,int allowed)
++{
++    if (allowed) {
++        int result=nf6_record_call(dev,op,block,size,ret_at,kind);
++        if (result>=0) return (uint32_t)result;
++    }
++    return d3d9shim_native_call(op,block,size);
++}
++
+ /* Do not read back a cached value on other applications, Ex or MT devices.
+  * During recording the device's live values do not reflect the block. */
+ static inline struct nf4_cache *nf4_any(struct d3d9shim_device *d)
+@@ -1825,7 +1836,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetRenderState(IDirect3DDevi
+             _p.self = _self->hdr.native;
+             _p.state = (uint32_t)state;
+             _p.value = (uint32_t)value;
+-            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetRenderState, &_p, sizeof(_p))) {
++            if (nf6_route(_self, D3D9OP_Device9Ex_SetRenderState, &_p, sizeof(_p), 16, 0, 1)) {
+                 nf4_failure(cache);
+                 return E_FAIL;
+             }
+@@ -2093,7 +2104,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetTexture(IDirect3DDevice9E
+     _p.self = _self->hdr.native;
+     _p.stage = (uint32_t)stage;
+     _p.texture = d3d9shim_obj_native(texture);
+-    if (d3d9shim_native_call(D3D9OP_Device9Ex_SetTexture, &_p, sizeof(_p))) {
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetTexture, &_p, sizeof(_p), 20, 0, stage<16 && d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)texture))) {
+         if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetTexture");
+         return E_FAIL;
+@@ -2144,7 +2155,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetTextureStageState(IDirect
+             _p.stage = (uint32_t)stage;
+             _p.state = (uint32_t)state;
+             _p.value = (uint32_t)value;
+-            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetTextureStageState, &_p, sizeof(_p))) {
++            if (nf6_route(_self, D3D9OP_Device9Ex_SetTextureStageState, &_p, sizeof(_p), 20, 0, 1)) {
+                 nf4_failure(cache);
+                 return E_FAIL;
+             }
+@@ -2227,7 +2238,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetSamplerState(IDirect3DDev
+             _p.sampler_idx = (uint32_t)sampler_idx;
+             _p.state = (uint32_t)state;
+             _p.value = (uint32_t)value;
+-            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetSamplerState, &_p, sizeof(_p))) {
++            if (nf6_route(_self, D3D9OP_Device9Ex_SetSamplerState, &_p, sizeof(_p), 20, 0, 1)) {
+                 nf4_failure(cache);
+                 return E_FAIL;
+             }
+@@ -2634,7 +2645,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawPrimitive(IDirect3DDevic
+         struct nf4_cache *cache=nf4_any(_dev);
+         if (cache) nf4_failure(cache);
+     }
+-    if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawPrimitive, &_p, sizeof(_p))) {
++    if (nf6_route(_self, D3D9OP_Device9Ex_DrawPrimitive, &_p, sizeof(_p), 20, 1, 1)) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawPrimitive");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+@@ -2705,7 +2716,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawIndexedPrimitive(IDirect
+         struct nf4_cache *cache=nf4_any(_dev);
+         if (cache) nf4_failure(cache);
+     }
+-    if (d3d9shim_native_call(D3D9OP_Device9Ex_DrawIndexedPrimitive, &_p, sizeof(_p))) {
++    if (nf6_route(_self, D3D9OP_Device9Ex_DrawIndexedPrimitive, &_p, sizeof(_p), 32, 1, 1)) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawIndexedPrimitive");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+@@ -2880,7 +2891,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexDeclaration(IDirect
+     struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+-    if (d3d9shim_native_call(D3D9OP_Device9Ex_SetVertexDeclaration, &_p, sizeof(_p))) {
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetVertexDeclaration, &_p, sizeof(_p), 16, 0, d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)declaration))) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetVertexDeclaration");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+@@ -3035,7 +3046,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShader(IDirect3DDev
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
+     _p.shader = d3d9shim_obj_native(shader);
+-    if (d3d9shim_native_call(D3D9OP_Device9Ex_SetVertexShader, &_p, sizeof(_p))) {
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetVertexShader, &_p, sizeof(_p), 16, 0, d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)shader))) {
+         if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetVertexShader");
+         return E_FAIL;
+@@ -3080,7 +3091,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShaderConstantF(IDi
+             _p.reg_idx = (uint32_t)reg_idx;
+             _p.data = (uint32_t)(ULONG_PTR)data;
+             _p.count = (uint32_t)count;
+-            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetVertexShaderConstantF, &_p, sizeof(_p))) {
++            if (nf6_route(_self, D3D9OP_Device9Ex_SetVertexShaderConstantF, &_p, sizeof(_p), 20, 256, 1)) {
+                 nf4_failure(cache);
+                 return E_FAIL;
+             }
+@@ -3329,7 +3340,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetStreamSource(IDirect3DDev
+     struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+-    if (d3d9shim_native_call(D3D9OP_Device9Ex_SetStreamSource, &_p, sizeof(_p))) {
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetStreamSource, &_p, sizeof(_p), 28, 0, stream_idx<16 && d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)buffer))) {
+         if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetStreamSource");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+@@ -3479,7 +3490,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetIndices(IDirect3DDevice9E
+     struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
+-    if (d3d9shim_native_call(D3D9OP_Device9Ex_SetIndices, &_p, sizeof(_p))) {
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetIndices, &_p, sizeof(_p), 16, 0, d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)buffer))) {
+         if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetIndices");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+@@ -3574,7 +3585,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShader(IDirect3DDevi
+     memset(&_p, 0, sizeof(_p));
+     _p.self = _self->hdr.native;
+     _p.shader = d3d9shim_obj_native(shader);
+-    if (d3d9shim_native_call(D3D9OP_Device9Ex_SetPixelShader, &_p, sizeof(_p))) {
++    if (nf6_route(_self, D3D9OP_Device9Ex_SetPixelShader, &_p, sizeof(_p), 16, 0, d3d9shim_same_device(&_self->hdr,(struct d3d9shim_object *)shader))) {
+         if (cache) nf4_failure(cache);
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::SetPixelShader");
+         return E_FAIL;
+@@ -3619,7 +3630,7 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShaderConstantF(IDir
+             _p.reg_idx = (uint32_t)reg_idx;
+             _p.data = (uint32_t)(ULONG_PTR)data;
+             _p.count = (uint32_t)count;
+-            if (d3d9shim_native_call(D3D9OP_Device9Ex_SetPixelShaderConstantF, &_p, sizeof(_p))) {
++            if (nf6_route(_self, D3D9OP_Device9Ex_SetPixelShaderConstantF, &_p, sizeof(_p), 20, 224, 1)) {
+                 nf4_failure(cache);
+                 return E_FAIL;
+             }
+diff --git a/src/d3d9shim/nf6_guest.h b/src/d3d9shim/nf6_guest.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..dcadb1473c882af030cba927969efe075cc7fcf0
+--- /dev/null
++++ b/src/d3d9shim/nf6_guest.h
+@@ -0,0 +1,181 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * One serialized non-Ex device in nfsw.exe only. The device's existing
++ * state shadow retains resources. No draw or pointer escapes its call.
++ * The guest's normal dispatcher is the barrier for any other method. */
++#ifndef NF6_GUEST_H
++#define NF6_GUEST_H
++#include "wire.h"
++#define NF_ABI(name,id,sz,ret_at,k) \
++ _Static_assert(D3D9OP_Device9Ex_##name==id && \
++ sizeof(struct d3d9_Device9Ex_##name##_params)==sz && \
++ offsetof(struct d3d9_Device9Ex_##name##_params,ret)==ret_at,"Native6 " #name);
++NF6_OPS(NF_ABI)
++#undef NF_ABI
++_Static_assert(D3D9SHIM_API_HASH==NF6_API && D3D9SHIM_OP_COUNT==324,"Expected DXMT 225");
++struct nf6_stats { uint32_t direct, packets, ops, peak, draws, bytes, frames; };
++struct nf6_context {
++    struct nf6_packet p;
++    struct nf6_stats stats;
++    struct d3d9shim_device *dev;
++    struct nf4_cache *cache;
++    void *owner;
++    unsigned busy, on, errors, negotiated;
++};
++static struct nf6_context q6 __attribute__((aligned(16)));
++#ifndef NF6_THREAD
++#define NF6_THREAD() ((void *)NtCurrentTeb())
++#endif
++#ifndef NF6_OUT
++__declspec(dllimport) int __cdecl __wine_dbg_output(const char *text);
++#define NF6_OUT(msg) __wine_dbg_output(msg)
++#endif
++static void nf6_stop(unsigned op, int32_t reason)
++{
++    char line[196];
++    q6.on=0;
++    ++q6.errors;
++    if (q6.cache) {
++        nf4_failure(q6.cache);
++        q6.cache->enabled=0;
++        D3D9SHIM_IMPL(q6.dev)->extra->nf_s.mode=0;
++    }
++    snprintf(line,sizeof(line),"[nfsw-batch] disabled op=%u status=%08x done=%u/%u firstError=%u\n",
++             op,(unsigned)reason,q6.p.done,q6.p.count,q6.p.error);
++    NF6_OUT(line);
++}
++/* Synchronous packet. No normal arena-exhaustion retry on this call:
++ * any prefix may already have executed. Successful draws return their
++ * exact synchronous HRESULT. Late state errors end the experiment. */
++static int nf6_drain(const void *draw)
++{
++    struct nf6_packet *p=&q6.p;
++    uint32_t n=p->count;
++    if (!n || q6.busy) return 0;
++    q6.busy=1;
++    p->done=p->seal=p->error=p->fail_op=0;
++    p->hr=p->rc=0;
++    int32_t rc=__wine_unix_call_dispatcher(__wine_unixlib_handle,D3D9OP_init,p);
++    ++q6.stats.packets;
++    q6.stats.ops+=p->done;
++    q6.stats.bytes+=p->size;
++    if (n>q6.stats.peak) q6.stats.peak=n;
++    int failed=rc || p->seal!=NF6_SEAL || p->done!=n || p->error;
++    if (failed) {
++        int32_t why=rc?rc:p->rc?p->rc:p->hr?p->hr:NF6_BAD;
++        nf6_stop(p->fail_op,why);
++    }
++    p->size=p->count=0;
++    q6.busy=0;
++    if (draw && !rc && p->seal==NF6_SEAL && p->done==n && !p->rc &&
++        (!p->error || p->error==n)) {
++        return 0;
++    }
++    return failed;
++}
++void nf6_open(struct d3d9shim_device *dev,struct nf4_cache *cache,unsigned enable)
++{
++    if (q6.dev && q6.dev!=dev) {
++        nf6_drain(NULL);
++        q6.on=0;
++        return;
++    }
++    unsigned negotiated=q6.negotiated;
++    memset(&q6,0,sizeof(q6));
++    q6.negotiated=negotiated;
++    q6.dev=dev;
++    q6.cache=cache;
++    q6.p.magic=NF6_PACKET;
++    q6.p.device=dev->hdr.native;
++    q6.on=negotiated && enable && cache && cache->enabled && !!q6.p.device;
++    char line[132];
++    snprintf(line,sizeof(line),"[nfsw-batch] host=%u enabled=%u protocol=1 commands=%u bytes=%u\n",
++             negotiated,q6.on,NF6_MAX,NF6_CAP);
++    NF6_OUT(line);
++}
++void nf6_close(struct d3d9shim_device *dev)
++{
++    if (q6.dev!=dev) return;
++    nf6_drain(NULL);
++    q6.on=0; q6.dev=NULL; q6.cache=NULL; q6.owner=NULL;
++}
++void nf6_report(struct d3d9shim_device *dev)
++{
++    struct nf6_stats *s=&q6.stats;
++    if (q6.dev!=dev || ++s->frames!=120) return;
++    char line[256];
++    snprintf(line,sizeof(line),"[nfsw-batch] frames=120 enabled=%u direct=%u packets=%u ops=%u saved=%u peak=%u draws=%u KiB=%u errors=%u\n",
++        q6.on,s->direct,s->packets,s->ops,s->ops>s->packets?s->ops-s->packets:0,
++        s->peak,s->draws,s->bytes/1024,q6.errors);
++    NF6_OUT(line);
++    memset(s,0,sizeof(*s));
++}
++/* Called before a real non-batched operation, including resource release,
++ * temporary stream binds, reset, locks, GetData, state blocks and Present. */
++static inline void nf6_direct(void)
++{
++    if (q6.dev && !q6.busy) {
++        if (q6.p.count) nf6_drain(NULL);
++        ++q6.stats.direct;
++    }
++}
++/* Returns -1 for synchronous fallback, 0 for handled, 1 for failed.
++ * No indirect arguments except a private copy of each float array.
++ * No heap, callbacks or clock reads on append. */
++#if defined(__clang__)
++__attribute__((always_inline))
++#endif
++int nf6_record_call(struct d3d9shim_device *dev, unsigned op,void *block,
++                    unsigned size, unsigned ret_offset,unsigned kind)
++{
++    struct nf6_packet *p=&q6.p;
++    if (!q6.on || q6.dev!=dev || q6.busy || q6.cache->recording) return -1;
++    if (kind==1 && !p->count) return -1;
++    void *tid=NF6_THREAD();
++    if (q6.owner!=tid) {
++        if (q6.owner) {
++            nf6_drain(NULL);
++            q6.on=0;
++            NF6_OUT("[nfsw-batch] thread changed, remaining calls synchronous\n");
++            return -1;
++        }
++        q6.owner=tid;
++    }
++    uint32_t len=size+8;
++    uint32_t count=0;
++    const unsigned char *source=NULL;
++    if (kind>1) {
++        uint32_t reg,ptr;
++        memcpy(&reg,(unsigned char*)block+8,4);
++        memcpy(&ptr,(unsigned char*)block+12,4);
++        memcpy(&count,(unsigned char*)block+16,4);
++        if (!ptr || !count || count>32 || reg>kind-count ||
++            ptr>0xffffffffu-(16*count-1)) return -1;
++        len+=16*count;
++        source=(const unsigned char*)(uintptr_t)ptr;
++    }
++    if (p->count==NF6_MAX || p->size>NF6_CAP-len) {
++        if (nf6_drain(NULL) || kind==1) return -1;
++    }
++    unsigned char *b=p->data+p->size+8;
++    memcpy(b-8,&op,4); memcpy(b-4,&len,4);
++    memcpy(b,block,size);
++    if (kind>1) {
++        uint32_t ptr=(uint32_t)(uintptr_t)(b+size);
++        /* Short writes are common. Keep the 16-byte copy local in the
++           guest instead of calling the Windows C runtime per write. */
++        for (unsigned i=0;i<count;i++)
++            __builtin_memcpy(b+size+16*i,source+16*i,16);
++        memcpy(b+12,&ptr,4);
++    }
++    p->size+=len;
++    ++p->count;
++    int32_t result=0;
++    if (kind==1) {
++        ++q6.stats.draws;
++        if (nf6_drain(b+ret_offset)) return 1;
++        memcpy(&result,b+ret_offset,4);
++    }
++    memcpy((unsigned char*)block+ret_offset,&result,4);
++    return 0;
++}
++#endif
+diff --git a/src/d3d9shim/wire.h b/src/d3d9shim/wire.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d0059e425266f95ac13cd50b3f9da494afeac36
+--- /dev/null
++++ b/src/d3d9shim/wire.h
+@@ -0,0 +1,72 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Madeira World Native6. Private, versioned extension for Nightly 225.
++ * No host pointers or function addresses cross the boundary.
++ */
++#ifndef NF6_WIRE_H
++#define NF6_WIRE_H
++#include <stdint.h>
++#include <stddef.h>
++#define NF6_QUERY  0x36514e4644423031ull
++#define NF6_ACK    0x36414e4644423031ull
++#define NF6_PACKET 0x36504e4644423031ull
++#define NF6_SEAL   0x36444f4eu
++#define NF6_CAP 16384u
++#define NF6_MAX 128u
++#define NF6_API 0xf49329770a2bc97bull
++#define NF6_BAD ((int32_t)0xc000000du)
++/* method, operation, ABI bytes, HRESULT offset, max float regs / 1=draw */
++#define NF6_OPS(X) \
++ X(SetRenderState,80,24,16,0) \
++ X(SetTexture,88,24,20,0) \
++ X(SetTextureStageState,90,24,20,0) \
++ X(SetSamplerState,92,24,20,0) \
++ X(DrawPrimitive,104,24,20,1) \
++ X(DrawIndexedPrimitive,105,40,32,1) \
++ X(SetVertexDeclaration,110,24,16,0) \
++ X(SetVertexShader,115,24,16,0) \
++ X(SetVertexShaderConstantF,117,24,20,256) \
++ X(SetStreamSource,123,32,28,0) \
++ X(SetIndices,127,24,16,0) \
++ X(SetPixelShader,130,24,16,0) \
++ X(SetPixelShaderConstantF,132,24,20,224)
++struct nf6_init {
++    uint64_t api, answer;
++    uint32_t version, ptr, ops, status;
++};
++struct nf6_packet {
++    uint64_t magic, device;
++    uint32_t size, count; /* data bytes excluding header, command count */
++    uint32_t done, error, fail_op; /* one-based index of first error */
++    int32_t hr, rc; /* first failing HRESULT / NTSTATUS */
++    uint32_t seal;
++    unsigned char data[NF6_CAP];
++};
++struct nf6_record {
++    uint32_t op, len; /* header included, 8-byte aligned */
++};
++_Static_assert(offsetof(struct nf6_packet,data)==48,"packet");
++_Static_assert(sizeof(struct nf6_record)==8,"record");
++_Static_assert(sizeof(struct nf6_init)==32,"startup");
++
++/* Stream8 embeds one synchronous transient draw after zero or more state records.
++ * Only 32-bit guest data offsets and opaque device/resource handles cross to DXMT. */
++#define NF8_QUERY  0x38514e4644423031ull
++#define NF8_ACK    0x38414e4644423031ull
++#define NF8_PACKET 0x38504e4644423031ull
++#define NF8_STREAM 0x80000008u
++struct nf8_stream {
++    uint64_t self,vb,ib;
++    uint32_t offset,stride,topology,primitives,data,vertices,index_data,index_format;
++    int32_t ret;
++    uint32_t status;
++};
++_Static_assert(sizeof(struct nf8_stream)==64,"Stream8 ABI");
++_Static_assert(offsetof(struct nf8_stream,ret)==56,"Stream8 result");
++
++/* Draw9. A distinct packet type is only enabled after the new handshake. */
++#define NF9_QUERY  0x39514e4644423031ull
++#define NF9_ACK    0x39414e4644423031ull
++#define NF9_PACKET 0x39504e4644423031ull
++#define NF9_LIMIT 8u
++#define NF9_KIND 0x90000009u
++#endif

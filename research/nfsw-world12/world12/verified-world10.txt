@@ -1,0 +1,71 @@
+Madeira World 10. 0.2.225, build 225.10, unsigned IPA.
+Base IPA SHA256 d387d2f352ae518812546bea36a9ef864d3481102fbd3b23db2648fc40241ec6
+Madeira SHA256 45e90ab9113e3af867d71ee62f6c4eda77e0238e9774f63ea188e393f95834c7 -> 03cd63ed893c49124c9781858e103bef573e29dc202914748f4880ffde5b57fe, slot 0 -> 0x103b2e250, 16 targets
+Verified World 10 ARM64 budget, initialization and receiver SHA256 36e220f30100b6daf3d1c26789778ba83f7416125bed4146e109c1015df78f78
+D3D9 SHA256 754330939fc9efba44fc25e5a8b55e8d5a04f2e7a29957aa178813c917db57ce -> 40f1034802ba737416b4a4f57f3a34d735d134c9616981126075f33acfe27d40, 12 exports, 81 imports
+WoW64 control matches stock sections excluding .buildid; 24 exports and all imports unchanged
+xtajit.dll SHA256 151905013158f6dbf5410f77fe15fbd198feec1d89d1c45b6434110befd1c112
+com.willfaust.madeora.world 0.2.225 225.10
+com.willfaust.madeora.world.JITHelper 0.2.225 225.10
+com.willfaust.madeora.world.MemoryHost 0.2.225 225.10
+Verified 2841 ZIP entries, 740 i386 files and 910 runtime hashes
+Madeira-World-10.ipa 368864325 bytes SHA256 e3fdf4bc53325b21f6a0d797bc210dee16a76fccbb789e25b35068bc376b5fcb
+Requires normal user signing before installation.
+PASS CRC and SHA of all 2841 members vs released Draw9. Changes limited to the D3D9 guest pair, host and three version records. FEX unchanged.
+The first SHA pair describes the intermediate link. The final host is the next line.
+The Draw9 control uses the former guest. Unicorn tests use simulated system calls and GPU methods.
+PASS 10000 per-frame texture timings, deadlines, overlap counts, multi-lock frames, long pauses and frame-window alignment
+PASS Texture10 handshake, revocation on ordinary same-window init, independent windows, failures
+PASS linked ARM64 receiver at 0x103b2fec0: 82 legacy, 223 Stream8, 166 Draw9 suite runs, 15 methods, init/fallback, order, limits, atomic validation, HRESULT/NTSTATUS and counters
+PASS 6369 ARM64 noteLevelUploaded trials at three image slides, disabled/foreign equivalence, resource guards, stock fallback, cold 32 MiB, adaptive 80 MiB cap, saturation, no double charging
+PASS Stream8 i386 to ARM64: actual DrawPrimitive and DrawIndexedPrimitive, VB/IB mirrors, 16/32-bit rebasing, state prefix, one dispatch, stats, queue reuse, opt-out, failed state, detach, draw and restoration paths
+PASS Draw9 i386 to ARM64: 8 draws in one dispatch, ordered states, 16/32-bit indices, 42 guards, exact bounds, stats, opt-out, direct/UP/close barriers, record/byte caps, HRESULT and NTSTATUS errors without replay
+PASS i386 PE to ARM64 receiver: handshake, 3 packets, duplicate states, VS/PS copies, indexed draws, synchronous HRESULT and direct fallback after device loss
+PASS constants: 778 writes, 585 duplicates on each path. Same packet trace, bit patterns, overlapping ranges, epoch change and loss.
+i386 guest instruction counts, baseline Draw9
+ 1 vec4: miss 161 -> 141, hit 80 -> 85
+ 2 vec4: miss 188 -> 151, hit 94 -> 99
+ 4 vec4: miss 208 -> 181, hit 122 -> 103
+ 8 vec4: miss 240 -> 199, hit 178 -> 131
+12 vec4: miss 272 -> 217, hit 234 -> 159
+16 vec4: miss 304 -> 235, hit 290 -> 187
+24 vec4: miss 368 -> 271, hit 402 -> 243
+32 vec4: miss 432 -> 307, hit 514 -> 299
+PASS 16 game/launcher/other and CPU+texture option combinations, i386 PE to ARM64
+PASS all 15 secondary vertex stream guards, both CPU modes
+Synthetic i386 sequence x8. Baseline, off, CPU10: Counter({'steps': 8929, 'locked': 9, 'enter': 9, 'leave': 9}) Counter({'steps': 8939, 'locked': 9, 'enter': 9, 'leave': 9}) Counter({'steps': 8289, 'enter': 9, 'leave': 9})
+PASS identical order and parameters, same critical sections, fewer locked operations
+Control: first state block does not hold a device reference (3, expected 4)
+After #172: device alive, state blocks released=1, modeled device refs=64
+After #180: device alive, state blocks released=2, modeled device refs=65
+After #192: device alive, state blocks released=3, modeled device refs=66
+PASS: public/private ownership, 13 child kinds, cached identity, allocation failure, child-first cleanup, subresources, 10000 reacquisitions
+PASS: 400 reset cycles, both RT/BB orders, aliasing, app-held surfaces, teardown without reset, texture/stream/index and shader bindings
+PASS: game scope, AA values 0..16, quality 0..2, 5 surface/chain slots, probe release on success and failure
+PASS: simulated Reset/Ex, failure propagation, 306850 mock rejections with bounded extra diagnostics, subsequent success
+PASS: phase 1, 324 opcodes + unknown, 15 TLS/lock and 10 TLS-only paths omitted
+PASS: phase 2, 324 opcodes + unknown, 0 TLS/lock and 0 TLS-only paths omitted
+PASS: 3000 synthetic handles, comparisons per successful lookup 6.794 -> 1.000
+PASS: 6000 synthetic handles, comparisons per successful lookup 12.616 -> 1.000
+PASS: 12000 synthetic handles, comparisons per successful lookup 24.330 -> 1.000
+PASS: 49152 synthetic handles, comparisons per successful lookup 96.626 -> 2.000
+PASS: collision chains, stale generation rejection, slot reuse, complete removal
+PASS: mock DXMT 225, 9 updates of 6 mips, identical bytes, modeled drains 5 -> 0 outside host cache. Eligibility, concurrent mip locks, limits, teardown, injected transport and HRESULT errors passed.
+PASS: generated CreateTexture, LockRect, UnlockRect and mirror report, descending mip order, shared, off and usage exclusions
+PASS: i386 LTO code for 5 frequent methods, folded helper calls, arena growth and required binding updates present
+PASS: mock DP/UP and indexed UP, 16/32-bit rebasing, guest shadow, restoration, validation, mirror lifetime and injected failures
+PASS: actual cached thunks, value changes, shader ranges, references, recording, Apply, UP draws, cache off, HRESULT and transport errors
+PASS: lock timing buckets
+PASS: state slots, signed zero/NaN payloads, unaligned reads, failure/rollover and 120000 overlapping VS/PS write checks
+PASS: 120000 randomized vertex spans, boundary/overflow cases, exact DP/16/32-bit indexed fetches, scratch canaries
+Frame windows, p95, p99, 60 FPS budget, 20/33 ms thresholds, spikes and pause handling: PASS
+[nfsw-frame] dxmt n=120 bb=1680x1050 aaType=2 quality=0 bbSamples=2 fps10=500 meanUs=20000 p95Ms=20 p99Ms=20 maxUs=20000 over50=0 presentUs=1500 outsideUs=18500 syncUs=400 waitUs=700 worstPresentUs=1500 within60=0 over20=0 over33=0
+Game filter, disable switch, rate, timing, resolution switch: PASS
+Synthetic 120 x (11 state calls + draw + Present): 1560 identical events, 1560 -> 240 dispatcher calls, 1320 saved
+PASS Native6 guest + C host: order, data copies, fallback, limits, barriers, device lifetime and errors
+All bytes except receiver and slot 0 unchanged. Rebase next preserved.
+Decoded all 20 branches against 16 indexed functions at three image slides.
+llvm-objdump verified the new dyld target and ten other table entries.
+Seven negative tests passed. No source IPA modified.
+The first line of test_refs.py output for the original control describes a preexisting issue. The corrected version passed.
+Synthetic instruction counts exclude FEX and system work. No FPS measured on iPad in this build.

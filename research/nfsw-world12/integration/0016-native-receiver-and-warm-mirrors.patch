@@ -1,0 +1,499 @@
+diff --git a/src/d3d9/d3d9_texture.cpp b/src/d3d9/d3d9_texture.cpp
+index 6e298edc6b72776e979aafffe6e6c57d07dfab1c..55042c3f53790b28477dc5817eff0cbb1bbb34cd 100644
+--- a/src/d3d9/d3d9_texture.cpp
++++ b/src/d3d9/d3d9_texture.cpp
+@@ -15,6 +15,10 @@
+ 
+ #include "d3d9_census.hpp"
+ 
++#if defined(DXMT_IOS) && defined(DXMT_MADEIRA)
++extern "C" int dxmt_nfsw_warm_mirror(const void *backing);
++#endif
++
+ namespace dxmt {
+ 
+ // Shared per-level setup. The ctor stashes m_textureRaw +
+@@ -397,7 +401,14 @@ MTLD3D9Texture::noteLevelUploaded(uint32_t level) {
+       return;
+     if (bytes && bytes <= 256u * 1024u) {
+       size_t used = retainedMirrorBytes.load(std::memory_order_relaxed);
+-      while (used <= kMirrorRetentionBudget - bytes) {
++      size_t budget = kMirrorRetentionBudget;
++#if defined(DXMT_IOS) && defined(DXMT_MADEIRA)
++      // Keep re-downloaded mirrors in a larger shared pool. The cold cap
++      // and the existing per-mirror size, lifetime and ownership rules stay.
++      if (m_mirror_download_count && dxmt_nfsw_warm_mirror(m_mirrorBacking))
++        budget = 80u * 1024u * 1024u;
++#endif
++      while (used <= budget - bytes) {
+         if (retainedMirrorBytes.compare_exchange_weak(used, used + bytes, std::memory_order_relaxed)) {
+           m_retainedMirrorBytes = bytes;
+           return;
+diff --git a/src/d3d9/unix/d3d9_unix_table.c b/src/d3d9/unix/d3d9_unix_table.c
+index 12c831c8179f98152bcd65f8df2d1a296d687743..bc7fff42344a76f11ccd2799aba74d87a47cc745 100644
+--- a/src/d3d9/unix/d3d9_unix_table.c
++++ b/src/d3d9/unix/d3d9_unix_table.c
+@@ -31,7 +31,8 @@
+ 
+ /* WOW64_DESIGN.md 7.4 rule 3: both tables the same length, the 32-bit
+  * variant at the SAME index as its 64-bit twin.  Here they are the same
+- * FUNCTIONS as well, and that is a property of the wire format rather than
++ * FUNCTIONS for normal calls. WoW64 slot 0 also accepts World 12 packets.
++ * One shared handler per standard operation follows from the wire format rather than
+  * a shortcut: a parameter block's pointer fields are uint32_t, so a block
+  * can only have been written by a 32-bit caller and there is exactly one
+  * correct way to read one.  A _32 variant would have nothing to do
+@@ -365,6 +366,14 @@ extern NTSTATUS _d3d9_arena_register(void *args);
+ extern NTSTATUS _d3d9_window_state(void *args);
+ extern NTSTATUS _d3d9_create_interface(void *args);
+ 
++/* Only the iOS WoW64 startup slot negotiates World 12 packets. */
++#if defined(DXMT_IOS) && defined(DXMT_MADEIRA)
++#include "nfsw_dispatch.inc"
++#define DXMT_WOW64_INIT nf_wow64_entry
++#else
++#define DXMT_WOW64_INIT _d3d9_init
++#endif
++
+ const void *const dxmt_d3d9_unix_call_funcs[D3D9SHIM_OP_COUNT] = {
+     /*   0 */ (const void *)_d3d9_init,
+     /*   1 */ (const void *)_d3d9_D3D9Ex_QueryInterface,
+@@ -693,7 +702,7 @@ const void *const dxmt_d3d9_unix_call_funcs[D3D9SHIM_OP_COUNT] = {
+ };
+ 
+ const void *const dxmt_d3d9_unix_call_wow64_funcs[D3D9SHIM_OP_COUNT] = {
+-    /*   0 */ (const void *)_d3d9_init,
++    /*   0 */ (const void *)DXMT_WOW64_INIT,
+     /*   1 */ (const void *)_d3d9_D3D9Ex_QueryInterface,
+     /*   2 */ (const void *)_d3d9_D3D9Ex_AddRef,
+     /*   3 */ (const void *)_d3d9_D3D9Ex_Release,
+diff --git a/src/d3d9/unix/nf12_host.h b/src/d3d9/unix/nf12_host.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd9ab99226649209d8ddca287a1b0ee5f36c068c
+--- /dev/null
++++ b/src/d3d9/unix/nf12_host.h
+@@ -0,0 +1,61 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Validate before dispatch. One shadow per negotiated 32-bit device.
++ * Volatile loop used only for generation rollover, avoiding an external
++ * bzero dependency in this small standalone receiver. */
++#include "nf12_wire.h"
++typedef uint32_t nf12_v __attribute__((vector_size(16)));
++#define NF12_FORCE static inline __attribute__((always_inline))
++#ifndef __clang__
++/* GCC host differential tests. Clang lowers the builtin for ARM64. */
++static inline unsigned nf12_any(nf12_v d) { return d[0]|d[1]|d[2]|d[3]; }
++#else
++#define nf12_any __builtin_reduce_max
++#endif
++NF12_FORCE nf12_v nf12_read(const void *src) {
++    nf12_v v;
++    __builtin_memcpy(&v,src,16);
++    return v;
++}
++NF12_FORCE int nf12_filter(struct nf12_shadow *s, unsigned char *b, unsigned op, uint32_t idx, uint32_t n)
++{
++    uint32_t gen=word(b+20), ok=0;
++    __builtin_memcpy(b+20,&ok,4);
++    if (gen<s->last) {
++        for (unsigned j=0;j<2;j++) {
++            volatile uint32_t *p=s->bank[j].epoch;
++            for (unsigned i=0;i<256;i++) p[i]=0;
++        }
++    }
++    s->last=gen;
++    struct nf12_bank *k=&s->bank[op==132];
++    unsigned char *dst=(unsigned char*)&k->data[idx][0];
++    const unsigned char *src=b+24;
++    uint32_t *st=k->epoch+idx;
++    s->checks++;
++    s->vectors+=n;
++    /* Overwrite only the local comparison cache. Accumulate any changed
++       bit across the whole span in NEON, reducing to one branch at the end.
++       A failed setter permanently stops batching for this device. */
++    const nf12_v gen4={gen,gen,gen,gen};
++    nf12_v d={0,0,0,0};
++    for (;n>=4;n-=4,st+=4,src+=64,dst+=64) {
++        d|=nf12_read(st)^gen4;
++        __builtin_memcpy(st,&gen4,16);
++        for (unsigned j=0;j<4;j++) {
++            nf12_v v=nf12_read(src+16*j);
++            d|=nf12_read(dst+16*j)^v;
++            __builtin_memcpy(dst+16*j,&v,16);
++        }
++    }
++    for (;n;n--,st++,src+=16,dst+=16) {
++        nf12_v v=nf12_read(src);
++        d[0]|=(*st^gen);
++        *st=gen;
++        d|=nf12_read(dst)^v;
++        __builtin_memcpy(dst,&v,16);
++    }
++    if (nf12_any(d)) return 0;
++    ++s->hits;
++    return 1;
++}
++#undef NF12_FORCE
+diff --git a/src/d3d9/unix/nf8_host.h b/src/d3d9/unix/nf8_host.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2334bb4781b5f15461586142428ec4f971585c62
+--- /dev/null
++++ b/src/d3d9/unix/nf8_host.h
+@@ -0,0 +1,115 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Madeira 225 WoW64. Parameter blocks live on this native stack only for
++ * the duration of a call. DXMT widens the two explicit guest pointers
++ * (data and index_data) and checks their ranges through D3D9_IN_WINDOW.
++ * Neither a temporary parameter block nor a guest pointer is retained.
++ */
++#ifndef NF8_HOST_H
++#define NF8_HOST_H
++#define NF8_INLINE static inline __attribute__((always_inline))
++#define NF8_EFAIL ((int32_t)0x80004005u)
++extern int32_t _d3d9_Device9Ex_DrawPrimitiveUP(void *);
++extern int32_t _d3d9_Device9Ex_DrawIndexedPrimitiveUP(void *);
++
++/* Layout from d3d9shim_ops.h, validated on both sides of the bridge. */
++struct nf8_vb_args {
++    uint64_t self, buffer;
++    uint32_t stream_idx, offset, stride;
++    int32_t ret;
++};
++struct nf8_ib_args {
++    uint64_t self, buffer;
++    int32_t ret;
++    uint32_t pad;
++};
++struct nf8_up_args {
++    uint64_t self;
++    uint32_t topology, primitives, data, stride;
++    int32_t ret;
++    uint32_t pad;
++};
++struct nf8_iup_args {
++    uint64_t self;
++    uint32_t topology, min_vertex, vertices, primitives;
++    uint32_t index_data, index_format, data, stride;
++    int32_t ret;
++    uint32_t pad;
++};
++#define NF8_ASSERT(type,len,offset) \
++    _Static_assert(sizeof(struct type)==len && offsetof(struct type,ret)==offset, #type)
++NF8_ASSERT(nf8_vb_args,32,28);
++NF8_ASSERT(nf8_ib_args,24,16);
++NF8_ASSERT(nf8_up_args,32,24);
++NF8_ASSERT(nf8_iup_args,48,40);
++NF8_ASSERT(nf8_stream,64,56);
++#undef NF8_ASSERT
++
++/* Recheck the transport bounds, without rescanning the original index
++ * array. nf_span_build already checked the full index range and rebased
++ * the indices before the host was called. */
++NF8_INLINE int nf8_valid(const struct nf8_stream *s) {
++    uint32_t count=s->primitives;
++    if (!s->vb || !count || count>16384u || !s->vertices || s->vertices>16384u ||
++        s->stride<4 || s->stride>256 || ((s->stride|s->offset)&3u)) return 0;
++    switch(s->topology) {
++        case 1:break;
++        case 2:count*=2;break;
++        case 3:count++;break;
++        case 4:count*=3;break;
++        case 5:count+=2;break;
++        default:return 0;
++    }
++    uint32_t vbytes=s->vertices*s->stride;
++    if (count>16384u || vbytes>65536u || s->offset>768u*1024u-vbytes ||
++        s->data<65536u || s->data>0xffffffffu-(vbytes-1)) return 0;
++    if (!s->ib)
++        return s->vertices==count && !s->index_data && !s->index_format;
++    if (s->index_format!=101 && s->index_format!=102) return 0;
++    uint32_t ibytes=count*(s->index_format==101?2u:4u);
++    return s->index_data>=65536u && !(s->index_data&3u) &&
++           s->index_data<=0xffffffffu-(ibytes-1);
++}
++
++/* Never retry a draw, including on an NTSTATUS error. Restore every
++ * possibly changed binding. A successful VB restore after failed detach
++ * is the only result that allows falling back to an ordinary draw. */
++NF8_INLINE int32_t nf8_submit(const struct nf8_stream *s, unsigned char *out,
++                             int32_t *reported) {
++    struct nf8_vb_args vb={s->self,0,0,0,0,NF8_EFAIL};
++    int32_t rc=_d3d9_Device9Ex_SetStreamSource(&vb);
++    int32_t hr=rc?NF8_EFAIL:vb.ret;
++    uint32_t status=2;
++    if (hr>=0) {
++        status=1;
++        if (s->ib) {
++            struct nf8_iup_args up={s->self,s->topology,0,s->vertices,s->primitives,
++                s->index_data,s->index_format,s->data,s->stride,NF8_EFAIL,0};
++            rc=_d3d9_Device9Ex_DrawIndexedPrimitiveUP(&up);
++            hr=rc?NF8_EFAIL:up.ret;
++            struct nf8_ib_args ib={s->self,s->ib,NF8_EFAIL,0};
++            int32_t irc=_d3d9_Device9Ex_SetIndices(&ib);
++            if (irc || ib.ret<0) {
++                status=3;
++                rc=irc; hr=irc?NF8_EFAIL:ib.ret;
++            }
++        } else {
++            struct nf8_up_args up={s->self,s->topology,s->primitives,
++                                    s->data,s->stride,NF8_EFAIL,0};
++            rc=_d3d9_Device9Ex_DrawPrimitiveUP(&up);
++            hr=rc?NF8_EFAIL:up.ret;
++        }
++    }
++    struct nf8_vb_args restore={s->self,s->vb,0,s->offset,s->stride,NF8_EFAIL};
++    int32_t vrc=_d3d9_Device9Ex_SetStreamSource(&restore);
++    if (vrc || restore.ret<0) {
++        status=3;
++        rc=vrc; hr=vrc?NF8_EFAIL:restore.ret;
++    }
++    __builtin_memcpy(out+offsetof(struct nf8_stream,ret),&hr,sizeof(hr));
++    __builtin_memcpy(out+offsetof(struct nf8_stream,status),&status,sizeof(status));
++    *reported=hr;
++    return rc;
++}
++#undef NF8_EFAIL
++#undef NF8_INLINE
++#endif
+diff --git a/src/d3d9/unix/nfsw_dispatch.inc b/src/d3d9/unix/nfsw_dispatch.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..7667cd96ce4fd5fdc5540c55f73bc31a9c1f5f6b
+--- /dev/null
++++ b/src/d3d9/unix/nfsw_dispatch.inc
+@@ -0,0 +1,64 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Madeira Converter Exception, see LICENSE-MADEIRA.md.
++ * Compiled in d3d9_unix_table.c on the native Madeira path only.
++ * Replaces the address-specific tex10.S handshake with C11.
++ */
++#include <stdatomic.h>
++#include "nfsw_receiver.inc"
++
++#define NF10_QUERY 0x41514e4644423031ull
++#define NF10_ACK   0x41414e4644423031ull
++_Static_assert(D3D9SHIM_API_HASH == NF6_API && D3D9SHIM_OP_COUNT == 324,
++               "Revalidate the NFS World extension when the D3D9 contract changes");
++#define NF_VERIFY(name,id,sz,at,k) \
++    _Static_assert(D3D9OP_Device9Ex_##name == id && \
++        sizeof(struct d3d9_Device9Ex_##name##_params) == sz && \
++        offsetof(struct d3d9_Device9Ex_##name##_params, ret) == at, #name);
++NF6_OPS(NF_VERIFY)
++#undef NF_VERIFY
++
++/* World 12 remembers one window. A different process cannot borrow its
++ * retention allowance. A plain init in a reused window clears the tag. */
++static _Atomic(uintptr_t) nf_texture_window;
++int dxmt_nfsw_warm_mirror(const void *backing);
++int dxmt_nfsw_warm_mirror(const void *backing)
++{
++    uintptr_t owner = (uintptr_t)backing >> 32;
++    return owner && owner == atomic_load_explicit(&nf_texture_window, memory_order_acquire);
++}
++
++static NTSTATUS nf_wow64_entry(void *arg)
++{
++    if (!D3D9_IN_WINDOW(arg, sizeof(struct d3d9_init_params)))
++        return STATUS_INVALID_PARAMETER;
++    uint64_t kind = wide(arg);
++    if (kind == NF6_PACKET || kind == NF8_PACKET || kind == NF9_PACKET) {
++        if (!D3D9_IN_WINDOW(arg, sizeof(struct nf6_packet)))
++            return STATUS_INVALID_PARAMETER;
++        return nf6_entry(arg);
++    }
++    if (kind != NF6_API)
++        return _d3d9_init(arg);
++
++    struct d3d9_init_params *p = arg;
++    uint64_t request = p->native_hash;
++    /* Use the actual generated init type across the call. The archived
++     * freestanding receiver used a second struct with the same layout. */
++    NTSTATUS rc = _d3d9_init(arg);
++    uintptr_t window = (uintptr_t)arg >> 32;
++    int valid = !rc && !p->status && p->native_hash == NF6_API &&
++        p->api_version == 1 && p->ptr_size == 4 && p->op_count == 324;
++    if (window && valid && (request == NF10_QUERY || request == NF12_QUERY)) {
++        atomic_store_explicit(&nf_texture_window, window, memory_order_release);
++        p->native_hash = request == NF12_QUERY ? NF12_ACK : NF10_ACK;
++    } else if (window) {
++        atomic_compare_exchange_strong_explicit(&nf_texture_window, &window, 0,
++            memory_order_release, memory_order_relaxed);
++    }
++    if (valid) {
++        if (request == NF6_QUERY) p->native_hash = NF6_ACK;
++        if (request == NF8_QUERY) p->native_hash = NF8_ACK;
++        if (request == NF9_QUERY) p->native_hash = NF9_ACK;
++    }
++    return rc;
++}
+diff --git a/src/d3d9/unix/nfsw_receiver.inc b/src/d3d9/unix/nfsw_receiver.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..08787ef8a6e16d9a989da7fdc8a68dbce35eca6d
+--- /dev/null
++++ b/src/d3d9/unix/nfsw_receiver.inc
+@@ -0,0 +1,127 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * ARM64 static receiver. Only the 32-bit D3D9 startup slot is extended.
++ * Standalone and regular source builds use the same receiver. */
++#include "wire.h"
++extern int32_t _d3d9_init(void *);
++#define NF_DECL(name,op,bytes,offset,kind) extern int32_t _d3d9_Device9Ex_##name(void *);
++NF6_OPS(NF_DECL)
++#undef NF_DECL
++#include "nf8_host.h"
++static inline __attribute__((always_inline)) uint32_t word(const void *p) {
++    uint32_t u; __builtin_memcpy(&u,p,4); return u;
++}
++static inline __attribute__((always_inline)) uint64_t wide(const void *p) {
++    uint64_t u; __builtin_memcpy(&u,p,8); return u;
++}
++#include "nf12_host.h"
++static int32_t nf6_entry(void *arg) {
++    if (!arg) return NF6_BAD;
++    uint64_t magic=wide(arg);
++    int streaming=magic==NF8_PACKET, multi=magic==NF9_PACKET;
++    if (!streaming && !multi && magic!=NF6_PACKET) return NF6_BAD;
++    if ((uintptr_t)arg & 7) return NF6_BAD;
++    struct nf6_packet *p=(struct nf6_packet *)arg;
++    uint32_t bytes=p->size, n=p->count, pos=0;
++    p->done=p->error=p->fail_op=p->seal=0; p->hr=p->rc=0;
++    if (!n || n>NF6_MAX || bytes>NF6_CAP || bytes<n*32 ||
++        !p->device || (bytes&7) ||
++        (uint32_t)(uintptr_t)arg>0xffffffffu-48u-bytes) return NF6_BAD;
++    /* A Stream8 packet must finish with exactly one stream command.
++       Keep the validated arguments on our stack across state setters. */
++    struct nf8_stream stream;
++    unsigned char *tail=0;
++    struct nf12_shadow *cache12=0;
++    /* Capture offsets, opcodes and float register bounds in native memory
++       during the validation pass. No second interpretation of mutable
++       guest lengths or array indices after dispatch begins. */
++    struct nf12_plan {uint16_t pos; uint8_t op, count; uint32_t first;} plan[NF6_MAX];
++    uint32_t normal=n, draw_count=0;
++    if (streaming) {
++        const uint32_t length=sizeof(stream)+8u;
++        if (bytes<length) return NF6_BAD;
++        normal=n-1;
++        bytes-=length;
++        tail=p->data+bytes+8;
++        if (word(tail-8)!=NF8_STREAM || word(tail-4)!=length) return NF6_BAD;
++        __builtin_memcpy(&stream,tail,sizeof(stream));
++        if (stream.self!=p->device || !nf8_valid(&stream)) return NF6_BAD;
++    }
++    /* All records checked before any call. The Wow64 B windows of this
++       build are aligned to 4 GiB. Shader pointers address the inline
++       copy directly following the parameter block. No pointer retention. */
++    for (uint32_t i=0;i<normal;++i) {
++        if (bytes-pos<32) return NF6_BAD;
++        unsigned char *b=p->data+pos+8;
++        uint32_t op=word(b-8), len=word(b-4), fixed, kind;
++        if (len>bytes-pos || wide(b)!=p->device) return NF6_BAD;
++        unsigned marked=op&NF12_MARK;
++        if (marked) {
++            op^=NF12_MARK;
++            if ((op!=117 && op!=132) || len<32 || !word(b+20) ||
++                (uint32_t)(uintptr_t)arg>0xffffffffu-NF12_AT-sizeof(struct nf12_shadow)) return NF6_BAD;
++            if (!cache12) {
++                cache12=(struct nf12_shadow*)((unsigned char*)arg+NF12_AT);
++                if (cache12->magic!=NF12_STAMP || cache12->device!=p->device) return NF6_BAD;
++            }
++        }
++        switch(op) {
++#define NF_CHECK(name,id,sz,off,k) case id:fixed=sz+8;kind=k;break;
++            NF6_OPS(NF_CHECK)
++#undef NF_CHECK
++            default:return NF6_BAD;
++        }
++        /* Require the full ABI prefix before reading any op-specific fields. */
++        if (len<fixed) return NF6_BAD;
++        uint32_t vectors=0,start=0;
++        if (kind>1) {
++            uint32_t count=word(b+16);
++            if (!count || count>32 || word(b+8)>kind-count ||
++                word(b+12)!=(uint32_t)(uintptr_t)(b+24)) return NF6_BAD;
++            fixed+=16*count;
++            if (marked) {vectors=count;start=word(b+8);}
++        } else if (kind==1) {
++            if (multi) {
++                /* Draw9 has no transient payloads. Validate all records,
++                 * including any trailing state, before the first dispatch. */
++                if (op!=105 || len!=48 || word(b+8)!=4 || !word(b+20) ||
++                    !word(b+28) || ++draw_count>NF9_LIMIT) return NF6_BAD;
++            } else if (i+1!=n) return NF6_BAD;
++        }
++        if (len!=fixed) return NF6_BAD;
++        plan[i]=(struct nf12_plan){pos,op,vectors,start};
++        pos+=len;
++    }
++    if (pos!=bytes || (multi && !draw_count)) return NF6_BAD;
++    for (uint32_t i=0;i<normal;++i) {
++        unsigned char *b=p->data+plan[i].pos+8;
++        uint32_t op=plan[i].op;
++        int32_t rc,hr;
++        if (plan[i].count) {
++            if (word(b+8)!=plan[i].first || word(b+16)!=plan[i].count ||
++                word(b+12)!=(uint32_t)(uintptr_t)(b+24) || !word(b+20)) return NF6_BAD;
++            if (nf12_filter(cache12,b,op,plan[i].first,plan[i].count)) {p->done=i+1;continue;}
++        }
++        switch(op) {
++#define NF_DO(name,id,sz,off,k) case id:rc=_d3d9_Device9Ex_##name(b);hr=(int32_t)word(b+off);break;
++            NF6_OPS(NF_DO)
++#undef NF_DO
++            default:return NF6_BAD;
++        }
++        p->done=i+1;
++        if (rc || hr<0) {
++            p->error=i+1; p->fail_op=op; p->hr=hr; p->rc=rc;
++            /* No command can be replayed twice, including a failed draw. */
++            break;
++        }
++    }
++    if (streaming && !p->error) {
++        int32_t hr;
++        int32_t rc=nf8_submit(&stream,tail,&hr);
++        p->done=n;
++        if (rc || hr<0) {
++            p->error=n; p->fail_op=NF8_STREAM; p->hr=hr; p->rc=rc;
++        }
++    }
++    p->seal=NF6_SEAL;
++    return 0;
++}
+diff --git a/src/d3d9shim/gen_d3d9_thunks.py b/src/d3d9shim/gen_d3d9_thunks.py
+index 652ae67a63b6307842215caab59d3202f2bc2941..de031dad4563b16b369eb82975b7257f23b60794 100644
+--- a/src/d3d9shim/gen_d3d9_thunks.py
++++ b/src/d3d9shim/gen_d3d9_thunks.py
+@@ -1738,7 +1738,8 @@ def emit_unix_table_c():
+ 
+ /* WOW64_DESIGN.md 7.4 rule 3: both tables the same length, the 32-bit
+  * variant at the SAME index as its 64-bit twin.  Here they are the same
+- * FUNCTIONS as well, and that is a property of the wire format rather than
++ * FUNCTIONS for normal calls. WoW64 slot 0 also accepts World 12 packets.
++ * One shared handler per standard operation follows from the wire format rather than
+  * a shortcut: a parameter block's pointer fields are uint32_t, so a block
+  * can only have been written by a 32-bit caller and there is exactly one
+  * correct way to read one.  A _32 variant would have nothing to do
+@@ -1751,11 +1752,22 @@ def emit_unix_table_c():
+         o.append("extern NTSTATUS _d3d9_%s(void *args);" % op_symbol(it, m))
+         del opname, i
+     o.append("")
++    o.append("""/* Only the iOS WoW64 startup slot negotiates World 12 packets. */
++#if defined(DXMT_IOS) && defined(DXMT_MADEIRA)
++#include "nfsw_dispatch.inc"
++#define DXMT_WOW64_INIT nf_wow64_entry
++#else
++#define DXMT_WOW64_INIT _d3d9_init
++#endif
++""")
+     for table in ("dxmt_d3d9_unix_call_funcs", "dxmt_d3d9_unix_call_wow64_funcs"):
+         o.append("const void *const %s[D3D9SHIM_OP_COUNT] = {" % table)
+         for i, (opname, it, m) in enumerate(OPS):
+-            o.append("    /* %3d */ (const void *)_d3d9_%s,"
+-                     % (i, op_symbol(it, m)))
++            symbol = "_d3d9_" + op_symbol(it, m)
++            if table == "dxmt_d3d9_unix_call_wow64_funcs" and i == 0:
++                assert symbol == "_d3d9_init"
++                symbol = "DXMT_WOW64_INIT"
++            o.append("    /* %3d */ (const void *)%s," % (i, symbol))
+             del opname
+         o.append("};")
+         o.append("")

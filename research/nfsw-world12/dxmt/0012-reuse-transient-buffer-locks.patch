@@ -1,0 +1,279 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index 5724bdde3b7d3eb938a22105af9ed7c719088917..b2df2f7382fbcafe2f46bad836a2db7de436f13f 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -443,6 +443,7 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+             nf6_open(dev,&extra->nf_cache,nf_option("MADEIRA_NFSW_BATCH"));
+             nf8_open(extra->nf_s.mode && nf_option("MADEIRA_NFSW_STREAM8"));
+             nf9_open(extra->nf_s.mode && nf_option("MADEIRA_NFSW_DRAW9"));
++            nf11_open(extra->nf_s.mode && nf_option("MADEIRA_NFSW_VB11"));
+         }
+         char line[192];
+         snprintf(line, sizeof(line),
+diff --git a/src/d3d9shim/d3d9shim_main.c b/src/d3d9shim/d3d9shim_main.c
+index c539c60a6fb70adc8a90be72d9123c78492ffd3d..ee0b455000c6859ffe39275d4af03574fb0f9bf2 100644
+--- a/src/d3d9shim/d3d9shim_main.c
++++ b/src/d3d9shim/d3d9shim_main.c
+@@ -205,6 +205,7 @@ extern LONG WINAPI __wine_init_unix_call(void);
+ __attribute__((used)) int nf10_cpu;
+ #define NF10_QUERY 0x41514e4644423031ull
+ #define NF10_ACK   0x41414e4644423031ull
++#define NF11_VB 1
+ #include "nf6_guest.h"
+ #include "nf8_guest.h"
+ #include "nf9_guest.h"
+@@ -289,6 +290,7 @@ d3d9shim_native_call(unsigned int slot, void *block, unsigned int size)
+         return 1;
+     /* Phase 1's flush hook precedes even a cached setter. Only an
+        actual independent native call is a Native6 barrier. */
++    if ((v11.open || v11.pending) && nf11_flush()) return 1;
+     nf6_direct();
+ 
+     /* Remember what is in flight so d3d9shim_obj_from_native() can find the
+diff --git a/src/d3d9shim/d3d9shim_object.h b/src/d3d9shim/d3d9shim_object.h
+index 0604cda259c846f0db9e9dfde7978c9cdfb72268..18ea989c7823ad15760c37546a430a267676a76e 100644
+--- a/src/d3d9shim/d3d9shim_object.h
++++ b/src/d3d9shim/d3d9shim_object.h
+@@ -207,6 +207,11 @@ void nf6_report(struct d3d9shim_device *dev);
+ #define NF8_SHIM 1
+ void nf8_open(unsigned enable);
+ void nf9_open(unsigned enable);
++void nf11_open(unsigned enable);
++int nf11_flush(void);
++int nf11_reuse(struct d3d9shim_device *,struct d3d9shim_impl *,uint64_t,uint32_t,uint32_t,uint32_t);
++void nf11_note(struct d3d9shim_device *,struct d3d9shim_impl *,uint64_t,uint32_t,uint32_t,uint32_t);
++int nf11_defer(struct d3d9shim_device *,struct d3d9shim_impl *,uint64_t);
+ int nf9_can_draw(struct d3d9shim_device *d, struct nf_stream_state *s,
+                  const struct d3d9_Device9Ex_DrawIndexedPrimitive_params *p);
+ int nf8_submit(struct d3d9shim_device *dev, const struct nf8_stream *req, int32_t *result);
+diff --git a/src/d3d9shim/d3d9shim_thunks.c b/src/d3d9shim/d3d9shim_thunks.c
+index 56f604f5a53e8cfeb3b9205408aaa766ba60b4d4..378650eddf0048ad915d365df09f8e6421910906 100644
+--- a/src/d3d9shim/d3d9shim_thunks.c
++++ b/src/d3d9shim/d3d9shim_thunks.c
+@@ -6535,6 +6535,13 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_VertexBuffer9_Lock(IDirect3DVertexBuff
+     struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
++    if (nf && !_dev->multithreaded && !nf->busy && !nf->recording &&
++        nf11_reuse(_dev,D3D9SHIM_IMPL(_self),_p.self,_p.OffsetToLock,_p.SizeToLock,_p.Flags)) {
++        uint32_t data=D3D9SHIM_IMPL(_self)->nf_base + _p.OffsetToLock;
++        *ppbData=(void *)(ULONG_PTR)data;
++        nf_note_lock(D3D9SHIM_IMPL(_self),data,_p.OffsetToLock);
++        return D3D_OK;
++    }
+     if (d3d9shim_native_call(D3D9OP_VertexBuffer9_Lock, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DVertexBuffer9::Lock");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+@@ -6544,6 +6551,8 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_VertexBuffer9_Lock(IDirect3DVertexBuff
+     if (nf) {
+         if (SUCCEEDED((HRESULT)_p.ret)) {
+             nf_note_lock(D3D9SHIM_IMPL(_self),_p.ppbData,_p.OffsetToLock);
++            if (!_dev->multithreaded && !nf->busy && !nf->recording && _p.ret==D3D_OK)
++                nf11_note(_dev,D3D9SHIM_IMPL(_self),_p.self,_p.OffsetToLock,_p.SizeToLock,_p.Flags);
+         }
+         if (_dev->multithreaded) d3d9shim_unlock(_dev);
+     }
+@@ -6565,6 +6574,11 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_VertexBuffer9_Unlock(IDirect3DVertexBu
+     struct d3d9shim_device_extra *nf_ex=d3d9shim_extra(_dev);
+     struct nf_stream_state *nf=nf_ex && nf_ex->nf_s.mode ? &nf_ex->nf_s : NULL;
+     if (nf && _dev->multithreaded) d3d9shim_lock(_dev);
++    if (nf && !_dev->multithreaded && !nf->busy && !nf->recording &&
++        nf11_defer(_dev,D3D9SHIM_IMPL(_self),_p.self)) {
++        --D3D9SHIM_IMPL(_self)->nf_locks;
++        return D3D_OK;
++    }
+     if (d3d9shim_native_call(D3D9OP_VertexBuffer9_Unlock, &_p, sizeof(_p))) {
+         d3d9shim_log_once("unix call failed: IDirect3DVertexBuffer9::Unlock");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+diff --git a/src/d3d9shim/nf11_vb.h b/src/d3d9shim/nf11_vb.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6b866569c67e7dddd2af3b426148847258df7355
+--- /dev/null
++++ b/src/d3d9shim/nf11_vb.h
+@@ -0,0 +1,95 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Private DXMT 225 x86 shim. Collapse consecutive writes to the same
++ * persistent mirror while only synchronous Stream8 consumes the data.
++ * A pending Unlock never crosses an ordinary dispatch or a Batch6 draw.
++ * No allocation or retained guest object reference. */
++#ifndef NF11_VB_H
++#define NF11_VB_H
++_Static_assert(D3D9OP_VertexBuffer9_Lock==275 && D3D9OP_VertexBuffer9_Unlock==276,
++               "Unexpected buffer slots");
++static struct {
++    unsigned on, open, pending, attempts, hits, deferred, closed, errors;
++    void *owner;
++    uint64_t vb;
++    uint32_t base;
++} v11;
++
++__attribute__((used,noinline))
++int nf11_flush(void)
++{
++    /* A logical Lock is still active: leave it to its real Unlock. */
++    v11.open=0;
++    if (!v11.pending) return 0;
++    v11.pending=0;
++    struct d3d9_VertexBuffer9_Unlock_params p={0};
++    p.self=v11.vb;
++    p.ret=E_FAIL;
++    LONG rc=__wine_unix_call_dispatcher(__wine_unixlib_handle,D3D9OP_VertexBuffer9_Unlock,&p);
++    ++q6.stats.direct;
++    ++v11.closed;
++    if (rc || (HRESULT)p.ret!=D3D_OK) {
++        v11.on=0;
++        ++v11.errors;
++        NF6_OUT("[nfsw-vb11] disabled after native Unlock failure\n");
++        return 1;
++    }
++    return 0;
++}
++
++__attribute__((used,noinline))
++void nf11_open(unsigned enable)
++{
++    int bad=nf11_flush();
++    memset(&v11,0,sizeof(v11));
++    v11.on=!bad && enable && q6.on && q6.stream8 && q6.negotiated==3;
++    NF6_OUT(v11.on ? "[nfsw-vb11] enabled=1\n":"[nfsw-vb11] enabled=0\n");
++}
++
++static inline int nf11_ok(struct d3d9shim_device *d,struct d3d9shim_impl *b,uint64_t vb)
++{
++    return v11.on && vb && q6.on && q6.dev==d && !d->multithreaded &&
++        !q6.busy && !q6.pending9 && q6.stream8 && q6.cache && q6.cache->enabled &&
++        !q6.cache->recording && q6.owner && q6.owner==NF6_THREAD() &&
++        b->nf_size==768u*1024u && b->nf_dirty && b->nf_base>=65536 &&
++        b->nf_base<=UINT32_MAX-b->nf_size;
++}
++
++static inline int nf11_write(struct d3d9shim_impl *b,uint32_t off,uint32_t size,uint32_t flags)
++{
++    return off<b->nf_size && size<=b->nf_size-off &&
++        (flags==0 || flags==0x1000u || flags==0x2000u);
++}
++
++int nf11_reuse(struct d3d9shim_device *d,struct d3d9shim_impl *b,uint64_t vb,
++               uint32_t off,uint32_t size,uint32_t flags)
++{
++    if (!v11.on) return 0;
++    ++v11.attempts;
++    if (!v11.pending || v11.vb!=vb || v11.base!=b->nf_base || b->nf_locks ||
++        v11.owner!=q6.owner || !nf11_ok(d,b,vb) || !nf11_write(b,off,size,flags)) return 0;
++    v11.pending=0;
++    v11.open=1;
++    ++v11.hits;
++    return 1;
++}
++
++void nf11_note(struct d3d9shim_device *d,struct d3d9shim_impl *b,uint64_t vb,
++               uint32_t off,uint32_t size,uint32_t flags)
++{
++    if (v11.pending || b->nf_locks!=1 || !nf11_ok(d,b,vb) || !nf11_write(b,off,size,flags)) return;
++    v11.open=1;
++    v11.owner=q6.owner;
++    v11.vb=vb;
++    v11.base=b->nf_base;
++}
++
++int nf11_defer(struct d3d9shim_device *d,struct d3d9shim_impl *b,uint64_t vb)
++{
++    if (!v11.open || v11.pending || v11.vb!=vb || v11.base!=b->nf_base ||
++        b->nf_locks!=1 || v11.owner!=q6.owner || !nf11_ok(d,b,vb)) return 0;
++    v11.open=0;
++    v11.pending=1;
++    ++v11.deferred;
++    return 1;
++}
++#endif
+diff --git a/src/d3d9shim/nf6_guest.h b/src/d3d9shim/nf6_guest.h
+index c830fb4455fea1934141e648ab291587411d2721..a827bea0e535f24de9cc17c104488823042e7f4f 100644
+--- a/src/d3d9shim/nf6_guest.h
++++ b/src/d3d9shim/nf6_guest.h
+@@ -45,6 +45,9 @@ static void nf6_stop(unsigned op, int32_t reason)
+              op,(unsigned)reason,q6.p.done,q6.p.count,q6.p.error);
+     NF6_OUT(line);
+ }
++#ifdef NF11_VB
++#include "nf11_vb.h"
++#endif
+ /* Synchronous packet. No normal arena-exhaustion retry on this call:
+  * any prefix may already have executed. Successful draws return their
+  * exact synchronous HRESULT. Late state errors end the experiment. */
+@@ -53,6 +56,13 @@ static int nf6_drain(const void *draw)
+     struct nf6_packet *p=&q6.p;
+     uint32_t n=p->count;
+     if (!n || q6.busy) return 0;
++#ifdef NF11_VB
++    if ((v11.open || v11.pending) && nf11_flush()) {
++        nf6_stop(D3D9OP_VertexBuffer9_Unlock,E_FAIL);
++        p->size=p->count=q6.pending9=0;
++        return 1;
++    }
++#endif
+     q6.busy=1;
+     unsigned grouped=q6.pending9;
+     if (grouped) p->magic=NF9_PACKET;
+@@ -84,6 +94,10 @@ static int nf6_drain(const void *draw)
+ }
+ void nf6_open(struct d3d9shim_device *dev,struct nf4_cache *cache,unsigned enable)
+ {
++#ifdef NF11_VB
++    nf11_flush();
++    v11.on=0;
++#endif
+     if (q6.dev && q6.dev!=dev) {
+         nf6_drain(NULL);
+         q6.on=0;
+@@ -106,6 +120,10 @@ __attribute__((used,noinline))
+ void nf6_close(struct d3d9shim_device *dev)
+ {
+     if (q6.dev!=dev) return;
++#ifdef NF11_VB
++    nf11_flush();
++    v11.on=0;
++#endif
+     nf6_drain(NULL);
+     q6.on=0; q6.dev=NULL; q6.cache=NULL; q6.owner=NULL;
+ }
+@@ -114,6 +132,14 @@ void nf6_report(struct d3d9shim_device *dev)
+     struct nf6_stats *s=&q6.stats;
+     if (q6.dev!=dev || ++s->frames!=120) return;
+     char line[256];
++#ifdef NF11_VB
++    if (q6.negotiated==3) {
++        snprintf(line,sizeof(line),"[nfsw-vb11] frames=120 enabled=%u locks=%u reused=%u saved=%u deferred=%u flushed=%u errors=%u\n",
++            v11.on && q6.on && q6.stream8,v11.attempts,v11.hits,2u*v11.hits,v11.deferred,v11.closed,v11.errors);
++        NF6_OUT(line);
++        v11.attempts=v11.hits=v11.deferred=v11.closed=0;
++    }
++#endif
+     snprintf(line,sizeof(line),"[nfsw-batch] frames=120 enabled=%u direct=%u packets=%u ops=%u saved=%u peak=%u draws=%u KiB=%u errors=%u\n",
+         q6.on,s->direct,s->packets,s->ops,s->ops>s->packets?s->ops-s->packets:0,
+         s->peak,s->draws,s->bytes/1024,q6.errors);
+diff --git a/src/d3d9shim/nf8_guest.h b/src/d3d9shim/nf8_guest.h
+index 7e026bafe81c586ee90a554d60eb1ae5faf7dd29..588d35d72e8d3ade7a301d009a0d34c3d4ff5d51 100644
+--- a/src/d3d9shim/nf8_guest.h
++++ b/src/d3d9shim/nf8_guest.h
+@@ -41,6 +41,11 @@ int nf8_submit(struct d3d9shim_device *dev, const struct nf8_stream *req, int32_
+         return -1;
+     }
+     q6.owner=tid;
++#ifdef NF11_VB
++    if (v11.open || (v11.pending && (req->vb!=v11.vb || v11.owner!=tid))) {
++        if (nf11_flush()) { *result=E_FAIL; return 1; }
++    }
++#endif
+     unsigned char *b=p->data+p->size;
+     const unsigned op=NF8_STREAM;
+     memcpy(b,&op,4); memcpy(b+4,&len,4);
+@@ -75,6 +80,9 @@ int nf8_submit(struct d3d9shim_device *dev, const struct nf8_stream *req, int32_
+         int32_t why=rc?rc:p->rc?p->rc:p->hr?p->hr:NF6_BAD;
+         nf6_stop(p->fail_op,why);
+         q6.stream8=0;
++#ifdef NF11_VB
++        if (nf11_flush()) retry=0;
++#endif
+         if (!complete || hr>=0) hr=(int32_t)0x80004005u;
+     }
+     p->size=p->count=0;

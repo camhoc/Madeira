@@ -1,0 +1,75 @@
+Madeira World Draw9, 0.2.225, build 225.9. Unsigned IPA.
+Base IPA SHA256 d387d2f352ae518812546bea36a9ef864d3481102fbd3b23db2648fc40241ec6
+Madeira SHA256 45e90ab9113e3af867d71ee62f6c4eda77e0238e9774f63ea188e393f95834c7 -> 03cd63ed893c49124c9781858e103bef573e29dc202914748f4880ffde5b57fe, slot 0 -> 0x103b2e250, 16 targets
+D3D9 SHA256 754330939fc9efba44fc25e5a8b55e8d5a04f2e7a29957aa178813c917db57ce -> 8438127eefd70d30df2da676d7fecf724c79b92d7731533fa38674057be443f7, 12 exports, 81 imports
+WoW64 control matches stock sections excluding .buildid; 24 exports and all imports unchanged
+xtajit.dll SHA256 151905013158f6dbf5410f77fe15fbd198feec1d89d1c45b6434110befd1c112
+com.willfaust.madeora.world 0.2.225 225.9
+com.willfaust.madeora.world.JITHelper 0.2.225 225.9
+com.willfaust.madeora.world.MemoryHost 0.2.225 225.9
+Verified 2841 ZIP entries, 740 i386 files and 910 runtime hashes
+Madeira-World-Draw9.ipa 368860220 bytes SHA256 a201b12680d63d743b626468f5802a6786237d00e1c364b42ba426a62617c719
+Requires normal user signing before installation.
+PASS CRC and SHA of all 2841 members vs released Stream8. Changes limited to the D3D9 guest pair, host and three version records. FEX unchanged.
+
+Static linking, both guest and host in Unicorn, and Linux harnesses
+Original Madeira SHA256 45e90ab9113e3af867d71ee62f6c4eda77e0238e9774f63ea188e393f95834c7
+__TEXT file offset 0x3b2e250, 2924/7600 bytes, receiver SHA256 77e8ff9bea425705d755c9307a078dbd7ccac1f1df36d842d4b316eb03966c9f
+WoW64 D3D9 slot 0 at 0x103cef5c0: 0x1025a8850 -> 0x103b2e250, rebase chain verified
+Verified ARM64 BRANCH26 relocations: 20
+  0x1025ace2c __d3d9_Device9Ex_DrawIndexedPrimitive
+  0x1025acf64 __d3d9_Device9Ex_DrawIndexedPrimitiveUP
+  0x1025acddc __d3d9_Device9Ex_DrawPrimitive
+  0x1025ace80 __d3d9_Device9Ex_DrawPrimitiveUP
+  0x1025adc8c __d3d9_Device9Ex_SetIndices
+  0x1025ade10 __d3d9_Device9Ex_SetPixelShader
+  0x1025adea0 __d3d9_Device9Ex_SetPixelShaderConstantF
+  0x1025ac18c __d3d9_Device9Ex_SetRenderState
+  0x1025ac7a8 __d3d9_Device9Ex_SetSamplerState
+  0x1025adae0 __d3d9_Device9Ex_SetStreamSource
+  0x1025ac578 __d3d9_Device9Ex_SetTexture
+  0x1025ac690 __d3d9_Device9Ex_SetTextureStageState
+  0x1025ad224 __d3d9_Device9Ex_SetVertexDeclaration
+  0x1025ad4b8 __d3d9_Device9Ex_SetVertexShader
+  0x1025ad548 __d3d9_Device9Ex_SetVertexShaderConstantF
+  0x1025a8850 __d3d9_init
+Linked Madeira SHA256 03cd63ed893c49124c9781858e103bef573e29dc202914748f4880ffde5b57fe
+Intermediate requires normal signing before installation.
+All bytes except receiver and slot 0 unchanged. Rebase next preserved.
+Decoded all 20 branches against 16 indexed functions at three image slides.
+llvm-objdump verified the new dyld target and ten other table entries.
+Seven negative tests passed. No source IPA modified.
+PASS linked ARM64 receiver at 0x103b2e250: 82 legacy, 223 Stream8, 166 Draw9 suite runs, 15 methods, init/fallback, order, limits, atomic validation, HRESULT/NTSTATUS and counters
+Synthetic 120 x (11 state calls + draw + Present): 1560 identical events, 1560 -> 240 dispatcher calls, 1320 saved
+PASS Native6 guest + C host: order, data copies, fallback, limits, barriers, device lifetime and errors
+PASS Stream8 i386 to ARM64: actual DrawPrimitive and DrawIndexedPrimitive, VB/IB mirrors, 16/32-bit rebasing, state prefix, one dispatch, stats, queue reuse, opt-out, failed state, detach, draw and restoration paths
+PASS Draw9 i386 to ARM64: 8 draws in one dispatch, ordered states, 16/32-bit indices, 42 guards, exact bounds, stats, opt-out, direct/UP/close barriers, record/byte caps, HRESULT and NTSTATUS errors without replay
+PASS i386 PE to ARM64 receiver: handshake, 3 packets, duplicate states, VS/PS copies, indexed draws, synchronous HRESULT and direct fallback after device loss
+Control: first state block does not hold a device reference (3, expected 4)
+After #172: device alive, state blocks released=1, modeled device refs=64
+After #180: device alive, state blocks released=2, modeled device refs=65
+After #192: device alive, state blocks released=3, modeled device refs=66
+PASS: public/private ownership, 13 child kinds, cached identity, allocation failure, child-first cleanup, subresources, 10000 reacquisitions
+PASS: 400 reset cycles, both RT/BB orders, aliasing, app-held surfaces, teardown without reset, texture/stream/index and shader bindings
+PASS: game scope, AA values 0..16, quality 0..2, 5 surface/chain slots, probe release on success and failure
+PASS: simulated Reset/Ex, failure propagation, 306850 mock rejections with bounded extra diagnostics, subsequent success
+PASS: phase 1, 324 opcodes + unknown, 15 TLS/lock and 10 TLS-only paths omitted
+PASS: phase 2, 324 opcodes + unknown, 0 TLS/lock and 0 TLS-only paths omitted
+PASS: 3000 synthetic handles, comparisons per successful lookup 6.794 -> 1.000
+PASS: 6000 synthetic handles, comparisons per successful lookup 12.616 -> 1.000
+PASS: 12000 synthetic handles, comparisons per successful lookup 24.330 -> 1.000
+PASS: 49152 synthetic handles, comparisons per successful lookup 96.626 -> 2.000
+PASS: collision chains, stale generation rejection, slot reuse, complete removal
+PASS: mock DXMT 225, 9 updates of 6 mips, identical bytes, modeled drains 5 -> 0 outside host cache. Eligibility, concurrent mip locks, limits, teardown, injected transport and HRESULT errors passed.
+PASS: generated CreateTexture, LockRect, UnlockRect and mirror report, descending mip order, shared, off and usage exclusions
+PASS: i386 LTO code for 5 frequent methods, folded helper calls, arena growth and required binding updates present
+PASS: mock DP/UP and indexed UP, 16/32-bit rebasing, guest shadow, restoration, validation, mirror lifetime and injected failures
+PASS: actual cached thunks, value changes, shader ranges, references, recording, Apply, UP draws, cache off, HRESULT and transport errors
+PASS: lock timing buckets
+PASS: state slots, signed zero/NaN payloads, unaligned reads, failure/rollover and 120000 overlapping VS/PS write checks
+PASS: 120000 randomized vertex spans, boundary/overflow cases, exact DP/16/32-bit indexed fetches, scratch canaries
+Frame windows, p95, p99, 60 FPS budget, 20/33 ms thresholds, spikes and pause handling: PASS
+[nfsw-frame] dxmt n=120 bb=1680x1050 aaType=2 quality=0 bbSamples=2 fps10=500 meanUs=20000 p95Ms=20 p99Ms=20 maxUs=20000 over50=0 presentUs=1500 outsideUs=18500 syncUs=400 waitUs=700 worstPresentUs=1500 within60=0 over20=0 over33=0
+Game filter, disable switch, rate, timing, resolution switch: PASS
+
+Control uses unmodified code. Synthetic command counts do not measure performance on an iPad.

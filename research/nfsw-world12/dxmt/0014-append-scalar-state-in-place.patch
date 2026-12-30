@@ -1,0 +1,154 @@
+diff --git a/src/d3d9shim/d3d9shim_main.c b/src/d3d9shim/d3d9shim_main.c
+index a95734b85c5c770dc921b4e5ce6e66d71be0f023..e929863ddc9eff4992060dc26cdabdb252433f27 100644
+--- a/src/d3d9shim/d3d9shim_main.c
++++ b/src/d3d9shim/d3d9shim_main.c
+@@ -212,6 +212,7 @@ int nf12_measure;
+ #include "nf6_guest.h"
+ #include "nf8_guest.h"
+ #include "nf9_guest.h"
++#include "nf12_scalar.h"
+ #include "nf12_guest.h"
+ #define NF10_APPEND
+ #include "nf10_const.h"
+diff --git a/src/d3d9shim/d3d9shim_thunks.c b/src/d3d9shim/d3d9shim_thunks.c
+index ef3a3d0557a5009c96eff6ab6dd4c83f26b1a9f8..3a78be41394f30ab4956a4c25d9eee2b592a49de 100644
+--- a/src/d3d9shim/d3d9shim_thunks.c
++++ b/src/d3d9shim/d3d9shim_thunks.c
+@@ -37,6 +37,7 @@
+ #if defined(__i386__) && defined(_WIN32)
+ #include "nf10_const.h"
+ extern int nf10_cpu;
++int nf12_scalar(struct d3d9shim_device *, unsigned, uint32_t, uint32_t, uint32_t);
+ int nf10_constants(struct d3d9shim_device *dev, struct nf4_cache *cache,
+         unsigned group, unsigned first, unsigned count, const void *source);
+ #endif
+@@ -1828,6 +1829,10 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_GetClipPlane(IDirect3DDevice
+     return (HRESULT)_p.ret;
+ }
+ 
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#define d3d9shim_Device9Ex_SetRenderState nf12_slow_SetRenderState
++__attribute__((noinline,used))
++#endif
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetRenderState(IDirect3DDevice9Ex *iface, D3DRENDERSTATETYPE state, DWORD value)
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+@@ -1885,6 +1890,15 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetRenderState(IDirect3DDevi
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetRenderState, &_p);
+     return (HRESULT)_p.ret;
+ }
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#undef d3d9shim_Device9Ex_SetRenderState
++static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetRenderState(IDirect3DDevice9Ex *iface, D3DRENDERSTATETYPE state, DWORD value)
++{
++    if (__builtin_expect(nf12_scalar((struct d3d9shim_device *)iface,NF4_RENDER,0,state,value),1))
++        return D3D_OK;
++    __attribute__((musttail)) return nf12_slow_SetRenderState(iface,state,value);
++}
++#endif
+ 
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_GetRenderState(IDirect3DDevice9Ex *iface, D3DRENDERSTATETYPE state, DWORD * value)
+ {
+@@ -2146,6 +2160,10 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_GetTextureStageState(IDirect
+     return (HRESULT)_p.ret;
+ }
+ 
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#define d3d9shim_Device9Ex_SetTextureStageState nf12_slow_SetTextureStageState
++__attribute__((noinline,used))
++#endif
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetTextureStageState(IDirect3DDevice9Ex *iface, DWORD stage, D3DTEXTURESTAGESTATETYPE state, DWORD value)
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+@@ -2206,6 +2224,15 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetTextureStageState(IDirect
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetTextureStageState, &_p);
+     return (HRESULT)_p.ret;
+ }
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#undef d3d9shim_Device9Ex_SetTextureStageState
++static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetTextureStageState(IDirect3DDevice9Ex *iface, DWORD stage, D3DTEXTURESTAGESTATETYPE state, DWORD value)
++{
++    if (__builtin_expect(nf12_scalar((struct d3d9shim_device *)iface,NF4_STAGE,stage,state,value),1))
++        return D3D_OK;
++    __attribute__((musttail)) return nf12_slow_SetTextureStageState(iface,stage,state,value);
++}
++#endif
+ 
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_GetSamplerState(IDirect3DDevice9Ex *iface, DWORD sampler_idx, D3DSAMPLERSTATETYPE state, DWORD * value)
+ {
+@@ -2229,6 +2256,10 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_GetSamplerState(IDirect3DDev
+     return (HRESULT)_p.ret;
+ }
+ 
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#define d3d9shim_Device9Ex_SetSamplerState nf12_slow_SetSamplerState
++__attribute__((noinline,used))
++#endif
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetSamplerState(IDirect3DDevice9Ex *iface, DWORD sampler_idx, D3DSAMPLERSTATETYPE state, DWORD value)
+ {
+     struct d3d9shim_device *_self = (struct d3d9shim_device *)iface;
+@@ -2293,6 +2324,15 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetSamplerState(IDirect3DDev
+         d3d9shim_shadow_apply(_dev, D3D9OP_Device9Ex_SetSamplerState, &_p);
+     return (HRESULT)_p.ret;
+ }
++#if D3D9SHIM_PHASE == 1 && defined(__i386__) && defined(_WIN32)
++#undef d3d9shim_Device9Ex_SetSamplerState
++static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetSamplerState(IDirect3DDevice9Ex *iface, DWORD sampler_idx, D3DSAMPLERSTATETYPE state, DWORD value)
++{
++    if (__builtin_expect(nf12_scalar((struct d3d9shim_device *)iface,NF4_SAMPLER,sampler_idx,state,value),1))
++        return D3D_OK;
++    __attribute__((musttail)) return nf12_slow_SetSamplerState(iface,sampler_idx,state,value);
++}
++#endif
+ 
+ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_ValidateDevice(IDirect3DDevice9Ex *iface, DWORD * pass_count)
+ {
+diff --git a/src/d3d9shim/nf12_scalar.h b/src/d3d9shim/nf12_scalar.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ccdf04f9515b7a3f8e0261ac53033ef16cfe43da
+--- /dev/null
++++ b/src/d3d9shim/nf12_scalar.h
+@@ -0,0 +1,43 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * The single active device owns its cache through nf6_close. Cache hits
++ * never touch the queue, matching the original nf4_word_hit semantics.
++ * A miss can append only from the registered thread to a ready queue.
++ * All other cases continue through the complete original setter. */
++#ifndef NF12_SCALAR_H
++#define NF12_SCALAR_H
++#if defined(__i386__) && defined(_WIN32)
++#include <emmintrin.h>
++__attribute__((always_inline))
++int nf12_scalar(struct d3d9shim_device *dev, unsigned group,
++                uint32_t slot, uint32_t state, uint32_t value)
++{
++    struct nf6_packet *p=&q6.p;
++    struct nf4_cache *cache=q6.cache;
++    if (!nf12_arm || q6.dev!=dev || !q6.on || !cache->enabled || cache->recording) return 0;
++    struct nf4_word *cell;
++    if (group==NF4_SAMPLER && slot<16)
++        cell=state-1u<13 && state!=8?&cache->sampler[slot][state]:NULL;
++    else cell=nf4_entry(cache,group,slot,state);
++    if (!cell) return 0;
++    if (cell->generation==cache->generation && cell->value==value) {
++        ++*(volatile uint32_t*)&cache->checked;
++        ++*(volatile uint32_t*)&cache->hits[group];
++        return 1;
++    }
++    if (q6.busy || !q6.owner || q6.owner!=NF6_THREAD() ||
++        p->count>=NF6_MAX || p->size>NF6_CAP-32u) return 0;
++    uint32_t op=group==NF4_RENDER?80:group==NF4_SAMPLER?92:90;
++    unsigned char *dst=p->data+p->size;
++    __m128i id=_mm_loadl_epi64((const __m128i_u*)&p->device);
++    __m128i hdr=_mm_unpacklo_epi64(_mm_set_epi32(0,0,32,op),id);
++    _mm_storeu_si128((__m128i_u*)dst,hdr);
++    uint32_t data[4]={group==NF4_RENDER?state:slot,group==NF4_RENDER?value:state,group==NF4_RENDER?0u:value,0};
++    __builtin_memcpy(dst+16,data,16);
++    p->size+=32;
++    ++p->count;
++    nf4_hit(cache,group,0);
++    nf4_word_commit(cache,cell,value);
++    return 1;
++}
++#endif
++#endif

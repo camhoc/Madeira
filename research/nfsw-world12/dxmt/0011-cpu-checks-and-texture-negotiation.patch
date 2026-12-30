@@ -1,0 +1,338 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index b20cec11144b807df6d58256117f766420753446..5724bdde3b7d3eb938a22105af9ed7c719088917 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -102,6 +102,12 @@ static int nf_option(const char *key)
+     char option[4];
+     return GetEnvironmentVariableA(key,option,sizeof(option))!=1 || option[0]!='0';
+ }
++unsigned nf10_modes(void)
++{
++    if (!nf_is_game()) return 0;
++    return 4u | (nf_option("MADEIRA_NFSW_CPU10") ? 1u : 0u)
++              | (nf_option("MADEIRA_NFSW_TEX10") ? 2u : 0u);
++}
+ static int64_t nf_now(void)
+ {
+     LARGE_INTEGER t;
+@@ -124,7 +130,23 @@ static void nf_report(const void *chain, int64_t start, int64_t end, int64_t syn
+         memset(&w,0,sizeof(w));
+         active=chain; old_w=width; old_h=height; old_aa=aa; old_q=quality; old_samples=samples;
+     }
++    int64_t dt=end-w.last;
+     ready=nf_push(&w,hz,start,end,sync,wait);
++    struct d3d9shim_device *d=(struct d3d9shim_device *)chain;
++    struct d3d9shim_device_extra *ex=d3d9shim_extra(d);
++    if (ex && !d->multithreaded && ex->nf_cache.enabled) {
++        struct nf10_times *u=&ex->nf_times;
++        nf10_step(u,ready,dt,hz);
++        if (ready>0) {
++            char detail[256];
++            snprintf(detail,sizeof(detail),
++                "[nfsw-timing10] n=%u lockMs=%u lockMaxUs=%u lockFrames=%u over33=%u over33Lock=%u over20Lock=%u restUs=%u rest16=%u\n",
++                u->n,(unsigned)(u->total/1000u),(unsigned)u->peak,u->locked,u->over33,u->both,
++                u->over20_both,(unsigned)(u->rest/u->n),u->within60_rest);
++            __wine_dbg_output(detail);
++            *u=(struct nf10_times){0};
++        }
++    }
+     if (ready<0) {
+         snprintf(line,sizeof(line),"[nfsw-frame] %s start bb=%ux%u aaType=%u quality=%u bbSamples=%u",
+                  NF_BACKEND,width,height,aa,quality,samples);
+@@ -169,8 +191,12 @@ void nf4_lock_end(struct d3d9shim_device *dev,int64_t t,unsigned kind,unsigned f
+     struct nf4_cache *c=&d3d9shim_extra(dev)->nf_cache;
+     LARGE_INTEGER hz;
+     if (!c->clock_hz && QueryPerformanceFrequency(&hz)) c->clock_hz=hz.QuadPart;
+-    if (end>t && c->clock_hz && (uint64_t)(end-t)<=60*c->clock_hz)
+-        nf4_lock_time(&c->locks,kind,(unsigned)((end-t)*1000000/c->clock_hz),flags&D3DLOCK_READONLY,full);
++    if (end>t && c->clock_hz && (uint64_t)(end-t)<=60*c->clock_hz) {
++        unsigned us=(unsigned)((end-t)*1000000/c->clock_hz);
++        nf4_lock_time(&c->locks,kind,us,flags&D3DLOCK_READONLY,full);
++        if (!kind && !dev->multithreaded)
++            nf10_accumulate(&d3d9shim_extra(dev)->nf_times,us);
++    }
+ }
+ 
+ static void nf5_report(struct nf5_stats *s)
+diff --git a/src/d3d9shim/d3d9shim_main.c b/src/d3d9shim/d3d9shim_main.c
+index 4bee1aff5bd8ab4f540c5a2c3d4af1d14782744c..c539c60a6fb70adc8a90be72d9123c78492ffd3d 100644
+--- a/src/d3d9shim/d3d9shim_main.c
++++ b/src/d3d9shim/d3d9shim_main.c
+@@ -201,9 +201,16 @@ extern LONG (WINAPI *__wine_unix_call_dispatcher)(d3d9shim_unixlib_handle_t,
+                                                   unsigned int, void *);
+ extern LONG WINAPI __wine_init_unix_call(void);
+ 
++/* Set once on transport initialization, before handing out a device. */
++__attribute__((used)) int nf10_cpu;
++#define NF10_QUERY 0x41514e4644423031ull
++#define NF10_ACK   0x41414e4644423031ull
+ #include "nf6_guest.h"
+ #include "nf8_guest.h"
+ #include "nf9_guest.h"
++#define NF10_APPEND
++#include "nf10_const.h"
++#undef NF10_APPEND
+ 
+ static LONG transport_state;   /* 0 = untried, 1 = ready, -1 = failed */
+ 
+@@ -232,7 +239,8 @@ d3d9shim_transport_init(void)
+ 
+     memset(&params, 0, sizeof(params));
+     params.api_hash = D3D9SHIM_API_HASH;
+-    params.native_hash = NF9_QUERY;
++    unsigned modes=nf10_modes();
++    params.native_hash = (modes&2) ? NF10_QUERY : NF9_QUERY;
+     params.api_version = D3D9SHIM_API_VERSION;
+     params.ptr_size = (uint32_t)sizeof(void *);
+     params.op_count = D3D9SHIM_OP_COUNT;
+@@ -254,7 +262,15 @@ d3d9shim_transport_init(void)
+         transport_state = -1;
+         return 0;
+     }
+-    q6.negotiated = params.native_hash == NF9_ACK ? 3 : 0;
++    unsigned retained=(modes&2) && params.native_hash==NF10_ACK;
++    q6.negotiated = (retained || params.native_hash == NF9_ACK) ? 3 : 0;
++    nf10_cpu=(modes & 1u) && q6.negotiated==3;
++    if (modes&4) {
++        char line[160];
++        snprintf(line,sizeof(line),"[nfsw-10] cpu=%u textures=%u requested=%u host=%u\n",
++            (unsigned)nf10_cpu,retained,modes&3u,q6.negotiated);
++        NF6_OUT(line);
++    }
+     transport_state = 1;
+     d3d9shim_arena_init();
+     return 1;
+diff --git a/src/d3d9shim/d3d9shim_object.h b/src/d3d9shim/d3d9shim_object.h
+index 05776022c9bf80b11094df54ff20543ad34ff662..0604cda259c846f0db9e9dfde7978c9cdfb72268 100644
+--- a/src/d3d9shim/d3d9shim_object.h
++++ b/src/d3d9shim/d3d9shim_object.h
+@@ -139,6 +139,9 @@ struct nf_stream_state {
+ };
+ 
+ #include "nf_state.h"
++#include "nf10_timing.h"
++extern int nf10_cpu;
++unsigned nf10_modes(void);
+ struct d3d9shim_device_extra {
+     /* d3d9shim_lock.c -- recursive, keyed by GetCurrentThreadId (8.2(d)) */
+     volatile LONG  lock_owner;
+@@ -169,6 +172,7 @@ struct d3d9shim_device_extra {
+     struct nf5_stats nf_m;
+     int            windowed;
+     int            is_ex;
++    struct nf10_times nf_times;
+ };
+ 
+ int64_t nf4_lock_start(struct d3d9shim_device *dev);
+@@ -253,7 +257,8 @@ HRESULT d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+ static inline void
+ d3d9shim_cs_once(CRITICAL_SECTION *cs, LONG volatile *state)
+ {
+-    if (InterlockedCompareExchange(state, 2, 2) == 2)
++    if (nf10_cpu ? __atomic_load_n(state,__ATOMIC_ACQUIRE)==2 :
++                   InterlockedCompareExchange(state, 2, 2)==2)
+         return;
+     if (InterlockedCompareExchange(state, 1, 0) == 0) {
+         InitializeCriticalSection(cs);
+diff --git a/src/d3d9shim/d3d9shim_thunks.c b/src/d3d9shim/d3d9shim_thunks.c
+index 16671d60cb2d6aebb91c959e9d997d2e2e6d44cf..56f604f5a53e8cfeb3b9205408aaa766ba60b4d4 100644
+--- a/src/d3d9shim/d3d9shim_thunks.c
++++ b/src/d3d9shim/d3d9shim_thunks.c
+@@ -34,6 +34,12 @@
+ #include "d3d9shim_object.h"
+ #include "nf_stream.h"
+ #include "nf_guard.h"
++#if defined(__i386__) && defined(_WIN32)
++#include "nf10_const.h"
++extern int nf10_cpu;
++int nf10_constants(struct d3d9shim_device *dev, struct nf4_cache *cache,
++        unsigned group, unsigned first, unsigned count, const void *source);
++#endif
+ 
+ static inline __attribute__((always_inline)) uint32_t
+ nf6_route(struct d3d9shim_device *dev,unsigned op,void *block,unsigned size,
+@@ -3086,6 +3092,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetVertexShaderConstantF(IDi
+     struct nf4_cache *cache=nf4_active(_self);
+     if (cache) {
+         if (nf4_const_range(NF4_VS,reg_idx,count,data)) {
++#if defined(__i386__) && defined(_WIN32)
++            if (nf10_cpu) {
++                if (nf10_match(cache,NF4_VS,reg_idx,count,data) ||
++                    nf10_constants(_self,cache,NF4_VS,reg_idx,count,data)) return D3D_OK;
++            } else
++#endif
+             if (nf4_const_hit(cache,NF4_VS,reg_idx,count,data)) return D3D_OK;
+             memset(&_p, 0, sizeof(_p));
+             _p.self = _self->hdr.native;
+@@ -3625,6 +3637,12 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_SetPixelShaderConstantF(IDir
+     struct nf4_cache *cache=nf4_active(_self);
+     if (cache) {
+         if (nf4_const_range(NF4_PS,reg_idx,count,data)) {
++#if defined(__i386__) && defined(_WIN32)
++            if (nf10_cpu) {
++                if (nf10_match(cache,NF4_PS,reg_idx,count,data) ||
++                    nf10_constants(_self,cache,NF4_PS,reg_idx,count,data)) return D3D_OK;
++            } else
++#endif
+             if (nf4_const_hit(cache,NF4_PS,reg_idx,count,data)) return D3D_OK;
+             memset(&_p, 0, sizeof(_p));
+             _p.self = _self->hdr.native;
+diff --git a/src/d3d9shim/nf10_const.h b/src/d3d9shim/nf10_const.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8712228688bc6e2c9827592cd0fbaa1d11c80d1a
+--- /dev/null
++++ b/src/d3d9shim/nf10_const.h
+@@ -0,0 +1,87 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * NFS World i386. The caller has already checked the complete float
++ * register range, source span, device cache and state-block conditions.
++ * On a miss copy bytes directly into the queue and cache together.
++ * No comparison or arithmetic uses float semantics. */
++#ifndef NF10_CONST_H
++#define NF10_CONST_H
++#if defined(__i386__) && defined(_WIN32)
++#include <emmintrin.h>
++
++#if !defined(NF10_APPEND)
++static __attribute__((always_inline)) inline int
++nf10_same(const uint32_t *epoch, uint32_t gen, const unsigned char *old,
++          const unsigned char *src, unsigned count)
++{
++    while (count>=4) {
++        __m128i diff=_mm_xor_si128(_mm_loadu_si128((const __m128i_u*)epoch),
++                                  _mm_set1_epi32((int)gen));
++        for (unsigned j=0;j<4;++j)
++            diff=_mm_or_si128(diff,_mm_xor_si128(
++                _mm_loadu_si128((const __m128i_u*)(old+16*j)),
++                _mm_loadu_si128((const __m128i_u*)(src+16*j))));
++        if (_mm_movemask_epi8(_mm_cmpeq_epi8(diff,_mm_setzero_si128()))!=65535)
++            return 0;
++        count-=4; epoch+=4; src+=64; old+=64;
++    }
++    for (unsigned i=0;i<count;++i)
++        if (epoch[i]!=gen || __builtin_memcmp(old+16*i,src+16*i,16)!=0)
++            return 0;
++    return 1;
++}
++
++static __attribute__((always_inline)) inline int
++nf10_match(struct nf4_cache *cache, unsigned group, unsigned first,
++           unsigned count, const void *source)
++{
++    if (count < 4)
++        return nf4_const_hit(cache,group,first,count,source);
++    struct nf4_regs *r=group==NF4_VS?&cache->vs:&cache->ps;
++    return nf4_hit(cache,group,nf10_same(r->generation+first,cache->generation,
++                   (const unsigned char *)r->data+first*16u,source,count));
++}
++#else
++__attribute__((always_inline)) int
++nf10_constants(struct d3d9shim_device *dev, struct nf4_cache *cache,
++               unsigned group, unsigned first, unsigned count, const void *source)
++{
++    struct nf6_packet *p=&q6.p;
++    const unsigned len=32u+16u*count;
++    /* The usual path owns thread selection, negotiation, queue drains,
++     * synchronous HRESULTs and error recovery. Only touch a queue we can
++     * append to without calling any external function. */
++    if (!q6.on || q6.dev!=dev || q6.busy || q6.cache!=cache ||
++        q6.owner!=NF6_THREAD() || !q6.owner ||
++        p->count>=NF6_MAX || p->size>NF6_CAP-len) return 0;
++    struct nf4_regs *r=group==NF4_VS?&cache->vs:&cache->ps;
++    unsigned char *old=(unsigned char *)r->data+16u*first;
++    uint32_t *epoch=r->generation+first;
++    const unsigned char *src=source;
++    uint32_t gen=cache->generation;
++
++    unsigned char *record=p->data+p->size, *dst=record+32;
++    uint32_t hdr[8]={group==NF4_VS?117u:132u,len,(uint32_t)p->device,
++                      (uint32_t)(p->device>>32),first,(uint32_t)(uintptr_t)dst,count,0};
++    __builtin_memcpy(record,hdr,sizeof(hdr));
++    while (count>=4) {
++        for (unsigned j=0;j<4;++j) {
++            __m128i v=_mm_loadu_si128((const __m128i_u*)(src+16*j));
++            _mm_storeu_si128((__m128i_u*)(old+16*j),v);
++            _mm_storeu_si128((__m128i_u*)(dst+16*j),v);
++        }
++        _mm_storeu_si128((__m128i_u*)epoch,_mm_set1_epi32((int)gen));
++        count-=4; epoch+=4; src+=64; old+=64; dst+=64;
++    }
++    for (unsigned i=0;i<count;++i) {
++        __m128i v=_mm_loadu_si128((const __m128i_u*)(src+16*i));
++        _mm_storeu_si128((__m128i_u*)(old+16*i),v);
++        _mm_storeu_si128((__m128i_u*)(dst+16*i),v);
++        epoch[i]=gen;
++    }
++    p->size+=len;
++    ++p->count;
++    return 1;
++}
++#endif
++#endif
++#endif
+diff --git a/src/d3d9shim/nf10_timing.h b/src/d3d9shim/nf10_timing.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a527161623ebd8e15d918e670295d9109a55a3a
+--- /dev/null
++++ b/src/d3d9shim/nf10_timing.h
+@@ -0,0 +1,35 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Per-device totals on the same boundaries as nf_push, without polling the GPU.
++ * Time inside LockRect can include other work. It is not necessarily GPU wait.
++ */
++#pragma once
++#include <stdint.h>
++struct nf10_times {
++    uint64_t pending, total, peak, rest;
++    unsigned n, locked, over33, both, over20_both, within60_rest;
++};
++static inline void nf10_accumulate(struct nf10_times *t, uint64_t us)
++{
++    t->pending+=us;
++}
++static inline void nf10_step(struct nf10_times *t,int ready,int64_t dt,int64_t hz)
++{
++    uint64_t locked=t->pending;
++    t->pending=0;
++    if (ready<0 || dt<=0 || hz<=0 || dt>hz*2) {
++        *t=(struct nf10_times){0};return;
++    }
++    uint64_t us=((uint64_t)dt*1000000u)/(uint64_t)hz;
++    uint64_t rest=us>locked?us-locked:0;
++    ++t->n;
++    t->total+=locked;
++    t->rest+=rest;
++    if(locked>t->peak)t->peak=locked;
++    if(rest<=16666u)++t->within60_rest;
++    if(dt*30>hz)++t->over33;
++    if(locked>=1000) {
++        ++t->locked;
++        if(dt*30>hz)++t->both;
++        if(dt*50>hz)++t->over20_both;
++    }
++}
+diff --git a/src/d3d9shim/nf9_guest.h b/src/d3d9shim/nf9_guest.h
+index 1c14f65488c37959d62da418a4e6f975f060c291..5bf66426843cd53184ba6843db0c36c5ba9fc260 100644
+--- a/src/d3d9shim/nf9_guest.h
++++ b/src/d3d9shim/nf9_guest.h
+@@ -34,6 +34,20 @@ int nf9_can_draw(struct d3d9shim_device *d, struct nf_stream_state *s,
+         !v->native || !i->native) {
+         ++q6.g9.bind; return 0;
+     }
++#if defined(__i386__) && defined(__SSE2__)
++    if (nf10_cpu) {
++        typedef unsigned int v4 __attribute__((vector_size(16)));
++        _Static_assert(sizeof(d->stream_buffers)==64,"i386 D3D9 stream layout");
++        v4 a,b,c,e;
++        __builtin_memcpy(&a,d->stream_buffers,16);
++        __builtin_memcpy(&b,d->stream_buffers+4,16);
++        __builtin_memcpy(&c,d->stream_buffers+8,16);
++        __builtin_memcpy(&e,d->stream_buffers+12,16);
++        a[0]=0;
++        v4 m=(a|b)|(c|e);
++        if ((m[0]|m[1]|m[2]|m[3])!=0) {++q6.g9.bind; return 0;}
++    } else
++#endif
+     for (unsigned j=1;j<D3D9_MAX_VERTEX_STREAMS;j++) {
+         if (d->stream_buffers[j]) {++q6.g9.bind; return 0;}
+     }

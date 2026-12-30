@@ -1,0 +1,215 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index c8ae164d960dbb6db00b3d69f28117ccf95f3a8d..0e359c455e374d1d5afc7ffc02c5ca5b0ef23031 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -413,8 +413,10 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+ 
+     InterlockedExchange(&nf_enabled, game && nf_option("MADEIRA_NFSW_PROBE"));
+     if (game) {
+-        if (extra && !is_ex && !dev->multithreaded)
++        if (extra && !is_ex && !dev->multithreaded) {
+             nf6_open(dev,&extra->nf_cache,nf_option("MADEIRA_NFSW_BATCH"));
++            nf8_open(extra->nf_s.mode && nf_option("MADEIRA_NFSW_STREAM8"));
++        }
+         char line[192];
+         snprintf(line, sizeof(line),
+                 "[nfsw-native6] create requested=%u sent=%u bbSamples=%u ex=%u stream=%u mt=%u cache=%u mirror=%u\n",
+diff --git a/src/d3d9shim/d3d9shim_main.c b/src/d3d9shim/d3d9shim_main.c
+index cc37d9c33030562ecd37a35c584ec5b8cf55ea2c..22765a327a3a4c4125705dd581a7a5496909eb71 100644
+--- a/src/d3d9shim/d3d9shim_main.c
++++ b/src/d3d9shim/d3d9shim_main.c
+@@ -202,6 +202,7 @@ extern LONG (WINAPI *__wine_unix_call_dispatcher)(d3d9shim_unixlib_handle_t,
+ extern LONG WINAPI __wine_init_unix_call(void);
+ 
+ #include "nf6_guest.h"
++#include "nf8_guest.h"
+ 
+ static LONG transport_state;   /* 0 = untried, 1 = ready, -1 = failed */
+ 
+@@ -230,7 +231,7 @@ d3d9shim_transport_init(void)
+ 
+     memset(&params, 0, sizeof(params));
+     params.api_hash = D3D9SHIM_API_HASH;
+-    params.native_hash = NF6_QUERY;
++    params.native_hash = NF8_QUERY;
+     params.api_version = D3D9SHIM_API_VERSION;
+     params.ptr_size = (uint32_t)sizeof(void *);
+     params.op_count = D3D9SHIM_OP_COUNT;
+@@ -252,7 +253,7 @@ d3d9shim_transport_init(void)
+         transport_state = -1;
+         return 0;
+     }
+-    q6.negotiated = params.native_hash == NF6_ACK;
++    q6.negotiated = params.native_hash == NF8_ACK ? 2 : 0;
+     transport_state = 1;
+     d3d9shim_arena_init();
+     return 1;
+diff --git a/src/d3d9shim/d3d9shim_object.h b/src/d3d9shim/d3d9shim_object.h
+index 3240de889a8930578dd45b3a2dddffc92d97945b..5ac27b50c1ca45f8801179ebcee7f47a4c740102 100644
+--- a/src/d3d9shim/d3d9shim_object.h
++++ b/src/d3d9shim/d3d9shim_object.h
+@@ -199,6 +199,10 @@ struct d3d9shim_device_extra *d3d9shim_extra(struct d3d9shim_device *dev);
+ void nf6_open(struct d3d9shim_device *dev,struct nf4_cache *cache,unsigned enable);
+ void nf6_close(struct d3d9shim_device *dev);
+ void nf6_report(struct d3d9shim_device *dev);
++#include "wire.h"
++#define NF8_SHIM 1
++void nf8_open(unsigned enable);
++int nf8_submit(struct d3d9shim_device *dev, const struct nf8_stream *req, int32_t *result);
+ int nf6_record_call(struct d3d9shim_device *dev,unsigned op,void *block,
+                     unsigned size,unsigned ret_offset,unsigned kind);
+ const void *d3d9shim_kind_vtbl(unsigned int kind);
+diff --git a/src/d3d9shim/nf6_guest.h b/src/d3d9shim/nf6_guest.h
+index dcadb1473c882af030cba927969efe075cc7fcf0..118b15ac2c12835b8743130ca1c202c7dd7c04a8 100644
+--- a/src/d3d9shim/nf6_guest.h
++++ b/src/d3d9shim/nf6_guest.h
+@@ -12,14 +12,14 @@
+ NF6_OPS(NF_ABI)
+ #undef NF_ABI
+ _Static_assert(D3D9SHIM_API_HASH==NF6_API && D3D9SHIM_OP_COUNT==324,"Expected DXMT 225");
+-struct nf6_stats { uint32_t direct, packets, ops, peak, draws, bytes, frames; };
++struct nf6_stats { uint32_t direct, packets, ops, peak, draws, bytes, frames, merged, with_state, avoided; };
+ struct nf6_context {
+     struct nf6_packet p;
+     struct nf6_stats stats;
+     struct d3d9shim_device *dev;
+     struct nf4_cache *cache;
+     void *owner;
+-    unsigned busy, on, errors, negotiated;
++    unsigned busy, on, errors, negotiated, stream8;
+ };
+ static struct nf6_context q6 __attribute__((aligned(16)));
+ #ifndef NF6_THREAD
+@@ -107,6 +107,11 @@ void nf6_report(struct d3d9shim_device *dev)
+         q6.on,s->direct,s->packets,s->ops,s->ops>s->packets?s->ops-s->packets:0,
+         s->peak,s->draws,s->bytes/1024,q6.errors);
+     NF6_OUT(line);
++    if (q6.negotiated==2) {
++        snprintf(line,sizeof(line),"[nfsw-stream8] frames=120 enabled=%u merged=%u withState=%u avoided=%u errors=%u\n",
++                 q6.stream8 && q6.on, s->merged, s->with_state, s->avoided, q6.errors);
++        NF6_OUT(line);
++    }
+     memset(s,0,sizeof(*s));
+ }
+ /* Called before a real non-batched operation, including resource release,
+diff --git a/src/d3d9shim/nf8_guest.h b/src/d3d9shim/nf8_guest.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8025c2f261966041133cc9b21207243f78aa5bf0
+--- /dev/null
++++ b/src/d3d9shim/nf8_guest.h
+@@ -0,0 +1,81 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Stream8 is a single synchronous operation. Both vertex and index mirrors
++ * remain live until the host finishes restoring the device bindings. */
++#ifndef NF8_GUEST_H
++#define NF8_GUEST_H
++_Static_assert(D3D9OP_Device9Ex_DrawPrimitiveUP == 106 &&
++               sizeof(struct d3d9_Device9Ex_DrawPrimitiveUP_params)==32 &&
++               offsetof(struct d3d9_Device9Ex_DrawPrimitiveUP_params,ret)==24,"UP ABI");
++_Static_assert(D3D9OP_Device9Ex_DrawIndexedPrimitiveUP == 107 &&
++               sizeof(struct d3d9_Device9Ex_DrawIndexedPrimitiveUP_params)==48 &&
++               offsetof(struct d3d9_Device9Ex_DrawIndexedPrimitiveUP_params,ret)==40,"indexed UP ABI");
++__attribute__((used,noinline))
++void nf8_open(unsigned enable)
++{
++    char line[128];
++    q6.stream8=enable && q6.on && q6.negotiated==2;
++    snprintf(line,sizeof(line),"[nfsw-stream8] host=%u enabled=%u\n",q6.negotiated==2,q6.stream8);
++    NF6_OUT(line);
++}
++
++/* -1 before submission uses the old split path. 0 indicates a failed
++ * detach followed by verified restoration, so the original draw can run
++ * once. 1 returns the result of the operation, including any errors. */
++int nf8_submit(struct d3d9shim_device *dev, const struct nf8_stream *req, int32_t *result)
++{
++    struct nf6_packet *p=&q6.p;
++    const unsigned len=8+sizeof(*req);
++    unsigned n=p->count;
++    if (!q6.stream8 || !q6.on || q6.dev!=dev || q6.busy || q6.cache->recording ||
++        n>=NF6_MAX || p->size>NF6_CAP-len || !req->vb || !req->data ||
++        !req->stride || !req->vertices || req->self!=p->device) return -1;
++    void *tid=NF6_THREAD();
++    if (q6.owner && q6.owner!=tid) {
++        nf6_drain(NULL);
++        q6.on=q6.stream8=0;
++        NF6_OUT("[nfsw-batch] thread changed, remaining calls synchronous\n");
++        return -1;
++    }
++    q6.owner=tid;
++    unsigned char *b=p->data+p->size;
++    const unsigned op=NF8_STREAM;
++    memcpy(b,&op,4); memcpy(b+4,&len,4);
++    memcpy(b+8,req,sizeof(*req));
++    p->size+=len;
++    p->count=++n;
++    p->magic=NF8_PACKET;
++    p->done=p->seal=p->error=p->fail_op=0;
++    p->hr=p->rc=0;
++    q6.busy=1;
++    int32_t rc=__wine_unix_call_dispatcher(__wine_unixlib_handle,D3D9OP_init,p);
++    uint32_t status;
++    int32_t hr;
++    memcpy(&hr,b+8+offsetof(struct nf8_stream,ret),4);
++    memcpy(&status,b+8+offsetof(struct nf8_stream,status),4);
++    p->magic=NF6_PACKET;
++    ++q6.stats.packets;
++    q6.stats.ops+=p->done;
++    q6.stats.bytes+=p->size;
++    if (n>q6.stats.peak) q6.stats.peak=n;
++    int complete=!rc && p->seal==NF6_SEAL && p->done==n;
++    int ok=complete && !p->rc && !p->error && status==1 && hr>=0;
++    int retry=complete && status==2 && hr<0 && p->error==n && p->fail_op==op;
++    if (ok) {
++        unsigned extra=2u+!!req->ib;
++        q6.stats.ops+=extra;
++        ++q6.stats.draws;
++        ++q6.stats.merged;
++        q6.stats.with_state+=n>1;
++        q6.stats.avoided+=extra+(n>1);
++    } else {
++        int32_t why=rc?rc:p->rc?p->rc:p->hr?p->hr:NF6_BAD;
++        nf6_stop(p->fail_op,why);
++        q6.stream8=0;
++        if (!complete || hr>=0) hr=(int32_t)0x80004005u;
++    }
++    p->size=p->count=0;
++    q6.busy=0;
++    *result=hr;
++    return retry ? 0 : 1;
++}
++#endif
+diff --git a/src/d3d9shim/nf_stream.h b/src/d3d9shim/nf_stream.h
+index 1a5e661271b8d1cafc698efc50a85f8d69c11651..37905ae53732b9387620c4d5b5cf2c8f5e32986c 100644
+--- a/src/d3d9shim/nf_stream.h
++++ b/src/d3d9shim/nf_stream.h
+@@ -140,6 +140,29 @@ static int nf_stream_draw(struct d3d9shim_device *dev, struct nf_stream_state *s
+     }
+     data=vb->nf_base+span.start;
+     s->busy=1;
++#ifdef NF8_SHIM
++    if (v->native && (!indexed || (ib->native && span.indices))) {
++        struct nf8_stream req={
++            dev->hdr.native, v->native, indexed ? ib->native : 0,
++            offset,stride,topology,primitives,data,span.vertices,
++            indexed ? (uint32_t)(uintptr_t)span.indices : 0,
++            indexed ? idx->nf_format : 0,(int32_t)E_FAIL,0
++        };
++        int32_t outcome=(int32_t)E_FAIL;
++        int handled=nf8_submit(dev,&req,&outcome);
++        if (handled>=0) {
++            s->busy=0;
++            if (FAILED((HRESULT)outcome)) {
++                s->mode=0; s->errors++; s->known=0;
++            } else {
++                if (indexed) s->dip++; else s->dp++;
++                s->bytes+=span.bytes+span.count*width;
++            }
++            *result=(HRESULT)outcome;
++            return handled;
++        }
++    }
++#endif
+     /* BuildDrawCapture refreshes every bound dirty VB, even for UP.
+      * Detach first. The default index-range path ignores the empty IB
+      * request issued by UP. Indexed UP clears the IB on return. */

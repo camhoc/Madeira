@@ -1,0 +1,168 @@
+Madeira World 12, experimental unsigned 225.12. Emulator and host units only. No iPad timings.
+Incremental FEX build from verified World 11 objects after clean attempt hit memory ceiling. Independent relink differed only in timestamps.
+PASS D3D9 and FEX patches from World 11. All final changed files matched the corresponding source trees.
+PASS bash syntax, Python parse, repeat of comparison against external World 11.
+
+[pack12]
+Base IPA SHA256 d387d2f352ae518812546bea36a9ef864d3481102fbd3b23db2648fc40241ec6
+Madeira SHA256 45e90ab9113e3af867d71ee62f6c4eda77e0238e9774f63ea188e393f95834c7 -> 0931e36c12398f6a20b7da3b291ca6392844848a77d60d8ee5363cf3eb80baf6, slot 0 -> 0x103b2e250, 16 targets
+Verified World 12 ARM64 host SHA256 9130593cfd274814b7d6ffaa6b35eed02c8a3c7ccc969484921d529644c1ffde
+D3D9 SHA256 754330939fc9efba44fc25e5a8b55e8d5a04f2e7a29957aa178813c917db57ce -> b7384314d30b0278d3c7f537b0a77239a29fe202d95f9ad744add9c164a7100a, 12 exports, 81 imports
+WoW64 control matches stock sections excluding .buildid; 24 exports and all imports unchanged
+xtajit.dll SHA256 0ac8973809df5f1cb4226b4c8ccef8d3b1c690fe3937821c7568dae81cb043cb
+com.willfaust.madeora.world 0.2.225 225.12
+com.willfaust.madeora.world.JITHelper 0.2.225 225.12
+com.willfaust.madeora.world.MemoryHost 0.2.225 225.12
+Verified 2841 ZIP entries, 740 i386 files and 910 runtime hashes
+Madeira-World-12.ipa 368878091 bytes SHA256 aec5a98d1931752ffb2524d17782b2de913904f147c5e948a0d512aaca5089b0
+Requires normal user signing before installation.
+
+[upgrade12]
+PASS CRC and SHA of all 2841 members vs released World 11. Verified both ARM64 hosts.
+Only the ARM64 host, D3D9 pair, FEX, its runtime manifest and three version records changed.
+D3D9 SHA256 b7384314d30b0278d3c7f537b0a77239a29fe202d95f9ad744add9c164a7100a
+FEX SHA256 0ac8973809df5f1cb4226b4c8ccef8d3b1c690fe3937821c7568dae81cb043cb
+
+[link12]
+Original Madeira SHA256 45e90ab9113e3af867d71ee62f6c4eda77e0238e9774f63ea188e393f95834c7
+__TEXT file offset 0x3b2e250, 3200/7600 bytes, receiver SHA256 5b77c4892511613f49959a04f7703fa682398192ace257591a13a1dbfe33ae62
+WoW64 D3D9 slot 0 at 0x103cef5c0: 0x1025a8850 -> 0x103b2e250, rebase chain verified
+Verified ARM64 BRANCH26 relocations: 20
+  0x1025ace2c __d3d9_Device9Ex_DrawIndexedPrimitive
+  0x1025acf64 __d3d9_Device9Ex_DrawIndexedPrimitiveUP
+  0x1025acddc __d3d9_Device9Ex_DrawPrimitive
+  0x1025ace80 __d3d9_Device9Ex_DrawPrimitiveUP
+  0x1025adc8c __d3d9_Device9Ex_SetIndices
+  0x1025ade10 __d3d9_Device9Ex_SetPixelShader
+  0x1025adea0 __d3d9_Device9Ex_SetPixelShaderConstantF
+  0x1025ac18c __d3d9_Device9Ex_SetRenderState
+  0x1025ac7a8 __d3d9_Device9Ex_SetSamplerState
+  0x1025adae0 __d3d9_Device9Ex_SetStreamSource
+  0x1025ac578 __d3d9_Device9Ex_SetTexture
+  0x1025ac690 __d3d9_Device9Ex_SetTextureStageState
+  0x1025ad224 __d3d9_Device9Ex_SetVertexDeclaration
+  0x1025ad4b8 __d3d9_Device9Ex_SetVertexShader
+  0x1025ad548 __d3d9_Device9Ex_SetVertexShaderConstantF
+  0x1025a8850 __d3d9_init
+Linked Madeira SHA256 0931e36c12398f6a20b7da3b291ca6392844848a77d60d8ee5363cf3eb80baf6
+Intermediate requires normal signing before installation.
+
+[tex12]
+Texture budget: verified ARM12 receiver + 304 ARM64 bytes at 0x103b2fec0, one branch at 0x10251fa98, slot 0 rebase at 0x103cef5c0. No other bytes changed.
+Cold ceiling 32 MiB. Re-downloaded eligible resources in the selected window use an 80 MiB total ceiling.
+Tuned host SHA256 9130593cfd274814b7d6ffaa6b35eed02c8a3c7ccc969484921d529644c1ffde
+
+[armbench7]
+Baseline guest: external receiver: external
+PASS ARM12 receiver rejection before prefix, window and bank bounds, per-record status, duplicate accounting, HRESULT and transport failure
+PASS ARM12 default and 24 switch/game/launcher combinations
+PASS 16 source alignments, independent VS/PS banks, nonzero epochs, duplicate-only Stream8 prefix with indexed draw and restore
+PASS long direct writes invalidate prior mirrors, cache-disabled and recording paths
+PASS ARM12 failure after duplicate disables queue and does not replay a draw
+PASS 778 modified and 585 duplicate writes, byte-identical native delivery, full-queue flush, epochs and device loss
+Replay 384 synthetic writes, 0 duplicates, 320 draws, 40 packets. i386 shader / i386 full / ARM64 receiver
+  control [77395, 190277, 61136]   ARM12 off [82374, 195336, 74666]   ARM12 on [42690, 155652, 122932]
+  i386 shader reduction 44.8%; full synthetic sequence 18.2%
+Replay 512 synthetic writes, 128 duplicates, 320 draws, 40 packets. i386 shader / i386 full / ARM64 receiver
+  control [97064, 209946, 61136]   ARM12 off [103825, 216787, 74666]   ARM12 on [56966, 169928, 148800]
+  i386 shader reduction 41.3%; full synthetic sequence 19.1%
+Mixed trace also includes 941 scalar requests, 434 changed.
+Replay 512 synthetic writes, 128 duplicates, 320 draws, 40 packets. i386 shader / i386 full / ARM64 receiver
+  control [97064, 270755, 85324]   ARM12 off [103825, 287189, 106518]   ARM12 on [56966, 218511, 180652]
+  i386 shader reduction 41.3%; full synthetic sequence 19.3%
+PASS identical delivered shader values and draw order in all synthetic replays
+PASS timer mock inside actual 32-bit dispatch with 1024 flushes and both ARM12 modes
+
+[scalar12]
+PASS scalar12 i386/ARM64: matching traces and cache state, packet limit, recording, off, thread change, epoch change, render, stage, sampler and FETCH4 boundaries
+Synthetic i386 instructions, changed/repeated values, render, sampler, stage. World 11 [80, 38, 107, 60, 100, 53] vs on [64, 33, 80, 46, 78, 45]
+
+[armchecks12]
+All bytes except receiver and slot 0 unchanged. Rebase next preserved.
+Decoded all 20 branches against 16 indexed functions at three image slides.
+llvm-objdump verified the new dyld target and ten other table entries.
+Seven negative tests passed. No source IPA modified.
+PASS Texture10 handshake, revocation on ordinary same-window init, independent windows, failures
+PASS linked ARM64 receiver at 0x103b2fec0: 82 legacy, 223 Stream8, 166 Draw9 suite runs, 15 methods, init/fallback, order, limits, atomic validation, HRESULT/NTSTATUS and counters
+PASS 6369 ARM64 noteLevelUploaded trials at three image slides, disabled/foreign equivalence, resource guards, stock fallback, cold 32 MiB, adaptive 80 MiB cap, saturation, no double charging
+
+[self]
+Baseline guest: current, disabled receiver: current
+PASS ARM12 receiver rejection before prefix, window and bank bounds, per-record status, duplicate accounting, HRESULT and transport failure
+PASS ARM12 default and 24 switch/game/launcher combinations
+PASS 16 source alignments, independent VS/PS banks, nonzero epochs, duplicate-only Stream8 prefix with indexed draw and restore
+PASS long direct writes invalidate prior mirrors, cache-disabled and recording paths
+PASS ARM12 failure after duplicate disables queue and does not replay a draw
+PASS 778 modified and 585 duplicate writes, byte-identical native delivery, full-queue flush, epochs and device loss
+Replay 384 synthetic writes, 0 duplicates, 320 draws, 40 packets. i386 shader / i386 full / ARM64 receiver
+  control [82374, 195336, 74666]   ARM12 off [82374, 195336, 74666]   ARM12 on [42690, 155652, 122932]
+  i386 shader reduction 48.2%; full synthetic sequence 20.3%
+Replay 512 synthetic writes, 128 duplicates, 320 draws, 40 packets. i386 shader / i386 full / ARM64 receiver
+  control [103825, 216787, 74666]   ARM12 off [103825, 216787, 74666]   ARM12 on [56966, 169928, 148800]
+  i386 shader reduction 45.1%; full synthetic sequence 21.6%
+Mixed trace also includes 941 scalar requests, 434 changed.
+Replay 512 synthetic writes, 128 duplicates, 320 draws, 40 packets. i386 shader / i386 full / ARM64 receiver
+  control [103825, 287189, 106518]   ARM12 off [103825, 287189, 106518]   ARM12 on [56966, 218511, 180652]
+  i386 shader reduction 45.1%; full synthetic sequence 23.9%
+PASS identical delivered shader values and draw order in all synthetic replays
+PASS timer mock inside actual 32-bit dispatch with 1024 flushes and both ARM12 modes
+
+[additional tests, sequential retries included above]
+PASS: public/private ownership, 13 child kinds, cached identity, allocation failure, child-first cleanup, subresources, 10000 reacquisitions
+PASS: 400 reset cycles, both RT/BB orders, aliasing, app-held surfaces, teardown without reset, texture/stream/index and shader bindings
+PASS: game scope, AA values 0..16, quality 0..2, 5 surface/chain slots, probe release on success and failure
+PASS: simulated Reset/Ex, failure propagation, 306850 mock rejections with bounded extra diagnostics, subsequent success
+PASS: phase 1, 324 opcodes + unknown, 15 TLS/lock and 10 TLS-only paths omitted
+PASS: phase 2, 324 opcodes + unknown, 0 TLS/lock and 0 TLS-only paths omitted
+PASS: 3000 synthetic handles, comparisons per successful lookup 6.794 -> 1.000
+PASS: 6000 synthetic handles, comparisons per successful lookup 12.616 -> 1.000
+PASS: 12000 synthetic handles, comparisons per successful lookup 24.330 -> 1.000
+PASS: 49152 synthetic handles, comparisons per successful lookup 96.626 -> 2.000
+PASS: collision chains, stale generation rejection, slot reuse, complete removal
+PASS: mock DXMT 225, 9 updates of 6 mips, identical bytes, modeled drains 5 -> 0 outside host cache. Eligibility, concurrent mip locks, limits, teardown, injected transport and HRESULT errors passed.
+PASS: generated CreateTexture, LockRect, UnlockRect and mirror report, descending mip order, shared, off and usage exclusions
+PASS: i386 LTO code for 8 frequent methods, 3 in-place scalar paths, folded helper calls, arena growth and required binding updates present
+PASS: mock DP/UP and indexed UP, 16/32-bit rebasing, guest shadow, restoration, validation, mirror lifetime and injected failures
+PASS: actual cached thunks, value changes, shader ranges, references, recording, Apply, UP draws, cache off, HRESULT and transport errors
+PASS: lock timing buckets
+PASS: state slots, signed zero/NaN payloads, unaligned reads, failure/rollover and 120000 overlapping VS/PS write checks
+PASS: 120000 randomized vertex spans, boundary/overflow cases, exact DP/16/32-bit indexed fetches, scratch canaries
+PASS Native6 guest + C host: order, data copies, fallback, limits, barriers, device lifetime and errors
+PASS linked ARM64 receiver at 0x103b2e250: 82 legacy, 223 Stream8, 166 Draw9 suite runs, 15 methods, init/fallback, order, limits, atomic validation, HRESULT/NTSTATUS and counters
+PASS Stream8 i386 to ARM64: actual DrawPrimitive and DrawIndexedPrimitive, VB/IB mirrors, 16/32-bit rebasing, state prefix, one dispatch, stats, queue reuse, opt-out, failed state, detach, draw and restoration paths
+PASS Draw9 i386 to ARM64: 8 draws in one dispatch, ordered states, 16/32-bit indices, 42 guards, exact bounds, stats, opt-out, direct/UP/close barriers, record/byte caps, HRESULT and NTSTATUS errors without replay
+PASS i386 PE to ARM64 receiver: handshake, 3 packets, duplicate states, VS/PS copies, indexed draws, synchronous HRESULT and direct fallback after device loss
+PASS constants: 778 writes, 585 duplicates on each path. Same packet trace, bit patterns, overlapping ranges, epoch change and loss.
+PASS 16 game/launcher/other and CPU+texture option combinations, i386 PE to ARM64
+PASS all 15 secondary vertex stream guards, both CPU modes
+PASS identical order and parameters, same critical sections, fewer locked operations
+PASS i386/ARM64: 96 equal Stream8 UP packets, native VB calls 192 -> 2 (synthetic dispatcher counts only)
+PASS VB11 close, native Unlock transport and HRESULT errors, no replay, failed Stream8 detach/draw/restore with pending physical Unlock
+PASS VB11: explicit and direct barriers, flags, offset boundaries, changed VB, nesting, owner, recording, multithreading, wrong size and failed locks
+PASS 10000 per-frame texture timings, deadlines, overlap counts, multi-lock frames, long pauses and frame-window alignment
+PASS sampling, 7964 of 1024000 calls, all 128 phases, disabled path, timer failure and units
+
+[FEX12]
+WoW64 control matches stock sections excluding .buildid; 24 exports and all imports unchanged
+xtajit.dll SHA256 0ac8973809df5f1cb4226b4c8ccef8d3b1c690fe3937821c7568dae81cb043cb
+Passed 392 selector, reuse, allocation fallback and rotation cases (mock pool, ASan and UBSan)
+168 mock config cases checked
+PASS 32 emitter cases covering WoW64, ARM64EC, generic Windows, non-Windows, on/off, both interrupt-page stores
+Verified 327680 offsets and independently assembled both probe sequences
+RET stock and fixed first three words: a94a0782 8a141421 8b010042 f9405382 d37b3e81 8b010042
+Dispatcher stock and fixed first three words: a94a0780 8a021421 8b010000 f9405380 d37b3c41 8b010000
+126 selector cases passed with simulated configuration storage
+Unicorn 2.1.4: 5376 AArch64 probes passed, 896 stock/fixed pairs. Both ways, collisions, null targets, misses, all NZCV patterns, 5 dynamic sizes.
+PASS Hot11: 1680 mocked configuration and invalidation cases across 5 targets, cache order, telemetry overrides and reset calls
+PASS Hot11 L1 branch: 8192 AArch64 trials, 14 unchanged probe pairs, 256 first-way RET/BR hits with 0 vs 1 preceding taken branches and 8 instructions on both paths
+PASS RETOp with modeled helpers, five targets, all imm16 values, C3 and patched-source exclusions, fault ordering
+PASS 2560 AArch64 RET model runs, 4 vs 2 instructions, ESP wrap, flags, one read and unmapped stack
+PASS FEX12: 56 selector and simulated callret reset contexts
+RET stock and fixed first three words: a94a0782 8a141421 8b010042 f9405382 d37b3e81 8b010042
+Dispatcher stock and fixed first three words: a94a0780 8a021421 8b010000 f9405380 d37b3c41 8b010000
+126 selector cases passed with simulated configuration storage
+PASS FEX12: 16384 AArch64 probes, thread switches, re-entry, both ways, collisions, null targets, flags, wrap, dynamic fallbacks
+PASS FEX12: 768 first-way RET/BR/dispatcher hits saw 8 to 7 instructions and no per-probe L1Pointer load after register fill
+PASS identical relink of sections and identical ABI to World11 (43620, 523, 2, 6471680) imports 225 exports 24
+all file byte differences [(128, 204, 158), (129, 8, 9), (4091908, 204, 158), (4091909, 8, 9)]
+PASS identical byte-for-byte apart from the two timestamps

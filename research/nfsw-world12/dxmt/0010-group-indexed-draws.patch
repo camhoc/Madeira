@@ -1,0 +1,268 @@
+diff --git a/src/d3d9shim/d3d9shim_custom.c b/src/d3d9shim/d3d9shim_custom.c
+index 0e359c455e374d1d5afc7ffc02c5ca5b0ef23031..b20cec11144b807df6d58256117f766420753446 100644
+--- a/src/d3d9shim/d3d9shim_custom.c
++++ b/src/d3d9shim/d3d9shim_custom.c
+@@ -416,6 +416,7 @@ d3d9shim_custom_create_device(IDirect3D9Ex *iface, UINT adapter_idx,
+         if (extra && !is_ex && !dev->multithreaded) {
+             nf6_open(dev,&extra->nf_cache,nf_option("MADEIRA_NFSW_BATCH"));
+             nf8_open(extra->nf_s.mode && nf_option("MADEIRA_NFSW_STREAM8"));
++            nf9_open(extra->nf_s.mode && nf_option("MADEIRA_NFSW_DRAW9"));
+         }
+         char line[192];
+         snprintf(line, sizeof(line),
+diff --git a/src/d3d9shim/d3d9shim_main.c b/src/d3d9shim/d3d9shim_main.c
+index 22765a327a3a4c4125705dd581a7a5496909eb71..4bee1aff5bd8ab4f540c5a2c3d4af1d14782744c 100644
+--- a/src/d3d9shim/d3d9shim_main.c
++++ b/src/d3d9shim/d3d9shim_main.c
+@@ -203,6 +203,7 @@ extern LONG WINAPI __wine_init_unix_call(void);
+ 
+ #include "nf6_guest.h"
+ #include "nf8_guest.h"
++#include "nf9_guest.h"
+ 
+ static LONG transport_state;   /* 0 = untried, 1 = ready, -1 = failed */
+ 
+@@ -231,7 +232,7 @@ d3d9shim_transport_init(void)
+ 
+     memset(&params, 0, sizeof(params));
+     params.api_hash = D3D9SHIM_API_HASH;
+-    params.native_hash = NF8_QUERY;
++    params.native_hash = NF9_QUERY;
+     params.api_version = D3D9SHIM_API_VERSION;
+     params.ptr_size = (uint32_t)sizeof(void *);
+     params.op_count = D3D9SHIM_OP_COUNT;
+@@ -253,7 +254,7 @@ d3d9shim_transport_init(void)
+         transport_state = -1;
+         return 0;
+     }
+-    q6.negotiated = params.native_hash == NF8_ACK ? 2 : 0;
++    q6.negotiated = params.native_hash == NF9_ACK ? 3 : 0;
+     transport_state = 1;
+     d3d9shim_arena_init();
+     return 1;
+diff --git a/src/d3d9shim/d3d9shim_object.h b/src/d3d9shim/d3d9shim_object.h
+index 5ac27b50c1ca45f8801179ebcee7f47a4c740102..05776022c9bf80b11094df54ff20543ad34ff662 100644
+--- a/src/d3d9shim/d3d9shim_object.h
++++ b/src/d3d9shim/d3d9shim_object.h
+@@ -202,6 +202,9 @@ void nf6_report(struct d3d9shim_device *dev);
+ #include "wire.h"
+ #define NF8_SHIM 1
+ void nf8_open(unsigned enable);
++void nf9_open(unsigned enable);
++int nf9_can_draw(struct d3d9shim_device *d, struct nf_stream_state *s,
++                 const struct d3d9_Device9Ex_DrawIndexedPrimitive_params *p);
+ int nf8_submit(struct d3d9shim_device *dev, const struct nf8_stream *req, int32_t *result);
+ int nf6_record_call(struct d3d9shim_device *dev,unsigned op,void *block,
+                     unsigned size,unsigned ret_offset,unsigned kind);
+diff --git a/src/d3d9shim/d3d9shim_thunks.c b/src/d3d9shim/d3d9shim_thunks.c
+index f408656cb2dcb815e3423087af16efda6e5e3aee..16671d60cb2d6aebb91c959e9d997d2e2e6d44cf 100644
+--- a/src/d3d9shim/d3d9shim_thunks.c
++++ b/src/d3d9shim/d3d9shim_thunks.c
+@@ -2716,7 +2716,8 @@ static HRESULT STDMETHODCALLTYPE d3d9shim_Device9Ex_DrawIndexedPrimitive(IDirect
+         struct nf4_cache *cache=nf4_any(_dev);
+         if (cache) nf4_failure(cache);
+     }
+-    if (nf6_route(_self, D3D9OP_Device9Ex_DrawIndexedPrimitive, &_p, sizeof(_p), 32, 1, 1)) {
++    unsigned kind9=nf9_can_draw(_self,nf,&_p) ? NF9_KIND : 1;
++    if (nf6_route(_self, D3D9OP_Device9Ex_DrawIndexedPrimitive, &_p, sizeof(_p), 32, kind9, 1)) {
+         d3d9shim_log_once("unix call failed: IDirect3DDevice9Ex::DrawIndexedPrimitive");
+         if (nf && _dev->multithreaded) d3d9shim_unlock(_dev);
+         return E_FAIL;
+diff --git a/src/d3d9shim/nf6_guest.h b/src/d3d9shim/nf6_guest.h
+index 118b15ac2c12835b8743130ca1c202c7dd7c04a8..c830fb4455fea1934141e648ab291587411d2721 100644
+--- a/src/d3d9shim/nf6_guest.h
++++ b/src/d3d9shim/nf6_guest.h
+@@ -20,6 +20,8 @@ struct nf6_context {
+     struct nf4_cache *cache;
+     void *owner;
+     unsigned busy, on, errors, negotiated, stream8;
++    unsigned draw9, pending9;
++    struct nf9_stats {unsigned candidates,topology,state,bind,buffer,range,draws,packets,peak;} g9;
+ };
+ static struct nf6_context q6 __attribute__((aligned(16)));
+ #ifndef NF6_THREAD
+@@ -32,7 +34,7 @@ __declspec(dllimport) int __cdecl __wine_dbg_output(const char *text);
+ static void nf6_stop(unsigned op, int32_t reason)
+ {
+     char line[196];
+-    q6.on=0;
++    q6.draw9=q6.on=0;
+     ++q6.errors;
+     if (q6.cache) {
+         nf4_failure(q6.cache);
+@@ -52,9 +54,17 @@ static int nf6_drain(const void *draw)
+     uint32_t n=p->count;
+     if (!n || q6.busy) return 0;
+     q6.busy=1;
++    unsigned grouped=q6.pending9;
++    if (grouped) p->magic=NF9_PACKET;
+     p->done=p->seal=p->error=p->fail_op=0;
+     p->hr=p->rc=0;
+     int32_t rc=__wine_unix_call_dispatcher(__wine_unixlib_handle,D3D9OP_init,p);
++    if (grouped) {
++        p->magic=NF6_PACKET;
++        q6.pending9=0;
++        ++q6.g9.packets;
++        if (grouped>q6.g9.peak) q6.g9.peak=grouped;
++    }
+     ++q6.stats.packets;
+     q6.stats.ops+=p->done;
+     q6.stats.bytes+=p->size;
+@@ -92,6 +102,7 @@ void nf6_open(struct d3d9shim_device *dev,struct nf4_cache *cache,unsigned enabl
+              negotiated,q6.on,NF6_MAX,NF6_CAP);
+     NF6_OUT(line);
+ }
++__attribute__((used,noinline))
+ void nf6_close(struct d3d9shim_device *dev)
+ {
+     if (q6.dev!=dev) return;
+@@ -107,11 +118,18 @@ void nf6_report(struct d3d9shim_device *dev)
+         q6.on,s->direct,s->packets,s->ops,s->ops>s->packets?s->ops-s->packets:0,
+         s->peak,s->draws,s->bytes/1024,q6.errors);
+     NF6_OUT(line);
+-    if (q6.negotiated==2) {
++    if (q6.negotiated>=2) {
+         snprintf(line,sizeof(line),"[nfsw-stream8] frames=120 enabled=%u merged=%u withState=%u avoided=%u errors=%u\n",
+                  q6.stream8 && q6.on, s->merged, s->with_state, s->avoided, q6.errors);
+         NF6_OUT(line);
+     }
++    if (q6.negotiated==3) {
++        struct nf9_stats *t=&q6.g9;
++        snprintf(line,sizeof(line),"[nfsw-draw9] frames=120 enabled=%u candidates=%u grouped=%u packets=%u peak=%u topology=%u state=%u binding=%u buffer=%u range=%u errors=%u\n",
++                 q6.draw9 && q6.on,t->candidates,t->draws,t->packets,t->peak,t->topology,t->state,t->bind,t->buffer,t->range,q6.errors);
++        NF6_OUT(line);
++        memset(t,0,sizeof(*t));
++    }
+     memset(s,0,sizeof(*s));
+ }
+ /* Called before a real non-batched operation, including resource release,
+@@ -134,7 +152,16 @@ int nf6_record_call(struct d3d9shim_device *dev, unsigned op,void *block,
+ {
+     struct nf6_packet *p=&q6.p;
+     if (!q6.on || q6.dev!=dev || q6.busy || q6.cache->recording) return -1;
+-    if (kind==1 && !p->count) return -1;
++    /* A synchronous draw is a barrier. Never put it in a Draw9 packet.
++     * A failed submission is final. No replay of a partially run packet. */
++    unsigned group=kind==NF9_KIND;
++    if (group) {
++        if (!q6.draw9 || op!=105 || size!=40 || ret_offset!=32) return -1;
++        kind=1;
++    } else if (kind==1) {
++        if (q6.pending9 && nf6_drain(NULL)) return 1;
++        if (!p->count) return -1;
++    }
+     void *tid=NF6_THREAD();
+     if (q6.owner!=tid) {
+         if (q6.owner) {
+@@ -159,7 +186,8 @@ int nf6_record_call(struct d3d9shim_device *dev, unsigned op,void *block,
+         source=(const unsigned char*)(uintptr_t)ptr;
+     }
+     if (p->count==NF6_MAX || p->size>NF6_CAP-len) {
+-        if (nf6_drain(NULL) || kind==1) return -1;
++        if (nf6_drain(NULL)) return 1;
++        if (!group && kind==1) return -1;
+     }
+     unsigned char *b=p->data+p->size+8;
+     memcpy(b-8,&op,4); memcpy(b-4,&len,4);
+@@ -177,6 +205,15 @@ int nf6_record_call(struct d3d9shim_device *dev, unsigned op,void *block,
+     int32_t result=0;
+     if (kind==1) {
+         ++q6.stats.draws;
++        if (group) {
++            ++q6.g9.draws;
++            if (++q6.pending9<NF9_LIMIT) {
++                /* DXMT 225 returns D3D_OK for the guarded path. A late
++                 * unexpected failure disables grouping and is never retried. */
++                memcpy((unsigned char*)block+ret_offset,&result,4);
++                return 0;
++            }
++        }
+         if (nf6_drain(b+ret_offset)) return 1;
+         memcpy(&result,b+ret_offset,4);
+     }
+diff --git a/src/d3d9shim/nf8_guest.h b/src/d3d9shim/nf8_guest.h
+index 8025c2f261966041133cc9b21207243f78aa5bf0..7e026bafe81c586ee90a554d60eb1ae5faf7dd29 100644
+--- a/src/d3d9shim/nf8_guest.h
++++ b/src/d3d9shim/nf8_guest.h
+@@ -13,8 +13,8 @@ __attribute__((used,noinline))
+ void nf8_open(unsigned enable)
+ {
+     char line[128];
+-    q6.stream8=enable && q6.on && q6.negotiated==2;
+-    snprintf(line,sizeof(line),"[nfsw-stream8] host=%u enabled=%u\n",q6.negotiated==2,q6.stream8);
++    q6.stream8=enable && q6.on && q6.negotiated>=2;
++    snprintf(line,sizeof(line),"[nfsw-stream8] host=%u enabled=%u\n",q6.negotiated>=2,q6.stream8);
+     NF6_OUT(line);
+ }
+ 
+@@ -25,6 +25,10 @@ int nf8_submit(struct d3d9shim_device *dev, const struct nf8_stream *req, int32_
+ {
+     struct nf6_packet *p=&q6.p;
+     const unsigned len=8+sizeof(*req);
++    if (q6.pending9 && !q6.busy && nf6_drain(NULL)) {
++        *result=(int32_t)0x80004005u;
++        return 1;
++    }
+     unsigned n=p->count;
+     if (!q6.stream8 || !q6.on || q6.dev!=dev || q6.busy || q6.cache->recording ||
+         n>=NF6_MAX || p->size>NF6_CAP-len || !req->vb || !req->data ||
+diff --git a/src/d3d9shim/nf9_guest.h b/src/d3d9shim/nf9_guest.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c14f65488c37959d62da418a4e6f975f060c291
+--- /dev/null
++++ b/src/d3d9shim/nf9_guest.h
+@@ -0,0 +1,54 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Only hardware-VP, bound-buffer triangle lists in the pinned DXMT 225.
++ * No user-memory draw, lock, object pointer or guest pointer in the queue.
++ * Device state setters and geometry records stay in original order.
++ */
++#ifndef NF9_GUEST_H
++#define NF9_GUEST_H
++__attribute__((used,noinline))
++void nf9_open(unsigned enable)
++{
++    char line[128];
++    q6.draw9=enable && q6.on && q6.negotiated==3;
++    snprintf(line,sizeof(line),"[nfsw-draw9] host=%u enabled=%u limit=%u\n",
++             q6.negotiated==3,q6.draw9,NF9_LIMIT);
++    NF6_OUT(line);
++}
++int nf9_can_draw(struct d3d9shim_device *d, struct nf_stream_state *s,
++                 const struct d3d9_Device9Ex_DrawIndexedPrimitive_params *p)
++{
++    if (!q6.draw9 || q6.dev!=d || !q6.on || q6.busy) return 0;
++    ++q6.g9.candidates;
++    if (p->primitive_type!=4 || !p->vertex_count || !p->primitive_count) {
++        ++q6.g9.topology; return 0;
++    }
++    if (!s || !s->mode || d->can_software_vp || d->vs_const_f_count!=256 || d->multithreaded ||
++        s->recording || s->busy || s->freq_bad || (s->known&7u)!=7u ||
++        !q6.cache || !q6.cache->enabled || q6.cache->recording ||
++        !d->vertex_declaration || d->vertex_declaration->kind!=D3D9SHIM_KIND_VERTEXDECL ||
++        !d->vertex_declaration->native) {
++        ++q6.g9.state; return 0;
++    }
++    struct d3d9shim_object *v=d->stream_buffers[0], *i=d->index_buffer;
++    if (!v || !i || v->kind!=D3D9SHIM_KIND_VERTEXBUFFER || i->kind!=D3D9SHIM_KIND_INDEXBUFFER ||
++        !v->native || !i->native) {
++        ++q6.g9.bind; return 0;
++    }
++    for (unsigned j=1;j<D3D9_MAX_VERTEX_STREAMS;j++) {
++        if (d->stream_buffers[j]) {++q6.g9.bind; return 0;}
++    }
++    struct d3d9shim_impl *vb=D3D9SHIM_IMPL(v), *ib=D3D9SHIM_IMPL(i);
++    if (!vb->nf_size || vb->nf_size==768u*1024u || !ib->nf_size || vb->nf_locks || ib->nf_locks) {
++        ++q6.g9.buffer; return 0;
++    }
++    uint32_t step=d->stream_strides[0], offset=d->stream_offsets[0];
++    uint32_t width=ib->nf_format==101?2u:ib->nf_format==102?4u:0u;
++    int64_t first=(int32_t)p->base_vertex_idx+(int64_t)p->min_vertex_idx;
++    if (!step || step>256 || !width || first<0 ||
++        offset+((uint64_t)first+p->vertex_count)*step>vb->nf_size ||
++        ((uint64_t)p->start_idx+3ull*p->primitive_count)*width>ib->nf_size) {
++        ++q6.g9.range; return 0;
++    }
++    return 1;
++}
++#endif

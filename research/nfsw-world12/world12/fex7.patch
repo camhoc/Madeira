@@ -1,0 +1,292 @@
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 294d90a..d9c8720 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -2815,7 +2815,7 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+                             "host_b/inst={} cpp_dispatch=+{} ({}/s) hit_rate={}% "
+                             "l1_miss_l3hit=+{} ({}/s, {}% of dispatches) real_compile=+{} "
+                             "l1_entries={} ways={} gen={} (+{} rotations) "
+-                            "ua_emu={} ua_patch={}",
++                            "ua_emu={} ua_patch={} host_bytes_total={}",
+                             ElapsedMs, Blocks, BlockDelta, ElapsedMs ? (BlockDelta * 1000 / ElapsedMs) : 0, Blocks ? (Insts / Blocks) : 0,
+                             Insts ? (HostBytes / Insts) : 0, DispatchDelta, ElapsedMs ? (DispatchDelta * 1000 / ElapsedMs) : 0,
+                             (total > 0) ? (100 * (total - reals) / total) : 0,
+@@ -2823,7 +2823,7 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+                             DispatchDelta ? (100 * L3Only / DispatchDelta) : 0, RealDelta,
+                             L1Entries, static_cast<uint64_t>(LookupCache::L1_WAYS), Gen, GenDelta,
+                             MadeiraStats::UnalignedAtomicEmulated.load(std::memory_order_relaxed),
+-                            MadeiraStats::UnalignedAtomicPatched.load(std::memory_order_relaxed));
++                            MadeiraStats::UnalignedAtomicPatched.load(std::memory_order_relaxed), HostBytes);
+         }
+       }
+ 
+diff --git a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+index f2e2489..0e7b13e 100644
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -16,6 +16,9 @@
+ #include "Interface/Core/Dispatcher/Dispatcher.h"
+ #include "Interface/Core/IosProfMap.h"
+ #include "Interface/Core/LookupCache.h"
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++#include "Interface/Core/nf7_l1.h"
++#endif
+ #include "Utils/MemberFunctionToPointer.h"
+ 
+ #include <FEXCore/Config/Config.h>
+@@ -326,12 +329,21 @@ void Dispatcher::EmitDispatcher() {
+    * preserved); no flag-setting instructions (NZCV must survive here). */
+   {
+     ARMEmitter::ForwardLabel L1Miss;
+-    ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
+-    // Set address = L1Pointer + ((RIP << ilog2(set size)) & pre-scaled mask)
+-    // MADEIRA ml920: the mask selects a SET now (LookupCache::L1_WAYS entries), so the shift is
+-    // log2(ways * entry). With L1_WAYS == 1 this is upstream's sequence, instruction for
+-    // instruction; TMP1 survives each way's ldp so the extra ways cost no re-derivation.
+-    and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, RipReg, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(LookupCache::L1_SET_BYTES));
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++    if (Nfsw7::FixedL1) {
++      // Same set as the pre-scaled mask. Extract RIP bits independently of the pointer load.
++      ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++      ubfiz(ARMEmitter::Size::i64Bit, TMP2, RipReg, FEXCore::ilog2(LookupCache::L1_SET_BYTES), LookupCache::FixedL1SetBits());
++    } else
++#endif
++    {
++      ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++      // Set address = L1Pointer + ((RIP << ilog2(set size)) & pre-scaled mask)
++      // MADEIRA ml920: the mask selects a SET now (LookupCache::L1_WAYS entries), so the shift is
++      // log2(ways * entry). With L1_WAYS == 1 this is upstream's sequence, instruction for
++      // instruction; TMP1 survives each way's ldp so the extra ways cost no re-derivation.
++      and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, RipReg, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(LookupCache::L1_SET_BYTES));
++    }
+     add(TMP1, TMP1, TMP2);
+     for (size_t Way = 0; Way < LookupCache::L1_WAYS; ++Way) {
+       ARMEmitter::ForwardLabel NextWay;
+diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+index 52f313a..ea6ec0d 100644
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -8,6 +8,9 @@ $end_info$
+ #include "Interface/Context/Context.h"
+ #include "FEXCore/IR/IR.h"
+ #include "Interface/Core/LookupCache.h"
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++#include "Interface/Core/nf7_l1.h"
++#endif
+ 
+ #include "Interface/Core/JIT/JITClass.h"
+ #include "Interface/Core/JIT/DebugData.h"
+@@ -393,8 +396,17 @@ DEF_OP(ExitFunction) {
+        * in TMP3, which is emitter scratch and dead at a block exit. A way-0 hit costs the same as the
+        * direct-mapped probe; each further way adds ldp/sub/cbz and is only reached on a miss that
+        * would otherwise go to the C++ lookup. Flags are preserved (sub without S, cbz). */
+-      ldp<ARMEmitter::IndexType::OFFSET>(TMP3, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
+-      and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, RipReg, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(LookupCache::L1_SET_BYTES));
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++      if (Nfsw7::FixedL1) {
++        // Same set as the pre-scaled mask. Extract RIP bits independently of the pointer load.
++        ldr(TMP3, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++        ubfiz(ARMEmitter::Size::i64Bit, TMP2, RipReg, FEXCore::ilog2(LookupCache::L1_SET_BYTES), LookupCache::FixedL1SetBits());
++      } else
++#endif
++      {
++        ldp<ARMEmitter::IndexType::OFFSET>(TMP3, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++        and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, RipReg, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(LookupCache::L1_SET_BYTES));
++      }
+       add(TMP3, TMP3, TMP2);
+ 
+       for (size_t Way = 0; Way < LookupCache::L1_WAYS; ++Way) {
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index 7e89598..0cf953b 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -34,6 +34,9 @@ inline void IOSFlushOneInstr(void* RWAddr, void* RXAddr) {
+ 
+ #include "Interface/Context/Context.h"
+ #include "Interface/Core/LookupCache.h"
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++#include "Interface/Core/nf7_l1.h"
++#endif
+ #include "Interface/Core/Dispatcher/Dispatcher.h"
+ #include "Interface/Core/Interpreter/InterpreterOps.h"
+ #include "Interface/Core/JIT/DebugData.h"
+@@ -912,6 +915,14 @@ void Arm64JITCore::EmitSuspendInterruptCheck() {
+   }
+ 
+ #ifdef _WIN32
++#if defined(FEX_IOS_HOST) && !defined(ARCHITECTURE_arm64ec)
++  // Madeira WoW64 never publishes a CHPE suspend doorbell. The write to
++  // InterruptFaultPage above is what triggers a pending suspension here.
++  // Keep the original sequence on every other path, including ARM64EC.
++  if (Nfsw7::Enabled && CTX->Config.NeedsPendingInterruptFaultCheck) {
++    return;
++  }
++#endif
+   static constexpr uint16_t SuspendMagic {0xCAFE};
+ 
+   ldr(TMP2.W(), STATE_PTR(CpuStateFrame, SuspendDoorbell));
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interface/Core/LookupCache.h
+index baccb61..b4f3dc2 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -227,6 +227,12 @@ public:
+ #endif
+   static_assert((L1_WAYS & (L1_WAYS - 1)) == 0, "L1_WAYS must be a power of two");
+   constexpr static size_t L1_SET_BYTES = L1_WAYS * sizeof(LookupCacheEntry);
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++  static constexpr size_t FixedL1SetBits() {
++    static_assert(L1_WAYS == 2 && MAX_L1_ENTRIES == 131072 && L1_SET_BYTES == 32);
++    return FEXCore::ilog2(MAX_L1_ENTRIES / L1_WAYS);
++  }
++#endif
+ 
+   LookupCache(FEXCore::Context::ContextImpl* CTX);
+   ~LookupCache();
+diff --git a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+index 55f137c..5b13076 100644
+--- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
++++ b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-License-Identifier: MIT
+ #include "Interface/Core/LookupCache.h"
+ #include "Interface/Core/SharedCodeBufferManager.h"
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++#include "nf7_initial.h"
++#endif
+ 
+ #include <FEXCore/fextl/memory.h>
+ #include <FEXCore/Utils/AllocatorHooks.h>
+@@ -180,13 +183,14 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::AllocateNew(size_t Size)
+   {
+     static std::atomic<int> GenLogCount {0};
+     long PrevUseCount = 0;
+-    size_t PrevSize = 0;
++    size_t PrevSize = 0, PrevUsed = 0;
+     fextl::shared_ptr<CodeBuffer> OldLatest;
+     {
+       std::scoped_lock lk {LatestMutex};
+       if (Latest) {
+         PrevUseCount = Latest.use_count();
+         PrevSize = Latest->TotalAllocationSize();
++        PrevUsed = Latest->AllocatedSpaceUsed();
+       }
+       OldLatest = std::move(Latest);
+       if (!madeira_fex_codebuf_lockfix) {
+@@ -196,7 +200,8 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::AllocateNew(size_t Size)
+     }
+     const uint64_t Gen = IosCodeBufferGenCounter.fetch_add(1, std::memory_order_release) + 1;
+     if (GenLogCount.fetch_add(1, std::memory_order_relaxed) < 64) {
+-      LogMan::Msg::EFmt("[gen] alloc#{} size=0x{:x} prev_size=0x{:x} prev_use_count={} rev=ml460", Gen, Size, PrevSize, PrevUseCount);
++      LogMan::Msg::EFmt("[gen] alloc#{} size=0x{:x} prev_size=0x{:x} prev_use_count={} rev=ml460 granted_bytes={} prev_used_bytes={}",
++                        Gen, Size, PrevSize, PrevUseCount, Buffer->TotalAllocationSize(), PrevUsed);
+     }
+   }
+ #else
+@@ -218,7 +223,21 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::GetLatest() {
+       return Latest;
+     }
+   }
+-  AllocateNew(INITIAL_CODE_SIZE);
++  size_t First = INITIAL_CODE_SIZE;
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++  // BTCpuProcessInit sets the executable basename before constructing the
++  // context. Only the first ever allocation reaches this point.
++  FEX_CONFIG_OPT(WorldExecutable, APP_CONFIG_NAME);
++  const auto& Exe = WorldExecutable();
++  const std::string_view Name{Exe.data(), Exe.size()};
++  if (Nfsw7::Target(Name)) {
++    static_assert(INITIAL_CODE_SIZE == (16U << 20) && MAX_CODE_SIZE == (128U << 20));
++    First = Nfsw7::FirstBytes(Name, getenv("MADEIRA_NFSW_FEX"), INITIAL_CODE_SIZE);
++    LogMan::Msg::EFmt("[nfsw-fex7] app=nfsw.exe first_mib={} next_mib={} enabled={}",
++                       First >> 20, MAX_CODE_SIZE >> 20, static_cast<unsigned>(First != INITIAL_CODE_SIZE));
++  }
++#endif
++  AllocateNew(First);
+   std::scoped_lock lk {LatestMutex};
+   return Latest;
+ #else
+diff --git a/FEXCore/Source/Interface/Core/nf7_initial.h b/FEXCore/Source/Interface/Core/nf7_initial.h
+new file mode 100644
+index 0000000..97f3485
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/nf7_initial.h
+@@ -0,0 +1,25 @@
++// SPDX-License-Identifier: MIT
++// Madeira Nightly 225, WoW64. Select a different initial generation for
++// NFS World only. Subsequent generations and the allocator stay unchanged.
++#pragma once
++#include <cstddef>
++#include <string_view>
++
++namespace Nfsw7 {
++constexpr bool Target(std::string_view name) {
++  constexpr std::string_view target = "nfsw.exe";
++  if (name.size() != target.size()) return false;
++  for (std::size_t i = 0; i < name.size(); ++i) {
++    char c = name[i];
++    if ('A' <= c && c <= 'Z') c = char(c - 'A' + 'a');
++    if (c != target[i]) return false;
++  }
++  return true;
++}
++
++constexpr std::size_t FirstBytes(std::string_view app, const char* setting, std::size_t standard) {
++  // Unset/empty and explicit 1 enable. Unknown settings stay on stock.
++  if (!Target(app) || (setting && *setting && std::string_view{setting} != "1")) return standard;
++  return 64U * 1024 * 1024;
++}
++} // namespace Nfsw7
+diff --git a/FEXCore/Source/Interface/Core/nf7_l1.h b/FEXCore/Source/Interface/Core/nf7_l1.h
+new file mode 100644
+index 0000000..56b9088
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/nf7_l1.h
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "nf7_initial.h"
++namespace Nfsw7 {
++// Set once during BTCpuProcessInit, before creation of the dispatcher or any JIT.
++inline bool Enabled = false;
++inline bool FixedL1 = false;
++} // namespace Nfsw7
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index b6628bf..b8c9e01 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -17,6 +17,9 @@ $end_info$
+ #include <FEXCore/Debug/InternalThreadState.h>
+ #include <FEXCore/HLE/SyscallHandler.h>
+ #include <FEXCore/Config/Config.h>
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++#include "../../../FEXCore/Source/Interface/Core/nf7_l1.h"
++#endif
+ #include <FEXCore/Utils/Allocator.h>
+ #include <FEXCore/Utils/GuestCodeRead.h>
+ #include <FEXCore/Utils/LogManager.h>
+@@ -1296,6 +1299,25 @@ void BTCpuProcessInit() {
+   FEXCore::Config::Set(FEXCore::Config::CONFIG_APP_FILENAME, ExecutablePath);
+   FEXCore::Config::Set(FEXCore::Config::CONFIG_APP_CONFIG_NAME, ExecutableName);
+   FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "0");
++#if defined(FEX_IOS_HOST) && defined(_WIN32) && !defined(ARCHITECTURE_arm64ec)
++  {
++    // All threads construct their LookupCache after this process-wide decision.
++    FEX_CONFIG_OPT(NfswExecutable, APP_CONFIG_NAME);
++    const auto& Exe = NfswExecutable();
++    const std::string_view Name{Exe.data(), Exe.size()};
++    Nfsw7::Enabled = Nfsw7::Target(Name) && Nfsw7::FirstBytes(Name, getenv("MADEIRA_NFSW_FEX"), 0) != 0;
++    if (Nfsw7::Enabled && !FEXCore::Config::Exists(FEXCore::Config::CONFIG_DYNAMICL1CACHE)) {
++      FEXCore::Config::Set(FEXCore::Config::CONFIG_DYNAMICL1CACHE, "0");
++    }
++    FEX_CONFIG_OPT(NfswDynamic, DYNAMICL1CACHE);
++    Nfsw7::FixedL1 = Nfsw7::Enabled && !NfswDynamic();
++    if (Nfsw7::Target(Name)) {
++      LogMan::Msg::EFmt("[nfsw-fex7] app=nfsw.exe enabled={} fixed_l1={} dynamic_l1={}",
++                        static_cast<unsigned>(Nfsw7::Enabled), static_cast<unsigned>(Nfsw7::FixedL1),
++                        static_cast<unsigned>(NfswDynamic()));
++    }
++  }
++#endif
+ 
+   /* MADEIRA ml950: 64-bit x87 is the DEFAULT for 32-bit guests on this host.
+    *

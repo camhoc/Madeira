@@ -2568,8 +2568,9 @@ struct ContentView: View {
         // madeira-bcd: a game seen for the first time starts with Madeira's recommended
         // settings (GameRecommendationsApply.swift).
         var entry = entry
+        let isPatch = GamePatchRunner.isPatchEntry(entry)
         let isNew = !library.entries.contains { $0.id == entry.id }
-        if GameRecommendations.prepare(&entry, new: isNew) { library.save(entry) }
+        if !isPatch, GameRecommendations.prepare(&entry, new: isNew) { library.save(entry) }
         // A Steam game starts through Madeira Dock with its own launch profile (SteamGames.swift),
         // unless its Game details page chose "The game": then its own program starts below, like
         // any library game (SteamDirectStart).
@@ -2681,7 +2682,8 @@ struct ContentView: View {
         let program = entry.desktop == true ? "explorer.exe"
             : entry.launchWindowsPath.split(separator: "\\").last.map(String.init) ?? entry.launchWindowsPath
         LogStore.shared.startSessionLog(program: program)
-        library.begin(entry)
+        let isPatch = GamePatchRunner.isPatchEntry(entry)
+        library.begin(entry, remember: !isPatch)
         runWineFullSequence(profile: entry)
     }
 

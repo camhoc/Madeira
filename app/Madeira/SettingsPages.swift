@@ -16,7 +16,7 @@ enum SettingsPages {
 
     enum Page: Hashable, CaseIterable {
         case steam, gog, itch, epic, ea, runtimes, graphics, display, memory, pointer, jit, signing, saves, drives,
-             appearance, advanced, credits
+             appearance, steamGridDB, advanced, credits
 
         var title: String {
             switch self {
@@ -35,6 +35,7 @@ enum SettingsPages {
             case .saves: return "Saves and backups"
             case .drives: return "External drives"
             case .appearance: return "Appearance"
+            case .steamGridDB: return "SteamGridDB Artwork"
             case .advanced: return "Advanced"
             case .credits: return "Credits"
             }
@@ -57,6 +58,7 @@ enum SettingsPages {
             case .saves: return "externaldrive.badge.timemachine"
             case .drives: return "externaldrive"
             case .appearance: return "paintpalette"
+            case .steamGridDB: return "photo.on.rectangle.angled"
             case .advanced: return "wrench.and.screwdriver"
             case .credits: return "heart"
             }
@@ -73,6 +75,7 @@ enum SettingsPages {
             case .signing: return SigningRefresh.enabled
             case .graphics: return GraphicsSettings.shown
             case .display, .memory: return LibraryView.runtimeSettingsShown
+            case .steamGridDB: return SteamGridDBSettings.enabled
             default: return true
             }
         }
@@ -83,7 +86,7 @@ enum SettingsPages {
         ("Getting games", [.steam, .gog, .itch, .epic, .ea, .runtimes]),
         ("Running games", [.graphics, .display, .memory, .pointer]),
         ("Device", [.jit, .signing, .saves, .drives]),
-        (nil, [.appearance, .advanced, .credits]),
+        (nil, [.appearance, .steamGridDB, .advanced, .credits]),
     ]
 }
 
@@ -92,6 +95,7 @@ struct SettingsPagesList: View {
     var startDock: (DockGame, Bool) -> Void
     @ObservedObject private var jitState = LibraryJITState.shared
     @ObservedObject private var liquidMetal = LiquidMetalSetting.shared
+    @ObservedObject private var steamGridDB = SteamGridDBSettings.shared
 
     var body: some View {
         Form {
@@ -121,6 +125,7 @@ struct SettingsPagesList: View {
         switch page {
         case .jit: return jitState.enabled ? "On" : "Off"
         case .appearance: return liquidMetal.on ? "Liquid metal" : "Liquid Glass"
+        case .steamGridDB: return steamGridDB.hasKey ? L("Configured") : L("Not set")
         default: return nil
         }
     }
@@ -181,6 +186,7 @@ struct SettingsPageView: View {
         case .saves: SavesSection()
         case .drives: ExternalDrivesSection()
         case .appearance: appearance
+        case .steamGridDB: SteamGridDBSettingsPage()
         case .advanced:
             Section {
                 Toggle("Extended logging", isOn: $input.diagnostics)
